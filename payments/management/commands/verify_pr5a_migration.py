@@ -66,13 +66,17 @@ class Command(BaseCommand):
             raise CommandError(f"Unable to connect to database '{db}': {ex}")
 
         self._check_migrations(conn, errors)
-        self._check_immutability_trigger(conn, db, errors)
+        self._check_immutability_trigger(conn, errors)
         self._check_financial_foreign_keys_protect(errors)
         self._check_zero_payment_addresses(db, errors)
         self._check_historical_bookings_classified(db, errors)
         self._check_tenants_pre_cutover(db, errors)
 
         self._render_summary(errors)
+
+    def _record_error(self, errors, msg):
+        errors.append(msg)
+        self.stdout.write(self.style.ERROR(f"  [FAIL] {msg}"))
 
     def _check_migrations(self, conn, errors):
         self.stdout.write("\n[1/6] Schema Migrations (PR 1 - PR 5A)")
@@ -82,15 +86,16 @@ class Command(BaseCommand):
 
         if unapplied_plan:
             for migration, _ in unapplied_plan:
-                err = f"Unapplied migration: {migration.app_label}.{migration.name}"
-                errors.append(err)
-                self.stdout.write(self.style.ERROR(f"  [FAIL] {err}"))
+                self._record_error(
+                    errors,
+                    f"Unapplied migration: {migration.app_label}.{migration.name}",
+                )
         else:
             self.stdout.write(
                 self.style.SUCCESS("  [OK] All migrations applied (0 unapplied).")
             )
 
-    def _check_immutability_trigger(self, conn, db, errors):
+    def _check_immutability_trigger(self, conn, errors):
         self.stdout.write("\n[2/6] PostgreSQL LedgerEntry Immutability Trigger")
         with conn.cursor() as cursor:
             cursor.execute("""
@@ -104,27 +109,31 @@ class Command(BaseCommand):
             trigger_row = cursor.fetchone()
 
         if trigger_row is None:
-            err = "Missing PostgreSQL trigger 'trg_immutable_ledger_entry' on wallet_ledgerentry."
-            errors.append(err)
-            self.stdout.write(self.style.ERROR(f"  [FAIL] {err}"))
+            self._record_error(
+                errors,
+                "Missing PostgreSQL trigger 'trg_immutable_ledger_entry' on wallet_ledgerentry.",
+            )
             return
 
         _, tg_enabled = trigger_row
         if tg_enabled == "D":
-            err = "PostgreSQL trigger 'trg_immutable_ledger_entry' is disabled."
-            errors.append(err)
-            self.stdout.write(self.style.ERROR(f"  [FAIL] {err}"))
+            self._record_error(
+                errors,
+                "PostgreSQL trigger 'trg_immutable_ledger_entry' is disabled.",
+            )
             return
 
-        update_blocked, delete_blocked = self._probe_immutability_trigger(conn, db)
+        update_blocked, delete_blocked = self._probe_immutability_trigger(conn)
         if not update_blocked:
-            err = "Trigger probe failed: UPDATE on wallet_ledgerentry was not blocked."
-            errors.append(err)
-            self.stdout.write(self.style.ERROR(f"  [FAIL] {err}"))
+            self._record_error(
+                errors,
+                "Trigger probe failed: UPDATE on wallet_ledgerentry was not blocked.",
+            )
         if not delete_blocked:
-            err = "Trigger probe failed: DELETE on wallet_ledgerentry was not blocked."
-            errors.append(err)
-            self.stdout.write(self.style.ERROR(f"  [FAIL] {err}"))
+            self._record_error(
+                errors,
+                "Trigger probe failed: DELETE on wallet_ledgerentry was not blocked.",
+            )
 
         if update_blocked and delete_blocked:
             self.stdout.write(
@@ -133,7 +142,8 @@ class Command(BaseCommand):
                 )
             )
 
-    def _probe_immutability_trigger(self, conn, db):
+    def _probe_immutability_trigger(self, conn):
+        db = conn.alias
         User = get_user_model()
         with transaction.atomic(using=db):
             try:
@@ -189,13 +199,11 @@ class Command(BaseCommand):
 
                 update_blocked = self._exec_blocked_sql(
                     conn,
-                    db,
                     "UPDATE wallet_ledgerentry SET amount = 100 WHERE id = %s;",
                     [entry_id],
                 )
                 delete_blocked = self._exec_blocked_sql(
                     conn,
-                    db,
                     "DELETE FROM wallet_ledgerentry WHERE id = %s;",
                     [entry_id],
                 )
@@ -204,9 +212,9 @@ class Command(BaseCommand):
                 transaction.set_rollback(True, using=db)
 
     @staticmethod
-    def _exec_blocked_sql(conn, db, sql, params):
+    def _exec_blocked_sql(conn, sql, params):
         try:
-            with transaction.atomic(using=db):
+            with transaction.atomic(using=conn.alias):
                 with conn.cursor() as cursor:
                     cursor.execute(sql, params)
         except DatabaseError:
@@ -230,8 +238,7 @@ class Command(BaseCommand):
 
         if violations:
             for violation in violations:
-                errors.append(violation)
-                self.stdout.write(self.style.ERROR(f"  [FAIL] {violation}"))
+                self._record_error(errors, violation)
         else:
             self.stdout.write(
                 self.style.SUCCESS(
@@ -243,9 +250,10 @@ class Command(BaseCommand):
         self.stdout.write("\n[4/6] Zero PaymentAddress Invariant (Deferred to PR 5B)")
         addr_count = PaymentAddress.objects.using(db).count()
         if addr_count != 0:
-            err = f"Expected 0 PaymentAddress records in PR 5A, found {addr_count}."
-            errors.append(err)
-            self.stdout.write(self.style.ERROR(f"  [FAIL] {err}"))
+            self._record_error(
+                errors,
+                f"Expected 0 PaymentAddress records in PR 5A, found {addr_count}.",
+            )
         else:
             self.stdout.write(self.style.SUCCESS("  [OK] PaymentAddress count: 0."))
 
@@ -269,12 +277,11 @@ class Command(BaseCommand):
         )
 
         if unpaid_count != 0:
-            err = (
+            self._record_error(
+                errors,
                 f"Found {unpaid_count} booking(s) still in payment_status='UNPAID'. "
-                "All historical paid bookings must be classified as 'LEGACY_EXTERNAL'."
+                "All historical paid bookings must be classified as 'LEGACY_EXTERNAL'.",
             )
-            errors.append(err)
-            self.stdout.write(self.style.ERROR(f"  [FAIL] {err}"))
         else:
             self.stdout.write(self.style.SUCCESS("  [OK] Zero UNPAID bookings remain."))
 
@@ -291,12 +298,11 @@ class Command(BaseCommand):
         )
 
         if enabled_tenants != 0:
-            err = (
+            self._record_error(
+                errors,
                 f"Expected payments_enabled=False for all tenants during PR 5A, "
-                f"found {enabled_tenants} tenant(s) with payments_enabled=True."
+                f"found {enabled_tenants} tenant(s) with payments_enabled=True.",
             )
-            errors.append(err)
-            self.stdout.write(self.style.ERROR(f"  [FAIL] {err}"))
         else:
             self.stdout.write(
                 self.style.SUCCESS(

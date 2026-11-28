@@ -20,7 +20,7 @@ All production commands assume execution from `/home/deployer/app` on the VPS.
    ```bash
    ./scripts/verify_backup_restore.sh --env prod --backup-dir /home/deployer/backups
    ```
-   Record the verified dump filename printed at the end (e.g. `/home/deployer/backups/backup_YYYYMMDD_HHMMSS_db.sql.gz`) before continuing.
+   Record the verified database snapshot filename printed at the end (e.g. `/home/deployer/backups/backup_YYYYMMDD_HHMMSS_db.sql.gz`) before continuing.
 
 3. **Stop application traffic and background workers during cutover:**
    ```bash

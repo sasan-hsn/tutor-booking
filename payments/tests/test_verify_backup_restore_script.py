@@ -44,10 +44,6 @@ class VerifyBackupRestoreScriptTests(SimpleTestCase):
         *,
         source_tables="25",
         restored_tables="25",
-        source_users="3",
-        restored_users="3",
-        source_bookings="5",
-        restored_bookings="5",
     ):
         tmp_path = Path(tmpdir)
         docker_log = tmp_path / "docker.log"
@@ -64,15 +60,13 @@ if [[ "${{1:-}}" == "ps" ]]; then
 fi
 if [[ "${{1:-}}" == "exec" ]]; then
     shift
-    # Check if pg_dump
     for arg in "$@"; do
         if [[ "$arg" == "pg_dump" ]]; then
-            echo "-- fake SQL dump"
+            echo "-- fake database snapshot"
             echo "CREATE TABLE dummy (id int);"
             exit 0
         fi
     done
-    # Otherwise psql query: inspect full args
     all_args="$*"
     if [[ "$all_args" == *"information_schema.tables"* ]]; then
         if [[ "$all_args" == *"-d tutor_booking_restore_test"* ]]; then
@@ -91,19 +85,11 @@ if [[ "${{1:-}}" == "exec" ]]; then
         exit 0
     fi
     if [[ "$all_args" == *"FROM accounts_user"* ]]; then
-        if [[ "$all_args" == *"-d tutor_booking_restore_test"* ]]; then
-            echo "{restored_users}"
-        else
-            echo "{source_users}"
-        fi
+        echo "3"
         exit 0
     fi
     if [[ "$all_args" == *"FROM booking_booking"* ]]; then
-        if [[ "$all_args" == *"-d tutor_booking_restore_test"* ]]; then
-            echo "{restored_bookings}"
-        else
-            echo "{source_bookings}"
-        fi
+        echo "5"
         exit 0
     fi
     exit 0

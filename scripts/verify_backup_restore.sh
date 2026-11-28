@@ -245,6 +245,11 @@ resolve_local_python() {
     return 1
 }
 
+rewrite_db_url() {
+    local base_url="$1"
+    echo "$base_url" | sed -E "s|/[^/?]+(\?.*)?$|/${TARGET_DB}\1|"
+}
+
 run_django_verify_command() {
     local mgmt_cmd="$1"
     shift
@@ -256,7 +261,7 @@ run_django_verify_command() {
             return 1
         fi
         local drill_db_url
-        drill_db_url=$(echo "$base_db_url" | sed -E "s|/[^/?]+(\?.*)?$|/${TARGET_DB}\1|")
+        drill_db_url=$(rewrite_db_url "$base_db_url")
         local compose_args=(-f "$PROJECT_ROOT/docker-compose.prod.yml" run --rm -e "DATABASE_URL=${drill_db_url}")
         if [[ -n "${TEMP_MEDIA_DIR:-}" && "$SKIP_MEDIA" != "true" ]]; then
             compose_args+=(-v "${TEMP_MEDIA_DIR}:/app/drill_media:ro" -e "MEDIA_ROOT=/app/drill_media")
@@ -271,7 +276,7 @@ run_django_verify_command() {
         fi
         base_db_url="${base_db_url:-postgres://${POSTGRES_USER}:postgrespassword@127.0.0.1:6543/${POSTGRES_DB}}"
         local drill_db_url
-        drill_db_url=$(echo "$base_db_url" | sed -E "s|/[^/?]+(\?.*)?$|/${TARGET_DB}\1|")
+        drill_db_url=$(rewrite_db_url "$base_db_url")
         if [[ -n "${TEMP_MEDIA_DIR:-}" && "$SKIP_MEDIA" != "true" ]]; then
             DATABASE_URL="$drill_db_url" MEDIA_ROOT="$TEMP_MEDIA_DIR" "$py_bin" "$PROJECT_ROOT/manage.py" "$mgmt_cmd" "$@"
         else
@@ -294,19 +299,16 @@ echo "[1/5] Recording source database table & row counts..."
 source_tables=$(psql_scalar "$POSTGRES_DB" "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")
 echo "      Source public tables: ${source_tables}"
 
-has_users_table=$(psql_scalar "$POSTGRES_DB" "SELECT coalesce(to_regclass('public.accounts_user')::text, '');")
-source_users=""
-if [[ -n "$has_users_table" ]]; then
-    source_users=$(psql_scalar "$POSTGRES_DB" "SELECT count(*) FROM accounts_user;")
-    echo "      Source accounts_user rows: ${source_users}"
-fi
-
-has_bookings_table=$(psql_scalar "$POSTGRES_DB" "SELECT coalesce(to_regclass('public.booking_booking')::text, '');")
-source_bookings=""
-if [[ -n "$has_bookings_table" ]]; then
-    source_bookings=$(psql_scalar "$POSTGRES_DB" "SELECT count(*) FROM booking_booking;")
-    echo "      Source booking_booking rows: ${source_bookings}"
-fi
+TRACKED_TABLES=("accounts_user" "booking_booking")
+declare -A SOURCE_ROW_COUNTS=()
+for tbl in "${TRACKED_TABLES[@]}"; do
+    has_tbl=$(psql_scalar "$POSTGRES_DB" "SELECT coalesce(to_regclass('public.${tbl}')::text, '');")
+    if [[ -n "$has_tbl" ]]; then
+        row_count=$(psql_scalar "$POSTGRES_DB" "SELECT count(*) FROM ${tbl};")
+        SOURCE_ROW_COUNTS["$tbl"]="$row_count"
+        echo "      Source ${tbl} rows: ${row_count}"
+    fi
+done
 
 echo "[2/5] Running scripts/backup.sh..."
 backup_args=(--env "$TARGET_ENV" --backup-dir "$BACKUP_DIR")
@@ -316,15 +318,15 @@ fi
 DOCKER_BIN="$DOCKER_BIN" CONTAINER_NAME="$CONTAINER_NAME" POSTGRES_DB="$POSTGRES_DB" POSTGRES_USER="$POSTGRES_USER" \
     "$SCRIPT_DIR/backup.sh" "${backup_args[@]}"
 
-latest_db_dump=$(ls -t "${BACKUP_DIR}"/backup_*_db.sql.gz 2>/dev/null | head -n 1 || true)
-if [[ -z "$latest_db_dump" || ! -s "$latest_db_dump" ]]; then
-    echo "[ERROR] Could not locate generated database backup archive in '${BACKUP_DIR}'." >&2
+latest_db_snapshot=$(ls -t "${BACKUP_DIR}"/backup_*_db.sql.gz 2>/dev/null | head -n 1 || true)
+if [[ -z "$latest_db_snapshot" || ! -s "$latest_db_snapshot" ]]; then
+    echo "[ERROR] Could not locate generated database snapshot archive in '${BACKUP_DIR}'." >&2
     exit 1
 fi
-echo "      Verified dump artifact: ${latest_db_dump}"
+echo "      Verified database snapshot: ${latest_db_snapshot}"
 
-echo "[3/5] Restoring snapshot into isolated scratch DB '${TARGET_DB}'..."
-restore_args=(--db-file "$latest_db_dump" --env "$TARGET_ENV" --target-db "$TARGET_DB")
+echo "[3/5] Restoring database snapshot into isolated scratch DB '${TARGET_DB}'..."
+restore_args=(--db-file "$latest_db_snapshot" --env "$TARGET_ENV" --target-db "$TARGET_DB")
 if [[ "$SKIP_MEDIA" == "true" ]]; then
     restore_args+=(--skip-media)
 else
@@ -347,23 +349,17 @@ if [[ "$restored_tables" != "$source_tables" ]]; then
     exit 1
 fi
 
-if [[ -n "$source_users" ]]; then
-    restored_users=$(psql_scalar "$TARGET_DB" "SELECT count(*) FROM accounts_user;")
-    if [[ "$restored_users" != "$source_users" ]]; then
-        echo "[ERROR] accounts_user count mismatch: source=${source_users}, restored=${restored_users}." >&2
-        exit 1
+for tbl in "${TRACKED_TABLES[@]}"; do
+    if [[ -n "${SOURCE_ROW_COUNTS[$tbl]+isset}" ]]; then
+        expected_rows="${SOURCE_ROW_COUNTS[$tbl]}"
+        restored_rows=$(psql_scalar "$TARGET_DB" "SELECT count(*) FROM ${tbl};")
+        if [[ "$restored_rows" != "$expected_rows" ]]; then
+            echo "[ERROR] ${tbl} count mismatch: source=${expected_rows}, restored=${restored_rows}." >&2
+            exit 1
+        fi
+        echo "      [OK] ${tbl} count matches (${restored_rows})."
     fi
-    echo "      [OK] accounts_user count matches (${restored_users})."
-fi
-
-if [[ -n "$source_bookings" ]]; then
-    restored_bookings=$(psql_scalar "$TARGET_DB" "SELECT count(*) FROM booking_booking;")
-    if [[ "$restored_bookings" != "$source_bookings" ]]; then
-        echo "[ERROR] booking_booking count mismatch: source=${source_bookings}, restored=${restored_bookings}." >&2
-        exit 1
-    fi
-    echo "      [OK] booking_booking count matches (${restored_bookings})."
-fi
+done
 
 echo "[5/5] Running Django verification checks against '${TARGET_DB}'..."
 if [[ "$SKIP_INTEGRITY_CHECK" != "true" ]]; then
@@ -384,7 +380,7 @@ fi
 
 echo "=================================================="
 echo "Backup & Restore Verification PASSED"
-echo "  Snapshot: ${latest_db_dump}"
+echo "  Snapshot: ${latest_db_snapshot}"
 echo "  Tables:   ${restored_tables}"
 echo "=================================================="
 exit 0

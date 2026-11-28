@@ -1,6 +1,8 @@
+import io
 from datetime import timedelta
 from decimal import Decimal
 
+from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
@@ -75,7 +77,25 @@ class LegacyExternalClassificationMigrationTests(TransactionTestCase):
             price=Decimal("0.00"),
             payment_status="NOT_REQUIRED",
         )
-        return tenant, unpaid_confirmed.pk, unpaid_completed.pk, zero_trial.pk
+        return tenant, (unpaid_confirmed.pk, unpaid_completed.pk, zero_trial.pk)
+
+    def _assert_booking_payment_statuses(
+        self, apps, pks, *, expected_paid_status, expected_zero_status="NOT_REQUIRED"
+    ):
+        Booking = apps.get_model("booking", "Booking")
+        unpaid_conf_pk, unpaid_comp_pk, zero_pk = pks
+        self.assertEqual(
+            Booking.objects.get(pk=unpaid_conf_pk).payment_status,
+            expected_paid_status,
+        )
+        self.assertEqual(
+            Booking.objects.get(pk=unpaid_comp_pk).payment_status,
+            expected_paid_status,
+        )
+        self.assertEqual(
+            Booking.objects.get(pk=zero_pk).payment_status,
+            expected_zero_status,
+        )
 
     def test_forward_migration_classifies_unpaid_bookings_and_preserves_not_required(
         self,
@@ -84,9 +104,7 @@ class LegacyExternalClassificationMigrationTests(TransactionTestCase):
         try:
             executor.migrate(self.migrate_from)
             old_apps = executor.loader.project_state(self.migrate_from).apps
-            _, unpaid_conf_pk, unpaid_comp_pk, zero_pk = (
-                self._create_base_users_and_bookings(old_apps)
-            )
+            _, pks = self._create_base_users_and_bookings(old_apps)
             OldPaymentAddress = old_apps.get_model("payments", "PaymentAddress")
             self.assertEqual(OldPaymentAddress.objects.count(), 0)
 
@@ -94,21 +112,10 @@ class LegacyExternalClassificationMigrationTests(TransactionTestCase):
             executor.migrate(self.migrate_to)
             new_apps = executor.loader.project_state(self.migrate_to).apps
 
-            NewBooking = new_apps.get_model("booking", "Booking")
             NewPaymentAddress = new_apps.get_model("payments", "PaymentAddress")
-
             self.assertEqual(NewPaymentAddress.objects.count(), 0)
-            self.assertEqual(
-                NewBooking.objects.get(pk=unpaid_conf_pk).payment_status,
-                "LEGACY_EXTERNAL",
-            )
-            self.assertEqual(
-                NewBooking.objects.get(pk=unpaid_comp_pk).payment_status,
-                "LEGACY_EXTERNAL",
-            )
-            self.assertEqual(
-                NewBooking.objects.get(pk=zero_pk).payment_status,
-                "NOT_REQUIRED",
+            self._assert_booking_payment_statuses(
+                new_apps, pks, expected_paid_status="LEGACY_EXTERNAL"
             )
         finally:
             executor.loader.build_graph()
@@ -119,9 +126,7 @@ class LegacyExternalClassificationMigrationTests(TransactionTestCase):
         try:
             executor.migrate(self.migrate_from)
             old_apps = executor.loader.project_state(self.migrate_from).apps
-            tenant, unpaid_conf_pk, _, _ = self._create_base_users_and_bookings(
-                old_apps
-            )
+            tenant, pks = self._create_base_users_and_bookings(old_apps)
             OldPaymentAddress = old_apps.get_model("payments", "PaymentAddress")
             addr = OldPaymentAddress.objects.create(
                 tenant=tenant,
@@ -134,48 +139,49 @@ class LegacyExternalClassificationMigrationTests(TransactionTestCase):
             with self.assertRaisesMessage(RuntimeError, "PaymentAddress"):
                 executor.migrate(self.migrate_to)
 
-            # Atomicity check: UNPAID booking remains unchanged
-            OldBooking = old_apps.get_model("booking", "Booking")
-            self.assertEqual(
-                OldBooking.objects.get(pk=unpaid_conf_pk).payment_status,
-                "UNPAID",
+            # Atomicity check: UNPAID bookings remain unchanged
+            self._assert_booking_payment_statuses(
+                old_apps, pks, expected_paid_status="UNPAID"
             )
 
-            # Clean up address before restoring leaf migrations
             addr.delete()
         finally:
             executor.loader.build_graph()
             executor.migrate(executor.loader.graph.leaf_nodes())
 
-    def test_reverse_migration_restores_unpaid_without_data_loss(self):
+    def test_reverse_migration_and_dry_run_plan_restore_unpaid_without_data_loss(self):
         executor = MigrationExecutor(connection)
         try:
             executor.migrate(self.migrate_from)
             old_apps = executor.loader.project_state(self.migrate_from).apps
-            _, unpaid_conf_pk, unpaid_comp_pk, zero_pk = (
-                self._create_base_users_and_bookings(old_apps)
-            )
+            _, pks = self._create_base_users_and_bookings(old_apps)
 
             executor.loader.build_graph()
             executor.migrate(self.migrate_to)
+            applied_apps = executor.loader.project_state(self.migrate_to).apps
 
+            # Dry-run rollback (--plan) shows unapply of 0015 without mutating data
+            plan_out = io.StringIO()
+            call_command("migrate", "booking", "0014", plan=True, stdout=plan_out)
+            plan_output = plan_out.getvalue()
+            self.assertIn(
+                "booking.0015_classify_legacy_external_bookings",
+                plan_output,
+            )
+            self.assertIn("Raw Python operation", plan_output)
+            self._assert_booking_payment_statuses(
+                applied_apps, pks, expected_paid_status="LEGACY_EXTERNAL"
+            )
+
+            # Execute actual reverse migration
             executor.loader.build_graph()
             executor.migrate(self.migrate_from)
             reverted_apps = executor.loader.project_state(self.migrate_from).apps
             RevertedBooking = reverted_apps.get_model("booking", "Booking")
 
             self.assertEqual(RevertedBooking.objects.count(), 3)
-            self.assertEqual(
-                RevertedBooking.objects.get(pk=unpaid_conf_pk).payment_status,
-                "UNPAID",
-            )
-            self.assertEqual(
-                RevertedBooking.objects.get(pk=unpaid_comp_pk).payment_status,
-                "UNPAID",
-            )
-            self.assertEqual(
-                RevertedBooking.objects.get(pk=zero_pk).payment_status,
-                "NOT_REQUIRED",
+            self._assert_booking_payment_statuses(
+                reverted_apps, pks, expected_paid_status="UNPAID"
             )
         finally:
             executor.loader.build_graph()
