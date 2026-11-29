@@ -109,14 +109,7 @@ class VerifyPr5bRehearsalCommandTests(TestCase):
         self.assertIn(self.ADDR_1, output)
         self.assertEqual(LedgerEntry.objects.count(), entry_count_before)
 
-    def test_fails_when_no_active_payment_address(self):
-        PaymentAddress.objects.create(
-            tenant=self.tenant,
-            provider="crypto_usdt",
-            address=self.ADDR_1,
-            status=PaymentAddress.Status.PENDING_ACTIVATION,
-            activates_at=timezone.now() + timedelta(hours=24),
-        )
+    def _assert_fails_with(self, expected_substring):
         out = StringIO()
         with self.assertRaises(CommandError):
             call_command(
@@ -125,7 +118,17 @@ class VerifyPr5bRehearsalCommandTests(TestCase):
                 student_email=self.student_user.email,
                 stdout=out,
             )
-        self.assertIn("active", out.getvalue().lower())
+        self.assertIn(expected_substring, out.getvalue().lower())
+
+    def test_fails_when_no_active_payment_address(self):
+        PaymentAddress.objects.create(
+            tenant=self.tenant,
+            provider="crypto_usdt",
+            address=self.ADDR_1,
+            status=PaymentAddress.Status.PENDING_ACTIVATION,
+            activates_at=timezone.now() + timedelta(hours=24),
+        )
+        self._assert_fails_with("active")
 
     def test_fails_when_wallet_has_nonzero_available_balance(self):
         self._provision_active_address()
@@ -137,16 +140,7 @@ class VerifyPr5bRehearsalCommandTests(TestCase):
             reference_id="pr5b_verify_nonzero_avail",
             description="Unsettled credit",
         )
-
-        out = StringIO()
-        with self.assertRaises(CommandError):
-            call_command(
-                "verify_pr5b_rehearsal",
-                tenant_id=self.tenant.id,
-                student_email=self.student_user.email,
-                stdout=out,
-            )
-        self.assertIn("available", out.getvalue().lower())
+        self._assert_fails_with("available")
 
     def test_fails_when_open_booking_hold_exists(self):
         self._provision_active_address()
@@ -161,16 +155,7 @@ class VerifyPr5bRehearsalCommandTests(TestCase):
             payment_status=Booking.PaymentStatus.RESERVED,
             held_amount=Decimal("20.00"),
         )
-
-        out = StringIO()
-        with self.assertRaises(CommandError):
-            call_command(
-                "verify_pr5b_rehearsal",
-                tenant_id=self.tenant.id,
-                student_email=self.student_user.email,
-                stdout=out,
-            )
-        self.assertIn("hold", out.getvalue().lower())
+        self._assert_fails_with("hold")
 
     def test_fails_when_open_payout_exists(self):
         self._provision_active_address()
@@ -182,16 +167,7 @@ class VerifyPr5bRehearsalCommandTests(TestCase):
             amount_net=Decimal("20.00"),
             status=Payout.Status.REQUESTED,
         )
-
-        out = StringIO()
-        with self.assertRaises(CommandError):
-            call_command(
-                "verify_pr5b_rehearsal",
-                tenant_id=self.tenant.id,
-                student_email=self.student_user.email,
-                stdout=out,
-            )
-        self.assertIn("payout", out.getvalue().lower())
+        self._assert_fails_with("payout")
 
     def test_fails_when_wallet_drift_exists(self):
         self._provision_active_address()
@@ -208,16 +184,7 @@ class VerifyPr5bRehearsalCommandTests(TestCase):
             settled_balance=Decimal("0.00"),
             reserved_balance=Decimal("0.00"),
         )
-
-        out = StringIO()
-        with self.assertRaises(CommandError):
-            call_command(
-                "verify_pr5b_rehearsal",
-                tenant_id=self.tenant.id,
-                student_email=self.student_user.email,
-                stdout=out,
-            )
-        self.assertIn("reconcil", out.getvalue().lower())
+        self._assert_fails_with("reconcil")
 
     def test_fails_for_missing_tenant_or_student(self):
         with self.assertRaises(CommandError):

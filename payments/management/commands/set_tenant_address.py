@@ -3,10 +3,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from accounts.models import Tenant
 from payments.models import PaymentAddress
-from payments.services import (
-    DEFAULT_RECEIVING_ADDRESS_PROVIDER,
-    provision_tenant_receiving_address,
-)
+from payments.services import provision_tenant_receiving_address
 
 
 class Command(BaseCommand):
@@ -29,19 +26,10 @@ class Command(BaseCommand):
             required=True,
             help="BEP-20 wallet address (0x...; validated and normalized to EIP-55).",
         )
-        parser.add_argument(
-            "--provider",
-            type=str,
-            default=DEFAULT_RECEIVING_ADDRESS_PROVIDER,
-            help=f"Payment address provider (default: {DEFAULT_RECEIVING_ADDRESS_PROVIDER}).",
-        )
 
     def handle(self, *args, **options):
         tenant_id = options["tenant_id"]
         raw_address = options["address"]
-        provider = (
-            options["provider"] or ""
-        ).strip() or DEFAULT_RECEIVING_ADDRESS_PROVIDER
 
         try:
             tenant = Tenant.objects.select_related("teacher_profile__user").get(
@@ -54,7 +42,6 @@ class Command(BaseCommand):
             address_obj = provision_tenant_receiving_address(
                 tenant=tenant,
                 raw_address=raw_address,
-                provider=provider,
             )
         except ValidationError as exc:
             msg = exc.message if hasattr(exc, "message") else "; ".join(exc.messages)

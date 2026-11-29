@@ -62,20 +62,26 @@ class VerifyPr5bRehearsalScriptTests(SimpleTestCase):
         self.assertNotEqual(res_no_student.returncode, 0)
         self.assertIn("student-email", res_no_student.stderr.lower())
 
-    def test_local_mode_invokes_verify_and_reconcile_commands(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            py_log = Path(tmpdir) / "python.log"
-            py_stub = Path(tmpdir) / "fake_python.sh"
-            py_stub.write_text(
-                f"""#!/usr/bin/env bash
+    def _write_log_stub(self, tmpdir, script_name, log_name):
+        log_path = Path(tmpdir) / log_name
+        stub_path = Path(tmpdir) / script_name
+        stub_path.write_text(
+            f"""#!/usr/bin/env bash
 set -euo pipefail
-echo "$*" >> "{str(py_log).replace(chr(92), '/')}"
+echo "$*" >> "{str(log_path).replace(chr(92), '/')}"
 exit 0
 """,
-                encoding="utf-8",
-                newline="\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        os.chmod(stub_path, os.stat(stub_path).st_mode | stat.S_IXUSR)
+        return stub_path, log_path
+
+    def test_local_mode_invokes_verify_and_reconcile_commands(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            py_stub, py_log = self._write_log_stub(
+                tmpdir, "fake_python.sh", "python.log"
             )
-            os.chmod(py_stub, os.stat(py_stub).st_mode | stat.S_IXUSR)
 
             res = self._run_bash(
                 [
@@ -100,18 +106,9 @@ exit 0
 
     def test_prod_mode_invokes_docker_compose_without_write_side_effects(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            docker_log = Path(tmpdir) / "docker.log"
-            docker_stub = Path(tmpdir) / "fake_docker.sh"
-            docker_stub.write_text(
-                f"""#!/usr/bin/env bash
-set -euo pipefail
-echo "$*" >> "{str(docker_log).replace(chr(92), '/')}"
-exit 0
-""",
-                encoding="utf-8",
-                newline="\n",
+            docker_stub, docker_log = self._write_log_stub(
+                tmpdir, "fake_docker.sh", "docker.log"
             )
-            os.chmod(docker_stub, os.stat(docker_stub).st_mode | stat.S_IXUSR)
 
             res = self._run_bash(
                 [

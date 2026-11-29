@@ -1,7 +1,7 @@
 # PR 5B Runbook: Live Micro-Topup Smoke Test & Full-Cycle Rehearsal
 
-**Ticket:** `#305` (`ops(payments): pr5b live micro-topup smoke test and full-cycle rehearsal`)  
-**Label:** `owner-run` (executed by the repository owner in coordination with the teacher)  
+**Ticket:** `#305` (`ops(payments): pr5b live micro-topup smoke test and full-cycle rehearsal`)
+**Label:** `owner-run` (executed by the repository owner in coordination with the teacher)
 **Prerequisite:** PR 5A (`#304`) completed and verified (`python manage.py verify_pr5a_migration` passed with 0 errors).
 
 ---

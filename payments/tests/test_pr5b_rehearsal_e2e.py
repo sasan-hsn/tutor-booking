@@ -106,6 +106,11 @@ class Pr5bFullCycleRehearsalE2ETests(TestCase):
         )
         self.assertEqual(terms_resp.status_code, 200)
 
+        # Student wallet page renders mandatory BEP-20 acknowledgment checkbox
+        pre_topup_page = self.student_client.get(reverse("wallet:student_wallet"))
+        self.assertEqual(pre_topup_page.status_code, 200)
+        self.assertContains(pre_topup_page, 'id="bep20AckCheckbox"')
+
         # Initiate $20.00 top-up order
         init_resp = self.student_client.post(
             reverse("wallet:student_topup_initiate"),
@@ -138,11 +143,20 @@ class Pr5bFullCycleRehearsalE2ETests(TestCase):
                 event_type=Notification.EventType.TOPUP_CLAIM_SUBMITTED,
             ).exists()
         )
+        self.assertTrue(
+            any(
+                self.teacher_user.email in msg.to and claim_tx_1 in msg.body
+                for msg in mail.outbox
+            )
+        )
 
-        # Teacher views Finance Review Queue and sees pre-fillable claim
+        # Teacher views Finance Review Queue and sees pre-fillable Credit Deposit button
         finance_resp = self.teacher_client.get(reverse("payments:teacher_finance"))
         self.assertEqual(finance_resp.status_code, 200)
-        self.assertContains(finance_resp, claim_tx_1)
+        self.assertContains(finance_resp, "btn-credit-deposit")
+        self.assertContains(finance_resp, f'data-student-id="{self.student_user.id}"')
+        self.assertContains(finance_resp, 'data-amount="20.00"')
+        self.assertContains(finance_resp, f'data-reference="{claim_tx_1}"')
 
         # Teacher credits the $20.00 manual deposit
         with self.captureOnCommitCallbacks(execute=True):
@@ -167,7 +181,9 @@ class Pr5bFullCycleRehearsalE2ETests(TestCase):
         # Navbar balance badge reflects $20.00 available
         wallet_page_resp = self.student_client.get(reverse("wallet:student_wallet"))
         self.assertEqual(wallet_page_resp.status_code, 200)
-        self.assertContains(wallet_page_resp, "$20.00")
+        self.assertContains(
+            wallet_page_resp, '<span id="navbarWalletAmount">$20.00</span>'
+        )
 
         # ------------------------------------------------------------------
         # Step 2: Lesson Booking Hold ($20.00) & Completion Settlement
@@ -248,10 +264,11 @@ class Pr5bFullCycleRehearsalE2ETests(TestCase):
 
         claim_tx_2 = "0xrehearsal_topup_tx_002"
         with self.captureOnCommitCallbacks(execute=True):
-            self.student_client.post(
+            claim_2_resp = self.student_client.post(
                 reverse("wallet:student_topup_claim", kwargs={"order_id": order_2_id}),
                 {"txhash": claim_tx_2},
             )
+        self.assertEqual(claim_2_resp.status_code, 200)
         with self.captureOnCommitCallbacks(execute=True):
             credit_2_resp = self.teacher_client.post(
                 reverse("payments:manual_topup"),

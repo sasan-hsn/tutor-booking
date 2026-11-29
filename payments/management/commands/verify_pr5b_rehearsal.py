@@ -5,8 +5,11 @@ from django.core.management.base import BaseCommand, CommandError
 
 from accounts.models import Tenant
 from booking.models import Booking
-from payments.models import PaymentAddress, Payout
-from payments.services import DEFAULT_RECEIVING_ADDRESS_PROVIDER
+from payments.models import Payout
+from payments.services import (
+    DEFAULT_RECEIVING_ADDRESS_PROVIDER,
+    get_active_crypto_receiving_address,
+)
 from wallet.models import Wallet
 from wallet.services import reconcile_wallet_balances
 
@@ -77,15 +80,7 @@ class Command(BaseCommand):
 
     def _check_active_payment_address(self, tenant: Tenant, errors: list[str]) -> None:
         self.stdout.write("\n[1/4] Active Teacher PaymentAddress")
-        active_addr = (
-            PaymentAddress.objects.filter(
-                tenant=tenant,
-                provider=DEFAULT_RECEIVING_ADDRESS_PROVIDER,
-                status=PaymentAddress.Status.ACTIVE,
-            )
-            .order_by("id")
-            .first()
-        )
+        active_addr = get_active_crypto_receiving_address(tenant)
         if active_addr is None:
             self._record_error(
                 errors,
