@@ -59,6 +59,7 @@
     data-teacher-avatar-color="{{ teacher_avatar_color }}"
     data-week-ajax-url="{% url 'booking:student_booking_week_ajax' %}"
     data-book-slot-url="{% url 'booking:book_slot' %}"
+    data-topup-url="{% url 'wallet:student_wallet' %}?topup=1"
     data-resend-verification-url="{% url 'accounts:resend_verification_email' %}"
     data-current-week-start="{{ week_start|date:'Y-m-d' }}"
     data-current-duration="{{ duration_minutes }}"
@@ -92,6 +93,19 @@
                                     Resend verification link
                                 </button>
                                 <span id="modalResendFeedback" class="small ms-2"></span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div id="modalInsufficientBalanceAlert" class="alert alert-warning d-none mb-3" role="alert">
+                    <div class="d-flex align-items-start gap-2">
+                        <i class="bi bi-wallet2 flex-shrink-0 mt-1"></i>
+                        <div>
+                            <div id="modalInsufficientBalanceText">Insufficient balance for booking hold. Please add funds to your wallet to complete this booking.</div>
+                            <div class="mt-2">
+                                <a href="{% url 'wallet:student_wallet' %}?topup=1" class="btn btn-sm btn-primary" id="modalTopupLink">
+                                    Top Up Balance
+                                </a>
                             </div>
                         </div>
                     </div>

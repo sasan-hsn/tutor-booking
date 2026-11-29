@@ -455,6 +455,9 @@ function initBookingModal() {
     const modal = new bootstrap.Modal(modalEl);
     const confirmBtn = document.getElementById('confirmBookingBtn');
     const verificationAlert = document.getElementById('modalVerificationAlert');
+    const insufficientBalanceAlert = document.getElementById('modalInsufficientBalanceAlert');
+    const insufficientBalanceText = document.getElementById('modalInsufficientBalanceText');
+    const modalTopupLink = document.getElementById('modalTopupLink');
     const resendBtn = document.getElementById('modalResendVerificationBtn');
     const resendFeedback = document.getElementById('modalResendFeedback');
     const resendUrl = dayPicker.dataset.resendVerificationUrl;
@@ -464,6 +467,7 @@ function initBookingModal() {
     const teacherAvatarUrl = dayPicker.dataset.teacherAvatarUrl;
     const teacherAvatarColor = dayPicker.dataset.teacherAvatarColor;
     const bookSlotUrl = dayPicker.dataset.bookSlotUrl;
+    const defaultTopupUrl = dayPicker.dataset.topupUrl || '/wallet/?topup=1';
 
     function resetVerificationAlert() {
         if (verificationAlert) {
@@ -472,6 +476,18 @@ function initBookingModal() {
         if (resendFeedback) {
             resendFeedback.textContent = '';
             resendFeedback.className = 'small ms-2';
+        }
+    }
+
+    function resetInsufficientBalanceAlert() {
+        if (insufficientBalanceAlert) {
+            insufficientBalanceAlert.classList.add('d-none');
+        }
+        if (insufficientBalanceText) {
+            insufficientBalanceText.textContent = 'Insufficient balance for booking hold. Please add funds to your wallet to complete this booking.';
+        }
+        if (modalTopupLink) {
+            modalTopupLink.setAttribute('href', defaultTopupUrl);
         }
     }
 
@@ -571,12 +587,15 @@ function initBookingModal() {
         confirmBtn.dataset.lessonOption = lessonOption;
         confirmBtn.disabled = false;
         confirmBtn.textContent = 'Next';
+        resetVerificationAlert();
+        resetInsufficientBalanceAlert();
 
         modal.show();
     });
 
     modalEl.addEventListener('hidden.bs.modal', () => {
         resetVerificationAlert();
+        resetInsufficientBalanceAlert();
     });
 
     function resetConfirmBtn(disabled = false) {
@@ -640,6 +659,26 @@ function initBookingModal() {
                     if (promptTermsBeforeBooking()) {
                         return;
                     }
+                }
+
+                if (response.status === 402 && insufficientBalanceAlert) {
+                    const topupUrl = (data && data.topup_url) ? data.topup_url : defaultTopupUrl;
+                    const rawErrorMsg = (data && data.error)
+                        ? String(data.error).trim()
+                        : 'Insufficient balance for booking hold';
+                    const formattedErrorMsg = /[.!?]$/.test(rawErrorMsg)
+                        ? rawErrorMsg
+                        : `${rawErrorMsg}.`;
+                    if (insufficientBalanceText) {
+                        insufficientBalanceText.textContent = `${formattedErrorMsg} Add funds to your wallet to book this lesson.`;
+                    }
+                    if (modalTopupLink) {
+                        modalTopupLink.setAttribute('href', topupUrl);
+                    }
+                    insufficientBalanceAlert.classList.remove('d-none');
+                    resetConfirmBtn(false);
+                    modal.show();
+                    return;
                 }
 
                 const errorMsg = (data && data.error)

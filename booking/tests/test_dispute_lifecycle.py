@@ -853,6 +853,8 @@ class DisputeWarningTaskTests(DisputeLifecycleBaseTestCase):
             lesson_type=Booking.LessonType.REGULAR,
             price=Decimal("25.00"),
             status=Booking.Status.COMPLETED,
+            payment_status=Booking.PaymentStatus.CONSUMED,
+            held_amount=Decimal("25.00"),
             dispute_opened_at=now - timedelta(days=3, hours=1),
         )
         Booking.objects.create(

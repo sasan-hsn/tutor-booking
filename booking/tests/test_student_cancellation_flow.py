@@ -390,6 +390,7 @@ class UnansweredCancellationResolutionTests(TestCase):
                 start_at=timezone.now() - timedelta(hours=2),
                 end_at=timezone.now() - timedelta(hours=1),
                 status=terminal_status,
+                payment_status=Booking.PaymentStatus.LEGACY_EXTERNAL,
                 cancellation_requested=True,
             )
             self.assertFalse(booking.is_awaiting_resolution)

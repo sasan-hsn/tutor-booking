@@ -284,8 +284,27 @@ class Booking(models.Model):
             )
         ]
 
+    def _validate_post_cutover_payment_status(self):
+        if self.teacher_id and self.payment_status == self.PaymentStatus.UNPAID:
+            from accounts.models import Tenant
+
+            if Tenant.objects.filter(
+                teacher_profile_id=self.teacher_id,
+                payments_enabled=True,
+            ).exists():
+                raise ValidationError(
+                    {
+                        "payment_status": (
+                            "Cannot create an UNPAID booking when tenant payments "
+                            "are enabled."
+                        )
+                    }
+                )
+
     def clean(self):
         super().clean()
+
+        self._validate_post_cutover_payment_status()
 
         if self.start_at and self.end_at and self.start_at >= self.end_at:
             raise ValidationError({"end_at": "End time must be after start time."})
@@ -320,6 +339,7 @@ class Booking(models.Model):
                 )
 
     def save(self, *args, **kwargs):
+        self._validate_post_cutover_payment_status()
         self.full_clean()
         super().save(*args, **kwargs)
 
