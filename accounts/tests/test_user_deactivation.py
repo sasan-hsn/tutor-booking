@@ -146,7 +146,8 @@ class DeactivateAndAnonymizeUserTests(TestCase):
         )
 
         with self.assertLogs("accounts.services", level="INFO") as log_ctx:
-            deactivate_and_anonymize_user(self.student, admin_user=self.admin_user)
+            with self.captureOnCommitCallbacks(execute=True):
+                deactivate_and_anonymize_user(self.student, admin_user=self.admin_user)
 
         self.student.refresh_from_db()
         student_profile.refresh_from_db()
@@ -308,7 +309,8 @@ class DeactivateAndAnonymizeUserTests(TestCase):
             self.client.get(reverse("accounts:profile_settings")).status_code, 200
         )
 
-        deactivate_and_anonymize_user(self.student)
+        with self.captureOnCommitCallbacks(execute=True):
+            deactivate_and_anonymize_user(self.student)
 
         session_store_cls = import_module(settings.SESSION_ENGINE).SessionStore
         self.assertFalse(session_store_cls().exists(session_key))
@@ -317,6 +319,80 @@ class DeactivateAndAnonymizeUserTests(TestCase):
         next_resp = self.client.get(reverse("accounts:profile_settings"))
         self.assertEqual(next_resp.status_code, 302)
         self.assertIn(reverse("accounts:login"), next_resp.url)
+
+    def test_ignores_expired_sessions_and_skips_side_effects_on_validation_error(self):
+        session_store_cls = import_module(settings.SESSION_ENGINE).SessionStore
+        expired_store = session_store_cls()
+        expired_store["_auth_user_id"] = str(self.student.pk)
+        expired_store.save()
+        Session.objects.filter(session_key=expired_store.session_key).update(
+            expire_date=timezone.now() - timedelta(days=1)
+        )
+
+        avatar_path = default_storage.save(
+            "profile_pictures/alice_keep.jpg", ContentFile(b"keep-bytes")
+        )
+        self.addCleanup(
+            lambda: default_storage.exists(avatar_path)
+            and default_storage.delete(avatar_path)
+        )
+        student_profile = StudentProfile.objects.get(user=self.student)
+        student_profile.profile_picture = avatar_path
+        student_profile.save()
+
+        wallet = get_or_create_wallet(self.tenant, self.student)
+        credit_wallet(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("5.00"),
+            idempotency_key="deact-rollback-side-effect",
+            reference_id="ref-rollback",
+            description="Block deactivation",
+        )
+
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+            with self.assertRaises(ValidationError):
+                deactivate_and_anonymize_user(self.student, admin_user=self.admin_user)
+
+        self.assertEqual(callbacks, [])
+        self.assertTrue(default_storage.exists(avatar_path))
+        self.assertTrue(
+            Session.objects.filter(session_key=expired_store.session_key).exists()
+        )
+
+        # Clear balance, deactivate, and confirm expired session row was not scanned/deleted
+        Booking.objects.create(
+            student=self.student,
+            teacher=self.teacher.teacher_profile,
+            start_at=timezone.now() - timedelta(days=3),
+            end_at=timezone.now() - timedelta(days=3) + timedelta(minutes=50),
+            duration_minutes=50,
+            status=Booking.Status.COMPLETED,
+            price=Decimal("5.00"),
+            payment_status=Booking.PaymentStatus.RESERVED,
+            held_amount=Decimal("5.00"),
+        )
+        reserve_funds(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("5.00"),
+            idempotency_key="deact-rollback-res",
+            reference_id="ref-res",
+            description="Reserve",
+        )
+        settle_booking(
+            tenant=self.tenant,
+            booking=Booking.objects.filter(student=self.student).first(),
+            action="consume",
+            actor=self.teacher,
+            reason=Booking.SettlementReason.COMPLETED,
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            deactivate_and_anonymize_user(self.student, admin_user=self.admin_user)
+
+        self.assertTrue(
+            Session.objects.filter(session_key=expired_store.session_key).exists()
+        )
 
     def test_deactivated_user_locked_out_of_login_password_reset_and_tokens(self):
         token = email_verification_token_generator.make_token(self.student)

@@ -43,7 +43,7 @@ def _flush_user_sessions(user_id: int) -> None:
     target_user_id = str(user_id)
 
     matching_keys: list[str] = []
-    for session in Session.objects.all().iterator():
+    for session in Session.objects.filter(expire_date__gte=timezone.now()).iterator():
         try:
             data = session.get_decoded()
         except Exception:
@@ -92,12 +92,16 @@ def _validate_deactivation_eligibility(locked_user: "UserType") -> None:
                 f"balance of {wallet.reserved_balance} {wallet.currency}. Settle, "
                 "release, or cancel all active booking or payout holds before deactivation."
             )
-        if wallet.available_balance != Decimal(
-            "0.00"
-        ) or wallet.settled_balance != Decimal("0.00"):
+        if wallet.available_balance != Decimal("0.00"):
             raise ValidationError(
                 f"Cannot deactivate user: wallet #{wallet.id} has an available "
                 f"balance of {wallet.available_balance} {wallet.currency}. Refund or "
+                "settle the remaining funds to 0.00 before deactivation."
+            )
+        if wallet.settled_balance != Decimal("0.00"):
+            raise ValidationError(
+                f"Cannot deactivate user: wallet #{wallet.id} has a non-zero settled "
+                f"balance of {wallet.settled_balance} {wallet.currency}. Refund or "
                 "settle the remaining funds to 0.00 before deactivation."
             )
 
@@ -117,8 +121,10 @@ def _validate_deactivation_eligibility(locked_user: "UserType") -> None:
         )
 
 
-def _anonymize_user_and_profile(locked_user: "UserType") -> None:
-    """Scrub PII fields on User and delete any stored StudentProfile avatar."""
+def _anonymize_user_and_profile(
+    locked_user: "UserType",
+) -> tuple[object, str] | None:
+    """Scrub PII fields on User and clear StudentProfile avatar DB reference."""
     locked_user.is_active = False
     locked_user.set_unusable_password()
     locked_user.email = _anonymized_email(locked_user.id)
@@ -131,13 +137,19 @@ def _anonymize_user_and_profile(locked_user: "UserType") -> None:
     locked_user.timezone = "UTC"
     locked_user.save()
 
+    avatar_to_delete: tuple[object, str] | None = None
     student_profile = (
         StudentProfile.objects.select_for_update().filter(user=locked_user).first()
     )
     if student_profile is not None and student_profile.profile_picture:
-        student_profile.profile_picture.delete(save=False)
+        avatar_to_delete = (
+            student_profile.profile_picture.storage,
+            student_profile.profile_picture.name,
+        )
         student_profile.profile_picture = None
         student_profile.save(update_fields=["profile_picture", "updated_at"])
+
+    return avatar_to_delete
 
 
 def deactivate_and_anonymize_user(
@@ -152,7 +164,7 @@ def deactivate_and_anonymize_user(
     with transaction.atomic():
         locked_user = UserModel.objects.select_for_update().get(pk=user.pk)
         _validate_deactivation_eligibility(locked_user)
-        _anonymize_user_and_profile(locked_user)
+        avatar_to_delete = _anonymize_user_and_profile(locked_user)
 
         Payout.objects.filter(
             student=locked_user,
@@ -161,13 +173,22 @@ def deactivate_and_anonymize_user(
             status=Payout.Status.EXPIRED,
             confirmation_token_hash=None,
         )
-        _flush_user_sessions(locked_user.id)
 
+        user_id = locked_user.id
+        admin_user_id = admin_user.id if admin_user is not None else None
+
+        def _post_commit() -> None:
+            if avatar_to_delete is not None:
+                storage, file_name = avatar_to_delete
+                if file_name:
+                    storage.delete(file_name)
+            _flush_user_sessions(user_id)
+            logger.info(
+                "User deactivated and anonymized: user_id=%s admin_user_id=%s timestamp=%s",
+                user_id,
+                admin_user_id,
+                timezone.now().isoformat(),
+            )
+
+        transaction.on_commit(_post_commit)
         user.refresh_from_db()
-
-        logger.info(
-            "User deactivated and anonymized: user_id=%s admin_user_id=%s timestamp=%s",
-            locked_user.id,
-            admin_user.id if admin_user is not None else None,
-            timezone.now().isoformat(),
-        )
