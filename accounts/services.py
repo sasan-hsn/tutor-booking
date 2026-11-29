@@ -1,0 +1,173 @@
+import logging
+from decimal import Decimal
+from importlib import import_module
+from typing import TYPE_CHECKING
+
+from django.apps import apps
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from accounts.models import StudentProfile, Tenant
+from booking.models import Booking
+from payments.models import Payout
+from wallet.models import Wallet
+
+if TYPE_CHECKING:
+    from accounts.models import User as UserType
+
+logger = logging.getLogger(__name__)
+
+
+def format_validation_error(exc: ValidationError) -> str:
+    """Format a Django ValidationError into a single human-readable string."""
+    return "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+
+
+def _anonymized_email(user_id: int) -> str:
+    return f"deleted_{user_id}@anonymized.local"
+
+
+def _flush_user_sessions(user_id: int) -> None:
+    """Invalidate all stored sessions belonging to the given user via SessionStore."""
+    if not apps.is_installed("django.contrib.sessions"):
+        return
+
+    from django.contrib.sessions.models import Session
+
+    session_engine = import_module(settings.SESSION_ENGINE)
+    session_store = session_engine.SessionStore()
+    target_user_id = str(user_id)
+
+    matching_keys: list[str] = []
+    for session in Session.objects.all().iterator():
+        try:
+            data = session.get_decoded()
+        except Exception:
+            continue
+        if str(data.get("_auth_user_id", "")) == target_user_id:
+            matching_keys.append(session.session_key)
+
+    for session_key in matching_keys:
+        session_store.delete(session_key=session_key)
+
+
+def _validate_deactivation_eligibility(locked_user: "UserType") -> None:
+    """Validate protected-account, wallet balance/hold, and booking/dispute guards."""
+    UserModel = get_user_model()
+    if not locked_user.is_active and locked_user.email == _anonymized_email(
+        locked_user.id
+    ):
+        raise ValidationError("User account is already deactivated and anonymized.")
+
+    if locked_user.is_superuser:
+        raise ValidationError(
+            "Cannot deactivate a superuser account. Revoke superuser privileges "
+            "before deactivation."
+        )
+    if locked_user.is_staff:
+        raise ValidationError(
+            "Cannot deactivate a staff account. Revoke staff privileges before "
+            "deactivation."
+        )
+    if (
+        locked_user.role == UserModel.Role.TEACHER
+        or Tenant.objects.filter(teacher_profile__user_id=locked_user.pk).exists()
+    ):
+        raise ValidationError(
+            "Cannot deactivate a teacher or tenant owner account. Close or "
+            "transfer the tenant before deactivation."
+        )
+
+    wallets = list(
+        Wallet.objects.select_for_update().filter(user=locked_user).order_by("id")
+    )
+    for wallet in wallets:
+        if wallet.reserved_balance != Decimal("0.00"):
+            raise ValidationError(
+                f"Cannot deactivate user: wallet #{wallet.id} has an active reserved "
+                f"balance of {wallet.reserved_balance} {wallet.currency}. Settle, "
+                "release, or cancel all active booking or payout holds before deactivation."
+            )
+        if wallet.available_balance != Decimal(
+            "0.00"
+        ) or wallet.settled_balance != Decimal("0.00"):
+            raise ValidationError(
+                f"Cannot deactivate user: wallet #{wallet.id} has an available "
+                f"balance of {wallet.available_balance} {wallet.currency}. Refund or "
+                "settle the remaining funds to 0.00 before deactivation."
+            )
+
+    student_bookings = Booking.objects.filter(student=locked_user)
+    if student_bookings.filter(status=Booking.Status.DISPUTING).exists():
+        raise ValidationError(
+            "Cannot deactivate user: account has open booking disputes. "
+            "Resolve all disputes before deactivation."
+        )
+    if student_bookings.filter(
+        Q(status__in=[Booking.Status.PENDING, Booking.Status.CONFIRMED])
+        | Q(payment_status=Booking.PaymentStatus.RESERVED)
+    ).exists():
+        raise ValidationError(
+            "Cannot deactivate user: account has pending or confirmed bookings. "
+            "Complete or cancel all pending or confirmed bookings before deactivation."
+        )
+
+
+def _anonymize_user_and_profile(locked_user: "UserType") -> None:
+    """Scrub PII fields on User and delete any stored StudentProfile avatar."""
+    locked_user.is_active = False
+    locked_user.set_unusable_password()
+    locked_user.email = _anonymized_email(locked_user.id)
+    if hasattr(locked_user, "username"):
+        locked_user.username = f"deleted_{locked_user.id}"
+    locked_user.first_name = "Anonymized"
+    locked_user.last_name = "User"
+    locked_user.is_email_verified = False
+    locked_user.pending_email = None
+    locked_user.timezone = "UTC"
+    locked_user.save()
+
+    student_profile = (
+        StudentProfile.objects.select_for_update().filter(user=locked_user).first()
+    )
+    if student_profile is not None and student_profile.profile_picture:
+        student_profile.profile_picture.delete(save=False)
+        student_profile.profile_picture = None
+        student_profile.save(update_fields=["profile_picture", "updated_at"])
+
+
+def deactivate_and_anonymize_user(
+    user: "UserType",
+    admin_user: "UserType | None" = None,
+) -> None:
+    """
+    Soft-deactivate a user account and anonymize PII while preserving financial records.
+    """
+    UserModel = get_user_model()
+
+    with transaction.atomic():
+        locked_user = UserModel.objects.select_for_update().get(pk=user.pk)
+        _validate_deactivation_eligibility(locked_user)
+        _anonymize_user_and_profile(locked_user)
+
+        Payout.objects.filter(
+            student=locked_user,
+            status=Payout.Status.PENDING_CONFIRMATION,
+        ).update(
+            status=Payout.Status.EXPIRED,
+            confirmation_token_hash=None,
+        )
+        _flush_user_sessions(locked_user.id)
+
+        user.refresh_from_db()
+
+        logger.info(
+            "User deactivated and anonymized: user_id=%s admin_user_id=%s timestamp=%s",
+            locked_user.id,
+            admin_user.id if admin_user is not None else None,
+            timezone.now().isoformat(),
+        )
