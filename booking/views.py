@@ -410,7 +410,14 @@ def book_slot(request):
     except SlotUnavailableError as e:
         return JsonResponse({"error": str(e)}, status=409)
     except InsufficientBalanceError as e:
-        return JsonResponse({"error": str(e)}, status=402)
+        return JsonResponse(
+            {
+                "error": str(e),
+                "code": "insufficient_balance",
+                "topup_url": f"{reverse('wallet:student_wallet')}?topup=1",
+            },
+            status=402,
+        )
     except WalletFrozenError as e:
         return JsonResponse({"error": str(e)}, status=403)
     except CurrencyMismatchError as e:

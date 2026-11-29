@@ -17,6 +17,9 @@ from django.db import IntegrityError, transaction
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.legal import extract_terms_version, load_terms_markdown
+from accounts.models import Tenant
+from booking.models import Booking
 from notifications.models import Notification
 from notifications.services import create_and_send_notification
 from payments.eip55 import validate_bep20_address
@@ -31,10 +34,14 @@ from wallet.exceptions import (
     WalletFrozenError,
 )
 from wallet.models import LedgerEntry, Wallet
-from wallet.services import credit_wallet, get_or_create_wallet
+from wallet.services import (
+    credit_wallet,
+    get_or_create_wallet,
+    reconcile_wallet_balances,
+)
 
 if TYPE_CHECKING:
-    from accounts.models import Tenant, User
+    from accounts.models import User
 
 logger = logging.getLogger(__name__)
 
@@ -1650,3 +1657,122 @@ def update_receiving_address(
         raw_address=raw_address,
         provider=provider,
     )
+
+
+def validate_pr5c_prerequisites(tenant: Tenant) -> dict:
+    """
+    Validate Ticket 12, Ticket 13, and Ticket 18 (PR 5B) prerequisites prior to
+    PR 5C production activation (`Tenant.payments_enabled = True`).
+
+    Returns a dictionary containing `errors`, `terms_version`, `active_address`,
+    `discrepancies`, and `unpaid_bookings_count`.
+    """
+    errors: list[str] = []
+    configured_version = (getattr(settings, "TERMS_CURRENT_VERSION", "") or "").strip()
+    doc_version: Optional[str] = None
+
+    if not configured_version:
+        errors.append("settings.TERMS_CURRENT_VERSION must be configured.")
+    else:
+        try:
+            markdown_text = load_terms_markdown()
+            doc_version = extract_terms_version(markdown_text)
+        except (OSError, ValueError) as exc:
+            errors.append(
+                f"Legal Terms deliverable (docs/legal/terms-of-service.md) is invalid or missing: {exc}"
+            )
+        else:
+            if doc_version != configured_version:
+                errors.append(
+                    f"Terms document version '{doc_version}' does not match "
+                    f"settings.TERMS_CURRENT_VERSION '{configured_version}'."
+                )
+
+    active_address = get_active_crypto_receiving_address(tenant)
+    if active_address is None:
+        errors.append(
+            f"Tenant {tenant.id} has no ACTIVE {DEFAULT_RECEIVING_ADDRESS_PROVIDER} PaymentAddress."
+        )
+
+    discrepancies = reconcile_wallet_balances(tenant=tenant)
+    for item in discrepancies:
+        errors.append(
+            f"Reconciliation drift on Wallet #{item['wallet_id']}: "
+            f"settled_delta={item['settled_discrepancy']}, "
+            f"reserved_delta={item['reserved_discrepancy']}."
+        )
+
+    unpaid_bookings_count = Booking.objects.filter(
+        teacher=tenant.teacher_profile,
+        payment_status=Booking.PaymentStatus.UNPAID,
+    ).count()
+
+    return {
+        "errors": errors,
+        "terms_version": doc_version or configured_version,
+        "active_address": (
+            active_address.address if active_address is not None else None
+        ),
+        "discrepancies": discrepancies,
+        "unpaid_bookings_count": unpaid_bookings_count,
+    }
+
+
+def enable_tenant_payments(*, tenant_id: int, confirm: bool = False) -> dict:
+    """
+    Execute PR 5C production activation for a tenant inside an atomic transaction
+    with row-level locking (`Tenant.objects.select_for_update()`).
+
+    - Validates Terms deliverable & version, active PaymentAddress, and zero wallet drift.
+    - When `confirm=True`, converts any residual `UNPAID` bookings on the tenant to
+      `LEGACY_EXTERNAL` and sets `Tenant.payments_enabled = True` idempotently.
+    - When `confirm=False`, operates in read-only dry-run mode.
+    """
+    with transaction.atomic():
+        locked_tenant = (
+            Tenant.objects.select_for_update()
+            .select_related("teacher_profile__user")
+            .get(pk=tenant_id)
+        )
+
+        report = validate_pr5c_prerequisites(locked_tenant)
+        if report["errors"]:
+            raise ValidationError(report["errors"])
+
+        already_enabled = bool(locked_tenant.payments_enabled)
+        unpaid_qs = Booking.objects.filter(
+            teacher=locked_tenant.teacher_profile,
+            payment_status=Booking.PaymentStatus.UNPAID,
+        )
+        unpaid_found = report["unpaid_bookings_count"]
+        migrated_count = 0
+
+        if confirm:
+            if unpaid_found > 0:
+                migrated_count = unpaid_qs.update(
+                    payment_status=Booking.PaymentStatus.LEGACY_EXTERNAL
+                )
+            if not already_enabled:
+                locked_tenant.payments_enabled = True
+                locked_tenant.save(update_fields=["payments_enabled", "updated_at"])
+
+            logger.info(
+                "PR 5C tenant payments activation committed: tenant_id=%s "
+                "already_enabled=%s migrated_unpaid_bookings=%s terms_version=%s",
+                locked_tenant.id,
+                already_enabled,
+                migrated_count,
+                report["terms_version"],
+            )
+
+        return {
+            "tenant_id": locked_tenant.id,
+            "tenant_name": locked_tenant.name,
+            "terms_version": report["terms_version"],
+            "active_address": report["active_address"],
+            "unpaid_bookings_found": unpaid_found,
+            "migrated_bookings_count": migrated_count,
+            "already_enabled": already_enabled,
+            "payments_enabled": locked_tenant.payments_enabled,
+            "committed": confirm,
+        }

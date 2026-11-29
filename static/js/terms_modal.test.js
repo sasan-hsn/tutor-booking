@@ -28,8 +28,12 @@ class MockEl {
         this.checked = false;
         this.textContent = '';
         this.innerHTML = '';
+        this.attributes = {};
         this.classList = new MockClassList(this);
         this.listeners = {};
+    }
+    setAttribute(name, value) {
+        this.attributes[name] = String(value);
     }
     addEventListener(type, fn) {
         if (!this.listeners[type]) this.listeners[type] = [];
@@ -78,14 +82,19 @@ describe('Terms Acceptance Modal & Action Resumption', () => {
             confirmBookingModal: new MockEl('DIV', 'confirmBookingModal'),
             confirmBookingBtn: new MockEl('BUTTON', 'confirmBookingBtn'),
             modalVerificationAlert: new MockEl('DIV', 'modalVerificationAlert'),
+            modalInsufficientBalanceAlert: new MockEl('DIV', 'modalInsufficientBalanceAlert'),
+            modalInsufficientBalanceText: new MockEl('DIV', 'modalInsufficientBalanceText'),
+            modalTopupLink: new MockEl('A', 'modalTopupLink'),
         };
 
         elements.termsAcceptanceModal.dataset.acceptUrl = '/accounts/terms/accept/';
         elements.termsAcceptanceModal.dataset.termsVersion = '2026.1';
         elements.acceptTermsContinueBtn.disabled = true;
         elements.termsAcceptanceErrorAlert.classList.add('d-none');
+        elements.modalInsufficientBalanceAlert.classList.add('d-none');
 
         elements.dayPicker.dataset.bookSlotUrl = '/dashboard/student/book-slot/';
+        elements.dayPicker.dataset.topupUrl = '/wallet/?topup=1';
         elements.dayPicker.dataset.termsRequired = 'true';
         elements.dayPicker.dataset.termsAccepted = 'false';
 
@@ -293,5 +302,83 @@ describe('Terms Acceptance Modal & Action Resumption', () => {
         await elements.confirmBookingBtn.dispatchEvent({ type: 'click' });
         assert.strictEqual(reloaded, true);
         assert.strictEqual(modalStates.termsAcceptanceModal.shown, 0);
+    });
+
+    test('402 insufficient balance displays inline alert with top-up modal link', async () => {
+        elements.dayPicker.dataset.termsAccepted = 'true';
+
+        global.fetch = async (url) => {
+            fetchCalls.push({ url });
+            return {
+                ok: false,
+                status: 402,
+                json: async () => ({
+                    error: 'Insufficient balance for booking hold',
+                    code: 'insufficient_balance',
+                    topup_url: '/wallet/?topup=1',
+                }),
+            };
+        };
+
+        mainModule.initBookingModal();
+
+        await elements.confirmBookingBtn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(elements.modalInsufficientBalanceAlert.classList.contains('d-none'), false);
+        assert.strictEqual(
+            elements.modalInsufficientBalanceText.textContent,
+            'Insufficient balance for booking hold. Add funds to your wallet to book this lesson.'
+        );
+        assert.strictEqual(elements.modalTopupLink.attributes.href, '/wallet/?topup=1');
+        assert.strictEqual(elements.confirmBookingBtn.disabled, false);
+        assert.strictEqual(modalStates.confirmBookingModal.shown, 1);
+    });
+
+    test('Terms accepted -> booking retry returns 402 -> #confirmBookingModal re-opens with #modalInsufficientBalanceAlert visible', async () => {
+        elements.dayPicker.dataset.termsRequired = 'true';
+        elements.dayPicker.dataset.termsAccepted = 'false';
+
+        global.fetch = async (url) => {
+            fetchCalls.push({ url });
+            if (url === '/accounts/terms/accept/') {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({ accepted: true, version: '2026.1' }),
+                };
+            }
+            if (url === '/dashboard/student/book-slot/') {
+                return {
+                    ok: false,
+                    status: 402,
+                    json: async () => ({
+                        error: 'Insufficient balance for booking hold',
+                        code: 'insufficient_balance',
+                        topup_url: '/wallet/?topup=1',
+                    }),
+                };
+            }
+            throw new Error(`Unexpected URL: ${url}`);
+        };
+
+        mainModule.initTermsAcceptanceModal();
+        mainModule.initBookingModal();
+
+        await elements.confirmBookingBtn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(modalStates.confirmBookingModal.hidden, 1);
+        assert.strictEqual(modalStates.termsAcceptanceModal.shown, 1);
+
+        elements.acceptTermsCheckbox.checked = true;
+        await elements.acceptTermsCheckbox.dispatchEvent({ type: 'change' });
+        await elements.acceptTermsContinueBtn.dispatchEvent({ type: 'click' });
+
+        assert.strictEqual(modalStates.termsAcceptanceModal.hidden, 1);
+        assert.strictEqual(modalStates.confirmBookingModal.shown, 1);
+        assert.strictEqual(elements.modalInsufficientBalanceAlert.classList.contains('d-none'), false);
+        assert.strictEqual(
+            elements.modalInsufficientBalanceText.textContent,
+            'Insufficient balance for booking hold. Add funds to your wallet to book this lesson.'
+        );
+        assert.strictEqual(elements.modalTopupLink.attributes.href, '/wallet/?topup=1');
+        assert.strictEqual(elements.confirmBookingBtn.disabled, false);
     });
 });

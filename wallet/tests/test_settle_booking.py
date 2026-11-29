@@ -203,6 +203,7 @@ class SettleBookingServiceTests(TestCase):
         )
 
         # Other non-RESERVED statuses also cleanly return None
+        # (An UNPAID booking can exist from pre-cutover before payments_enabled=True)
         for idx, status in enumerate(
             [
                 Booking.PaymentStatus.NOT_REQUIRED,
@@ -213,6 +214,9 @@ class SettleBookingServiceTests(TestCase):
             start=1,
         ):
             start_at = timezone.now() + timedelta(days=5 + idx)
+            if status == Booking.PaymentStatus.UNPAID:
+                self.tenant.payments_enabled = False
+                self.tenant.save(update_fields=["payments_enabled"])
             b = Booking.objects.create(
                 student=self.student,
                 teacher=self.teacher,
@@ -221,6 +225,9 @@ class SettleBookingServiceTests(TestCase):
                 payment_status=status,
                 held_amount=Decimal("0.00"),
             )
+            if status == Booking.PaymentStatus.UNPAID:
+                self.tenant.payments_enabled = True
+                self.tenant.save(update_fields=["payments_enabled"])
             res = settle_booking(
                 tenant=self.tenant,
                 booking=b,

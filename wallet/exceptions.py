@@ -1,3 +1,6 @@
+from django.core.exceptions import ValidationError
+
+
 class WalletError(Exception):
     """Base exception for all wallet domain errors."""
 
@@ -10,10 +13,17 @@ class WalletFrozenError(WalletError):
     pass
 
 
-class InsufficientBalanceError(WalletError):
+class InsufficientBalanceError(WalletError, ValidationError):
     """Raised when an operation requests more funds than available in the wallet."""
 
-    pass
+    def __init__(self, message, *args, **kwargs):
+        WalletError.__init__(self, message)
+        ValidationError.__init__(self, message, *args, **kwargs)
+
+    def __str__(self):
+        if hasattr(self, "message") and self.message:
+            return str(self.message)
+        return super().__str__()
 
 
 class InvalidAmountError(WalletError, ValueError):

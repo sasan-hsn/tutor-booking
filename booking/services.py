@@ -12,7 +12,11 @@ from django.utils import timezone
 
 from accounts.models import Tenant
 from portfolio.models import TeacherProfile
-from wallet.exceptions import CurrencyMismatchError, TenantMismatchError
+from wallet.exceptions import (
+    CurrencyMismatchError,
+    InsufficientBalanceError,
+    TenantMismatchError,
+)
 from wallet.models import Wallet
 from wallet.services import get_or_create_wallet, reserve_funds, settle_booking
 
@@ -543,12 +547,20 @@ def create_booking_with_hold(
         tenant = Tenant.objects.filter(teacher_profile=locked_teacher).first()
         is_zero_price = price is None or price == Decimal("0.00")
         end_at = start_at + timedelta(minutes=duration_minutes)
+        requires_hold = (
+            not is_zero_price and tenant is not None and tenant.payments_enabled
+        )
 
         initial_payment_status = (
             Booking.PaymentStatus.NOT_REQUIRED
             if is_zero_price
-            else Booking.PaymentStatus.UNPAID
+            else (
+                Booking.PaymentStatus.RESERVED
+                if requires_hold
+                else Booking.PaymentStatus.UNPAID
+            )
         )
+        initial_held_amount = price if requires_hold else Decimal("0.00")
 
         booking = Booking.objects.create(
             student=student,
@@ -559,10 +571,10 @@ def create_booking_with_hold(
             price=price,
             duration_minutes=duration_minutes,
             payment_status=initial_payment_status,
-            held_amount=Decimal("0.00"),
+            held_amount=initial_held_amount,
         )
 
-        if is_zero_price or tenant is None or not tenant.payments_enabled:
+        if not requires_hold:
             return booking
 
         wallet = Wallet.objects.filter(
@@ -588,18 +600,20 @@ def create_booking_with_hold(
                 f"tenant default currency {tenant.default_currency}."
             )
 
-        reserve_funds(
-            tenant=tenant,
-            wallet=locked_wallet,
-            amount=price,
-            idempotency_key=f"tenant:{tenant.id}:booking:{booking.id}:reserve",
-            reference_id=f"booking_{booking.id}",
-            description=f"Booking hold: booking #{booking.id}",
-        )
+        try:
+            reserve_funds(
+                tenant=tenant,
+                wallet=locked_wallet,
+                amount=price,
+                idempotency_key=f"tenant:{tenant.id}:booking:{booking.id}:reserve",
+                reference_id=f"booking_{booking.id}",
+                description=f"Booking hold: booking #{booking.id}",
+            )
+        except InsufficientBalanceError as exc:
+            raise InsufficientBalanceError(
+                "Insufficient balance for booking hold"
+            ) from exc
 
-        booking.payment_status = Booking.PaymentStatus.RESERVED
-        booking.held_amount = price
-        booking.save(update_fields=["payment_status", "held_amount", "updated_at"])
         return booking
 
 
