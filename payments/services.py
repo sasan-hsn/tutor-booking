@@ -1497,38 +1497,23 @@ def lock_tenant_payment_addresses(
     )
 
 
-def update_receiving_address(
+def provision_tenant_receiving_address(
     *,
     tenant: "Tenant",
-    user: "User",
     raw_address: str,
-    current_password: str,
     provider: str = DEFAULT_RECEIVING_ADDRESS_PROVIDER,
 ) -> PaymentAddress:
     """
-    Configure or update a tenant's BEP-20 USDT receiving address.
+    Validate, lock, and provision/schedule a tenant's receiving address.
 
     Enforces:
-    1. Password re-authentication (`PermissionDenied` on mismatch or unauthorized user).
-    2. Strict EIP-55 format and checksum validation (normalizes all-lower/upper to EIP-55).
-    3. Global uniqueness across tenants and rejection of duplicate active/pending addresses.
-    4. First-address rule: zero existing addresses for (tenant, provider) -> immediate ACTIVE.
-    5. Subsequent updates: single PENDING_ACTIVATION invariant (retires any superseded pending
+    1. Strict EIP-55 format and checksum validation (normalizes all-lower/upper to EIP-55).
+    2. Global uniqueness across tenants and rejection of duplicate active/pending addresses.
+    3. First-address rule: zero existing addresses for (tenant, provider) -> immediate ACTIVE.
+    4. Subsequent updates: single PENDING_ACTIVATION invariant (retires any superseded pending
        address), reactivates retired rows with a fresh 24h cooldown, and dispatches a security
        alert email asynchronously via transaction.on_commit.
     """
-    if not user or not getattr(user, "is_authenticated", False):
-        raise PermissionDenied("Authentication is required.")
-
-    teacher_profile = getattr(tenant, "teacher_profile", None)
-    if teacher_profile is None or user.id != teacher_profile.user_id:
-        raise PermissionDenied("Only the storefront teacher can update this address.")
-
-    if not current_password or not user.check_password(current_password):
-        raise PermissionDenied(
-            "Incorrect password. Please enter your current password to confirm this change."
-        )
-
     canonical_address = validate_bep20_address(raw_address)
     cooldown_hours = getattr(
         settings, "RECEIVING_ADDRESS_COOLDOWN_HOURS", RECEIVING_ADDRESS_COOLDOWN_HOURS
@@ -1632,3 +1617,36 @@ def update_receiving_address(
             target.id,
         )
         return target
+
+
+def update_receiving_address(
+    *,
+    tenant: "Tenant",
+    user: "User",
+    raw_address: str,
+    current_password: str,
+    provider: str = DEFAULT_RECEIVING_ADDRESS_PROVIDER,
+) -> PaymentAddress:
+    """
+    Configure or update a tenant's BEP-20 USDT receiving address from the teacher UI.
+
+    Enforces teacher ownership and current-password re-authentication before delegating
+    to `provision_tenant_receiving_address`.
+    """
+    if not user or not getattr(user, "is_authenticated", False):
+        raise PermissionDenied("Authentication is required.")
+
+    teacher_profile = getattr(tenant, "teacher_profile", None)
+    if teacher_profile is None or user.id != teacher_profile.user_id:
+        raise PermissionDenied("Only the storefront teacher can update this address.")
+
+    if not current_password or not user.check_password(current_password):
+        raise PermissionDenied(
+            "Incorrect password. Please enter your current password to confirm this change."
+        )
+
+    return provision_tenant_receiving_address(
+        tenant=tenant,
+        raw_address=raw_address,
+        provider=provider,
+    )
