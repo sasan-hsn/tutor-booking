@@ -451,6 +451,80 @@ class ProcessManualTopupTests(TestCase):
             1,
         )
 
+    def test_process_manual_topup_populates_normalized_txhash_for_hex_reference(self):
+        mixed_ref = "0x" + ("AbCdEf01" * 8)
+        payment = process_manual_topup(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("25.00"),
+            reference_id=mixed_ref,
+            admin_user=self.admin_user,
+        )
+        payment.refresh_from_db()
+        self.assertEqual(payment.txhash, mixed_ref.lower())
+        self.assertEqual(
+            payment.external_id,
+            f"tenant_{self.tenant.id}:manual_{mixed_ref}",
+        )
+        wallet = Wallet.objects.get(
+            tenant=self.tenant,
+            user=self.student_user,
+            currency="USD",
+        )
+        self.assertEqual(wallet.settled_balance, Decimal("25.00"))
+
+    def test_process_manual_topup_extracts_url_txhash_and_leaves_non_hashes_null(self):
+        url_hash = "0X" + ("1234ABcd" * 8)
+        p_url = process_manual_topup(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("20.00"),
+            reference_id=f"https://bscscan.com/tx/{url_hash}?chain=bsc",
+            admin_user=self.admin_user,
+        )
+        p_non_hash = process_manual_topup(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("20.00"),
+            reference_id="receipt_tx_nonhash_1",
+            admin_user=self.admin_user,
+        )
+        p_wallet_addr = process_manual_topup(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("20.00"),
+            reference_id="0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+            admin_user=self.admin_user,
+        )
+        self.assertEqual(p_url.txhash, url_hash.lower())
+        self.assertIsNone(p_non_hash.txhash)
+        self.assertIsNone(p_wallet_addr.txhash)
+
+    def test_process_manual_topup_blocks_case_variant_duplicate_txhash(self):
+        upper_ref = "0x" + ("F" * 64)
+        lower_ref = "0x" + ("f" * 64)
+        process_manual_topup(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("25.00"),
+            reference_id=upper_ref,
+            admin_user=self.admin_user,
+        )
+        with self.assertRaises(IntegrityError):
+            process_manual_topup(
+                tenant=self.tenant,
+                student=self.student_user,
+                amount=Decimal("25.00"),
+                reference_id=lower_ref,
+                admin_user=self.admin_user,
+            )
+        wallet = Wallet.objects.get(
+            tenant=self.tenant,
+            user=self.student_user,
+            currency="USD",
+        )
+        self.assertEqual(wallet.settled_balance, Decimal("25.00"))
+
 
 class ManualTopupConcurrencyTests(TransactionTestCase):
     def setUp(self):

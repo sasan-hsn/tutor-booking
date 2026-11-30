@@ -26,6 +26,10 @@ class Notification(models.Model):
         DISPUTE_RESOLVED = "dispute_resolved", "Dispute Resolved"
         TOPUP_CLAIM_SUBMITTED = "topup_claim_submitted", "Top-Up Claim Submitted"
         PAYOUT_REQUESTED = "payout_requested", "Refund Request Submitted"
+        TOPUP_NEEDS_REVIEW = "topup_needs_review", "Top-Up Needs Review"
+        TOPUP_CREDITED = "topup_credited", "Top-Up Credited"
+        TOPUP_REJECTED = "topup_rejected", "Top-Up Rejected"
+        TOPUP_SECURITY_ALERT = "topup_security_alert", "Top-Up Security Alert"
 
     class Level(models.TextChoices):
         INFO = "info", "Info"

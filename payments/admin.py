@@ -3,6 +3,7 @@ from django.contrib import admin
 from tutor_booking.admin import ReadOnlyModelAdmin
 
 from .models import (
+    BlockchainScanState,
     Order,
     Payment,
     PaymentAddress,
@@ -44,6 +45,7 @@ class OrderAdmin(ReadOnlyModelAdmin):
         "currency",
         "status",
         "idempotency_key",
+        "txid_attempt_count",
         "claimed_at",
         "claimed_txhash",
         "created_at",
@@ -67,18 +69,37 @@ class PaymentAdmin(ReadOnlyModelAdmin):
         "order",
         "claimed_by",
         "provider",
+        "txhash",
+        "log_index",
         "gross_amount",
         "net_amount",
         "currency",
         "status",
+        "reviewed_by",
+        "reviewed_at",
         "created_at",
     )
     list_filter = ("status", "provider", "currency")
     search_fields = (
         "external_id",
+        "txhash",
         "claimed_by__username",
         "tenant__name",
     )
+
+
+@admin.register(BlockchainScanState)
+class BlockchainScanStateAdmin(ReadOnlyModelAdmin):
+    list_display = (
+        "provider",
+        "last_scanned_block",
+        "last_scanned_block_time",
+        "last_scanned_at",
+        "locked_until",
+        "consecutive_failures",
+    )
+    search_fields = ("provider", "last_error")
+    readonly_fields = ("last_scanned_at",)
 
 
 @admin.register(Payout)

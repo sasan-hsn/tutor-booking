@@ -192,3 +192,21 @@ class NotificationModelTests(TestCase):
         )
         self.assertEqual(notif_24h.event_type, "lesson_reminder_24h")
         self.assertEqual(notif_1h.event_type, "lesson_reminder_1h")
+
+    def test_crypto_topup_event_types(self):
+        expected = [
+            (Notification.EventType.TOPUP_NEEDS_REVIEW, "topup_needs_review"),
+            (Notification.EventType.TOPUP_CREDITED, "topup_credited"),
+            (Notification.EventType.TOPUP_REJECTED, "topup_rejected"),
+            (Notification.EventType.TOPUP_SECURITY_ALERT, "topup_security_alert"),
+        ]
+        for choice, expected_value in expected:
+            with self.subTest(event_type=expected_value):
+                self.assertEqual(choice, expected_value)
+                notif = Notification.objects.create(
+                    recipient=self.recipient,
+                    event_type=choice,
+                    title=f"Event {expected_value}",
+                    message="Crypto deposit update",
+                )
+                self.assertEqual(notif.event_type, expected_value)
