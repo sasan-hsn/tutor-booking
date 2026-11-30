@@ -10,6 +10,15 @@ from payments.providers.crypto_usdt.rpc import (
     NodeHealth,
     RequestsJsonRpcTransport,
 )
+from payments.providers.crypto_usdt.services import (
+    NEUTRAL_TXID_REPLAY_ERROR,
+    FailureReason,
+    ReviewReason,
+    TxidSubmissionResult,
+    VerificationRoutingResult,
+    submit_txid_for_order,
+    verify_crypto_payment,
+)
 from payments.providers.crypto_usdt.verifier import (
     BscTransferVerifier,
     DecodedTransfer,
@@ -30,10 +39,17 @@ __all__ = [
     "BscRpcTransportError",
     "BscTransferVerifier",
     "DecodedTransfer",
+    "FailureReason",
+    "NEUTRAL_TXID_REPLAY_ERROR",
     "NativeBnbTransfer",
     "NodeHealth",
     "ReceiptOutcome",
     "ReceiptVerificationResult",
     "RequestsJsonRpcTransport",
+    "ReviewReason",
+    "TxidSubmissionResult",
+    "VerificationRoutingResult",
     "quantize_usdt_amount",
+    "submit_txid_for_order",
+    "verify_crypto_payment",
 ]

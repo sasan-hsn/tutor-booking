@@ -1,0 +1,13 @@
+Hello {{ teacher_name }},
+
+A BEP-20 USDT deposit requires manual review in your Finance dashboard.
+
+Student: {{ student_display }}
+{% if order_id %}Order ID: #{{ order_id }}
+{% endif %}Verified Amount: ${{ amount_display }} {{ currency }}
+Review Reason: {{ review_reason_label }}
+{% if txhash %}Transaction Hash: {{ txhash }}
+{% endif %}Network: BNB Smart Chain (BEP-20) USDT
+
+Review and triage this deposit in your Finance dashboard: {{ finance_url }}
+Site: {{ site_domain }}

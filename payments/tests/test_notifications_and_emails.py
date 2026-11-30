@@ -9,6 +9,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import Tenant, User
+from notifications.models import Notification
 from payments.models import PaymentAddress, Payout
 from payments.services import (
     create_payout_request,
@@ -347,3 +348,142 @@ class TopUpEmailAndClaimLinkTests(TestCase):
         self.assertIn(new_addr, html)
         self.assertIn("24-hour", html)
         self.assertIn(new_addr, sent.body)
+
+    def test_crypto_topup_credited_email_includes_method_and_full_66_char_txhash(self):
+        from payments.models import Payment
+        from payments.services import mark_payment_successful
+
+        full_txhash = "0x" + "1234567890abcdef" * 4
+        order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student,
+            amount=Decimal("25.00"),
+        )
+        payment = Payment.objects.create(
+            tenant=self.tenant,
+            order=order,
+            claimed_by=self.student,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{full_txhash}:1",
+            txhash=full_txhash,
+            log_index=1,
+            gross_amount=Decimal("25.00"),
+            fee_amount=Decimal("0.00"),
+            net_amount=Decimal("25.00"),
+            currency="USD",
+            status=Payment.Status.PENDING_VERIFICATION,
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            mark_payment_successful(payment=payment)
+
+        self.assertEqual(len(mail.outbox), 1)
+        sent = mail.outbox[0]
+        html = sent.alternatives[0][0]
+        self.assertIn("Wallet Deposit (BEP-20 USDT)", sent.body)
+        self.assertIn("Wallet Deposit (BEP-20 USDT)", html)
+        self.assertIn(full_txhash, sent.body)
+        self.assertIn(full_txhash, html)
+        self.assertNotIn(f"bsc_usdt:{full_txhash}", sent.body)
+
+        notif = Notification.objects.get(
+            recipient=self.student,
+            event_type=Notification.EventType.TOPUP_CREDITED,
+        )
+        self.assertIn("25.00", notif.message)
+
+    def test_needs_review_and_security_alert_notifications_deduped_and_rollback_safe(
+        self,
+    ):
+        from payments.models import Payment
+        from payments.services import (
+            schedule_topup_needs_review_notification,
+            schedule_topup_rejected_notification,
+            schedule_topup_security_alert,
+        )
+
+        txhash = "0x" + "ab" * 32
+        order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student,
+            amount=Decimal("25.00"),
+        )
+        payment = Payment.objects.create(
+            tenant=self.tenant,
+            order=order,
+            claimed_by=self.student,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{txhash}:0",
+            txhash=txhash,
+            log_index=0,
+            gross_amount=Decimal("19.50"),
+            fee_amount=Decimal("0.00"),
+            net_amount=Decimal("19.50"),
+            currency="USD",
+            status=Payment.Status.NEEDS_REVIEW,
+            raw_metadata={"review_reason": "underpayment"},
+        )
+
+        # Rollback suppresses both Notification and email
+        with self.assertRaises(_SimulatedRollback):
+            with self.captureOnCommitCallbacks(execute=True):
+                with transaction.atomic():
+                    schedule_topup_needs_review_notification(payment=payment)
+                    schedule_topup_security_alert(
+                        tenant=self.tenant,
+                        student=self.student,
+                        order=order,
+                        txhash=txhash,
+                    )
+                    raise _SimulatedRollback("rollback notifications")
+
+        self.assertEqual(Notification.objects.count(), 0)
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Commit dispatches once; second call with same identity is deduplicated
+        with self.captureOnCommitCallbacks(execute=True):
+            schedule_topup_needs_review_notification(payment=payment)
+            schedule_topup_needs_review_notification(payment=payment)
+            schedule_topup_security_alert(
+                tenant=self.tenant,
+                student=self.student,
+                order=order,
+                txhash=txhash,
+            )
+            schedule_topup_security_alert(
+                tenant=self.tenant,
+                student=self.student,
+                order=order,
+                txhash=txhash,
+            )
+            schedule_topup_rejected_notification(
+                payment=payment,
+                reason="Wrong network transfer returned",
+            )
+            schedule_topup_rejected_notification(
+                payment=payment,
+                reason="Wrong network transfer returned",
+            )
+
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.teacher,
+                event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.teacher,
+                event_type=Notification.EventType.TOPUP_SECURITY_ALERT,
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.student,
+                event_type=Notification.EventType.TOPUP_REJECTED,
+            ).count(),
+            1,
+        )
+        self.assertEqual(len(mail.outbox), 3)

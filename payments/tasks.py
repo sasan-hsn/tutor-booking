@@ -173,6 +173,157 @@ def safe_send_topup_credited_email(payment_id: int) -> None:
     max_retries=3,
     default_retry_delay=60,
     retry_backoff=True,
+    name="payments.tasks.send_topup_needs_review_email_task",
+)
+def send_topup_needs_review_email_task(
+    self, payment_id: int, review_reason: str = ""
+) -> bool:
+    """Async task to alert the teacher when a crypto deposit requires manual review."""
+    try:
+        payment = Payment.objects.select_related(
+            "tenant__teacher_profile__user",
+            "order__student",
+            "claimed_by",
+        ).get(pk=payment_id)
+    except Payment.DoesNotExist:
+        logger.warning(
+            "Payment #%s not found; skipping top-up needs-review email.",
+            payment_id,
+        )
+        return False
+
+    return _execute_payment_email_task(
+        self,
+        lambda: emails.send_topup_needs_review_email(
+            payment, review_reason=review_reason
+        ),
+        "top-up needs-review email",
+        payment_id,
+    )
+
+
+def safe_send_topup_needs_review_email(
+    payment_id: int, review_reason: str = ""
+) -> None:
+    """Safely enqueue top-up needs-review teacher alert email."""
+    _safe_enqueue_payment_email(
+        send_topup_needs_review_email_task,
+        "top-up needs-review email",
+        payment_id,
+        review_reason,
+    )
+
+
+@shared_task(
+    bind=True,
+    max_retries=3,
+    default_retry_delay=60,
+    retry_backoff=True,
+    name="payments.tasks.send_topup_security_alert_email_task",
+)
+def send_topup_security_alert_email_task(
+    self,
+    tenant_id: int,
+    student_id: int,
+    order_id: int | None,
+    txhash: str,
+) -> bool:
+    """Async task to alert the teacher when a duplicate/replayed TXID submission occurs."""
+    from django.contrib.auth import get_user_model
+
+    from accounts.models import Tenant
+
+    UserModel = get_user_model()
+    tenant = (
+        Tenant.objects.select_related("teacher_profile__user")
+        .filter(pk=tenant_id)
+        .first()
+    )
+    student = UserModel.objects.filter(pk=student_id).first()
+    if tenant is None or student is None:
+        logger.warning(
+            "Tenant #%s or Student #%s not found; skipping top-up security alert email.",
+            tenant_id,
+            student_id,
+        )
+        return False
+    order = Order.objects.filter(pk=order_id).first() if order_id is not None else None
+
+    return _execute_payment_email_task(
+        self,
+        lambda: emails.send_topup_security_alert_email(
+            tenant=tenant,
+            student=student,
+            order=order,
+            txhash=txhash,
+        ),
+        "top-up security alert email",
+        order_id or student_id,
+    )
+
+
+def safe_send_topup_security_alert_email(
+    tenant_id: int,
+    student_id: int,
+    order_id: int | None,
+    txhash: str,
+) -> None:
+    """Safely enqueue top-up duplicate TXID security alert email."""
+    _safe_enqueue_payment_email(
+        send_topup_security_alert_email_task,
+        "top-up security alert email",
+        tenant_id,
+        student_id,
+        order_id,
+        txhash,
+    )
+
+
+@shared_task(
+    bind=True,
+    max_retries=3,
+    default_retry_delay=60,
+    retry_backoff=True,
+    name="payments.tasks.send_topup_rejected_email_task",
+)
+def send_topup_rejected_email_task(self, payment_id: int, reason: str = "") -> bool:
+    """Async task to notify the student when a deposit review is rejected."""
+    try:
+        payment = Payment.objects.select_related(
+            "tenant",
+            "order__student",
+            "claimed_by",
+        ).get(pk=payment_id)
+    except Payment.DoesNotExist:
+        logger.warning(
+            "Payment #%s not found; skipping top-up rejected email.",
+            payment_id,
+        )
+        return False
+
+    return _execute_payment_email_task(
+        self,
+        lambda: emails.send_topup_rejected_email(payment, reason=reason),
+        "top-up rejected email",
+        payment_id,
+    )
+
+
+def safe_send_topup_rejected_email(payment_id: int, reason: str = "") -> None:
+    """Safely enqueue top-up rejected student notification email."""
+    _safe_enqueue_payment_email(
+        send_topup_rejected_email_task,
+        "top-up rejected email",
+        payment_id,
+        reason,
+    )
+
+
+@shared_task(
+    bind=True,
+    max_retries=3,
+    default_retry_delay=60,
+    retry_backoff=True,
     name="payments.tasks.send_payout_confirmation_email_task",
 )
 def send_payout_confirmation_email_task(

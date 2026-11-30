@@ -278,6 +278,186 @@ class MarkPaymentSuccessfulTests(TestCase):
             mark_payment_successful(payment=self.payment)
         self.assertIn("tenant mismatch", str(ctx.exception))
 
+    def test_mark_payment_successful_requires_order_or_claimed_by(self):
+        unassigned = Payment.objects.create(
+            tenant=self.tenant,
+            order=None,
+            claimed_by=None,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:0x{'1' * 64}:0",
+            txhash="0x" + "1" * 64,
+            log_index=0,
+            gross_amount=Decimal("25.00"),
+            net_amount=Decimal("25.00"),
+            currency="USD",
+            status=Payment.Status.NEEDS_REVIEW,
+        )
+        with self.assertRaises(ValidationError):
+            mark_payment_successful(payment=unassigned)
+
+    def test_mark_payment_successful_rejects_rejected_payment(self):
+        self.payment.status = Payment.Status.REJECTED
+        self.payment.save(update_fields=["status"])
+
+        with self.assertRaises(ValidationError):
+            mark_payment_successful(payment=self.payment)
+
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, Payment.Status.REJECTED)
+        self.assertFalse(
+            Wallet.objects.filter(tenant=self.tenant, user=self.student_user).exists()
+        )
+
+    def test_mark_payment_successful_rejects_cancelled_order(self):
+        cancelled_order = Order.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("25.00"),
+            currency="USD",
+            status=Order.Status.CANCELLED,
+            idempotency_key="order_cancelled_key",
+            expires_at=timezone.now() + timedelta(hours=24),
+        )
+        self.payment.order = cancelled_order
+        self.payment.save(update_fields=["order"])
+
+        with self.assertRaises(ValidationError):
+            mark_payment_successful(payment=self.payment)
+
+        self.payment.refresh_from_db()
+        cancelled_order.refresh_from_db()
+        self.assertEqual(self.payment.status, Payment.Status.INITIATED)
+        self.assertEqual(cancelled_order.status, Order.Status.CANCELLED)
+        self.assertFalse(
+            Wallet.objects.filter(tenant=self.tenant, user=self.student_user).exists()
+        )
+
+    def test_mark_payment_successful_completes_expired_order_and_preserves_completed_order_timestamp(
+        self,
+    ):
+        expired_order = Order.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("25.00"),
+            currency="USD",
+            status=Order.Status.EXPIRED,
+            idempotency_key="order_expired_key",
+            expires_at=timezone.now() - timedelta(hours=2),
+        )
+        self.payment.order = expired_order
+        self.payment.save(update_fields=["order"])
+
+        mark_payment_successful(payment=self.payment)
+        expired_order.refresh_from_db()
+        self.assertEqual(expired_order.status, Order.Status.COMPLETED)
+        self.assertIsNotNone(expired_order.completed_at)
+
+        # A second payment on an already-COMPLETED order must not overwrite completed_at
+        original_completed_at = expired_order.completed_at
+        second_payment = Payment.objects.create(
+            tenant=self.tenant,
+            order=expired_order,
+            claimed_by=self.student_user,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:0x{'2' * 64}:0",
+            txhash="0x" + "2" * 64,
+            log_index=0,
+            gross_amount=Decimal("10.00"),
+            net_amount=Decimal("10.00"),
+            currency="USD",
+            status=Payment.Status.NEEDS_REVIEW,
+        )
+        mark_payment_successful(payment=second_payment)
+        expired_order.refresh_from_db()
+        self.assertEqual(expired_order.completed_at, original_completed_at)
+
+    def test_mark_payment_successful_writes_provider_aware_ledger_descriptions(self):
+        mark_payment_successful(payment=self.payment)
+        manual_entry = LedgerEntry.objects.get(
+            idempotency_key=f"tenant:{self.tenant.id}:payment:{self.payment.id}:credit"
+        )
+        self.assertEqual(
+            manual_entry.description,
+            f"Manual top-up: {self.payment.external_id}",
+        )
+
+        txhash = "0x" + "ab" * 32
+        crypto_payment = Payment.objects.create(
+            tenant=self.tenant,
+            claimed_by=self.student_user,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{txhash}:0",
+            txhash=txhash,
+            log_index=0,
+            gross_amount=Decimal("20.00"),
+            net_amount=Decimal("20.00"),
+            currency="USD",
+            status=Payment.Status.PENDING_VERIFICATION,
+        )
+        mark_payment_successful(payment=crypto_payment)
+        crypto_entry = LedgerEntry.objects.get(
+            idempotency_key=f"tenant:{self.tenant.id}:payment:{crypto_payment.id}:credit"
+        )
+        self.assertEqual(crypto_entry.description, f"BEP-20 USDT deposit: {txhash}")
+
+    def test_mark_payment_successful_resolves_db_order_when_stale_memory_instance_has_none(
+        self,
+    ):
+        order = Order.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("25.00"),
+            currency="USD",
+            status=Order.Status.PENDING,
+            idempotency_key="order_stale_mem_key",
+            expires_at=timezone.now() + timedelta(hours=24),
+        )
+        stale_payment = Payment.objects.create(
+            tenant=self.tenant,
+            order=None,
+            claimed_by=self.student_user,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:0x{'3' * 64}:0",
+            txhash="0x" + "3" * 64,
+            log_index=0,
+            gross_amount=Decimal("25.00"),
+            net_amount=Decimal("25.00"),
+            currency="USD",
+            status=Payment.Status.NEEDS_REVIEW,
+        )
+        Payment.objects.filter(pk=stale_payment.pk).update(order=order)
+        self.assertIsNone(stale_payment.order_id)
+
+        mark_payment_successful(payment=stale_payment)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.COMPLETED)
+
+    def test_attach_ledger_display_fields_formats_crypto_usdt_entries(self):
+        from zoneinfo import ZoneInfo
+
+        from payments.services import attach_ledger_display_fields
+
+        txhash = "0x" + "ef" * 32
+        crypto_payment = Payment.objects.create(
+            tenant=self.tenant,
+            claimed_by=self.student_user,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{txhash}:0",
+            txhash=txhash,
+            log_index=0,
+            gross_amount=Decimal("25.00"),
+            net_amount=Decimal("25.00"),
+            currency="USD",
+            status=Payment.Status.PENDING_VERIFICATION,
+        )
+        mark_payment_successful(payment=crypto_payment)
+        entry = LedgerEntry.objects.select_related("wallet", "wallet__user").get(
+            idempotency_key=f"tenant:{self.tenant.id}:payment:{crypto_payment.id}:credit"
+        )
+        attach_ledger_display_fields([entry], self.tenant, ZoneInfo("UTC"))
+        self.assertEqual(entry.display_reference, txhash)
+        self.assertEqual(entry.display_description, "Wallet Deposit (BEP-20 USDT)")
+
 
 class ProcessManualTopupTests(TestCase):
     def setUp(self):

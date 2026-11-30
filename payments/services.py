@@ -29,7 +29,7 @@ from payments.exceptions import (
     TopupOrderConflictError,
 )
 from payments.models import Order, Payment, PaymentAddress, Payout
-from payments.txhash import extract_txhash_from_reference
+from payments.txhash import extract_txhash_from_reference, format_short_txhash
 from wallet.exceptions import (
     TenantMismatchError,
     WalletFrozenError,
@@ -337,6 +337,72 @@ def cancel_pending_topup_order(
         return locked_order
 
 
+def resolve_payment_student(payment: Payment) -> Optional["User"]:
+    """Return the student associated with a Payment via its Order or claimed_by."""
+    if getattr(payment, "order", None) is not None:
+        return payment.order.student
+    return payment.claimed_by
+
+
+def extract_payment_notes(payment: Payment) -> str:
+    """Return any teacher/admin verification or override notes stored on a Payment."""
+    meta = payment.raw_metadata or {}
+    if payment.provider == DEFAULT_RECEIVING_ADDRESS_PROVIDER:
+        raw = (
+            meta.get("notes")
+            or meta.get("manual_credit_note")
+            or meta.get("override_reason")
+            or ""
+        )
+    else:
+        raw = meta.get("notes") or ""
+    return str(raw).strip()
+
+
+def lock_order_then_payment(
+    *,
+    payment: Payment,
+    initial_order_id: Optional[int] = None,
+) -> tuple[Optional[Order], Payment]:
+    """
+    Acquire row locks inside an active transaction strictly in Order -> Payment order.
+    Raises ValidationError if order linkage changes concurrently or tenant mismatches.
+    """
+    order_id = initial_order_id if initial_order_id is not None else payment.order_id
+    if order_id is None:
+        order_id = (
+            Payment.objects.filter(pk=payment.pk)
+            .values_list("order_id", flat=True)
+            .first()
+        )
+
+    locked_order = None
+    if order_id is not None:
+        locked_order = Order.objects.select_for_update().get(pk=order_id)
+        if locked_order.tenant_id != payment.tenant_id:
+            raise ValidationError("Order and Payment tenant mismatch.")
+
+    locked_payment = Payment.objects.select_for_update().get(pk=payment.pk)
+    if locked_payment.order_id is not None and (
+        locked_order is None or locked_order.id != locked_payment.order_id
+    ):
+        raise ValidationError(
+            "Payment order linkage changed concurrently; retry under Order lock."
+        )
+    if locked_order is not None and locked_order.tenant_id != locked_payment.tenant_id:
+        raise ValidationError("Order and Payment tenant mismatch.")
+
+    return locked_order, locked_payment
+
+
+def _build_topup_ledger_description(payment: Payment) -> str:
+    """Build the provider-aware immutable LedgerEntry description for a credited Payment."""
+    if payment.provider == DEFAULT_RECEIVING_ADDRESS_PROVIDER:
+        tx_ref = payment.txhash or payment.external_id
+        return f"BEP-20 USDT deposit: {tx_ref}"[:255]
+    return f"Manual top-up: {payment.external_id}"[:255]
+
+
 def mark_payment_successful(
     *,
     payment: Payment,
@@ -345,20 +411,25 @@ def mark_payment_successful(
     """
     Marks a payment as COMPLETED and credits the student's wallet atomically.
     Executes under transaction.atomic() with consistent lock ordering:
-    Order (if linked) -> Payment -> Wallet.
+    Order (if linked) -> Payment -> Wallet (or Payment -> Wallet when order is None).
     Idempotent: does nothing if payment is already COMPLETED.
+    Strictly rejects REJECTED/FAILED payments and CANCELLED orders.
     """
     with transaction.atomic():
-        locked_order = None
-        if payment.order_id:
-            locked_order = Order.objects.select_for_update().get(pk=payment.order_id)
-            if locked_order.tenant_id != payment.tenant_id:
-                raise ValidationError("Order and Payment tenant mismatch.")
-
-        locked_payment = Payment.objects.select_for_update().get(pk=payment.pk)
+        locked_order, locked_payment = lock_order_then_payment(payment=payment)
 
         if locked_payment.status == Payment.Status.COMPLETED:
             return locked_payment
+
+        if locked_payment.status in (Payment.Status.REJECTED, Payment.Status.FAILED):
+            raise ValidationError(
+                f"Cannot mark payment in '{locked_payment.status}' status as successful."
+            )
+
+        if locked_order is not None and locked_order.status == Order.Status.CANCELLED:
+            raise TopupOrderConflictError(
+                "Cancelled top-up orders cannot be completed."
+            )
 
         student = locked_order.student if locked_order else locked_payment.claimed_by
         if student is None:
@@ -380,7 +451,7 @@ def mark_payment_successful(
             amount=locked_payment.net_amount,
             idempotency_key=idempotency_key,
             reference_id=locked_payment.external_id,
-            description=f"Manual top-up: {locked_payment.external_id}",
+            description=_build_topup_ledger_description(locked_payment),
         )
 
         now = timezone.now()
@@ -390,12 +461,21 @@ def mark_payment_successful(
             locked_payment.raw_metadata.update(raw_metadata)
         locked_payment.save(update_fields=["status", "completed_at", "raw_metadata"])
 
-        if locked_order and locked_order.status != Order.Status.COMPLETED:
+        if locked_order and locked_order.status in (
+            Order.Status.PENDING,
+            Order.Status.EXPIRED,
+        ):
             locked_order.status = Order.Status.COMPLETED
             locked_order.completed_at = now
             locked_order.save(update_fields=["status", "completed_at"])
 
         import payments.tasks as payment_tasks
+
+        if locked_payment.provider == DEFAULT_RECEIVING_ADDRESS_PROVIDER:
+            schedule_topup_credited_notification(
+                payment=locked_payment,
+                student=student,
+            )
 
         transaction.on_commit(
             lambda pid=locked_payment.id: payment_tasks.safe_send_topup_credited_email(
@@ -406,11 +486,233 @@ def mark_payment_successful(
         payment.status = locked_payment.status
         payment.completed_at = locked_payment.completed_at
         payment.raw_metadata = locked_payment.raw_metadata
+        payment.order_id = locked_payment.order_id
         if payment.order and locked_order:
             payment.order.status = locked_order.status
             payment.order.completed_at = locked_order.completed_at
 
         return locked_payment
+
+
+def _create_dedup_notification(
+    *,
+    recipient,
+    event_type: str,
+    title: str,
+    message: str,
+    dedup_key: str,
+    actor=None,
+    level: str = Notification.Level.INFO,
+    action_url: str = "",
+    metadata: Optional[dict] = None,
+) -> Optional[Notification]:
+    """
+    Create and schedule a WebSocket Notification at most once per (recipient, event_type, dedup_key).
+    Runs inside the caller's transaction so rollbacks revert the notification cleanly.
+    """
+    if Notification.objects.filter(
+        recipient=recipient,
+        event_type=event_type,
+        metadata__dedup_key=dedup_key,
+    ).exists():
+        return None
+
+    payload_meta = dict(metadata or {})
+    payload_meta["dedup_key"] = dedup_key
+    return create_and_send_notification(
+        recipient=recipient,
+        actor=actor,
+        event_type=event_type,
+        level=level,
+        title=title,
+        message=message,
+        action_url=action_url,
+        metadata=payload_meta,
+    )
+
+
+def schedule_topup_needs_review_notification(*, payment: Payment) -> None:
+    """
+    Create a deduplicated teacher Notification for a NEEDS_REVIEW crypto deposit
+    and dispatch the corresponding teacher email strictly on transaction commit.
+    """
+    teacher_profile = getattr(payment.tenant, "teacher_profile", None)
+    teacher_user = getattr(teacher_profile, "user", None) if teacher_profile else None
+    if teacher_user is None:
+        return
+
+    meta = payment.raw_metadata or {}
+    review_reason = str(meta.get("review_reason") or "needs_review").strip()
+    dedup_key = f"needs_review:{payment.id}:{review_reason}"
+    student = resolve_payment_student(payment)
+    student_label = (
+        get_user_display_name(student)
+        if student is not None
+        else "Unassigned / Unasserted"
+    )
+    reason_label = review_reason.replace("_", " ")
+
+    _create_dedup_notification(
+        recipient=teacher_user,
+        actor=student,
+        event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+        level=Notification.Level.WARNING,
+        title="Crypto Deposit Needs Review",
+        message=(
+            f"${payment.net_amount:.2f} {payment.currency} BEP-20 USDT deposit "
+            f"({student_label}) flagged for review ({reason_label})."
+        ),
+        action_url=reverse("payments:teacher_finance"),
+        dedup_key=dedup_key,
+        metadata={
+            "payment_id": payment.id,
+            "order_id": payment.order_id,
+            "txhash": payment.txhash or "",
+            "review_reason": review_reason,
+            "amount": f"{payment.net_amount:.2f}",
+            "currency": payment.currency,
+        },
+    )
+
+    import payments.tasks as payment_tasks
+
+    transaction.on_commit(
+        lambda pid=payment.id, rr=review_reason: payment_tasks.safe_send_topup_needs_review_email(
+            pid, rr
+        )
+    )
+
+
+def schedule_topup_security_alert(
+    *,
+    tenant: "Tenant",
+    student: "User",
+    order: Optional[Order],
+    txhash: str,
+) -> None:
+    """
+    Create a deduplicated teacher TOPUP_SECURITY_ALERT Notification and enqueue
+    the high-priority security alert email on transaction commit.
+    """
+    teacher_profile = getattr(tenant, "teacher_profile", None)
+    teacher_user = getattr(teacher_profile, "user", None) if teacher_profile else None
+    if teacher_user is None:
+        return
+
+    clean_txhash = txhash.lower()
+    dedup_key = (
+        f"security_alert:tenant_{tenant.id}:student_{student.id}:tx_{clean_txhash}"
+    )
+    student_name = get_user_display_name(student)
+
+    _create_dedup_notification(
+        recipient=teacher_user,
+        actor=student,
+        event_type=Notification.EventType.TOPUP_SECURITY_ALERT,
+        level=Notification.Level.WARNING,
+        title="Duplicate TXID Attempt Blocked",
+        message=(
+            f"{student_name} attempted to submit an already-recorded transaction hash "
+            f"({format_short_txhash(clean_txhash)})."
+        ),
+        action_url=reverse("payments:teacher_finance"),
+        dedup_key=dedup_key,
+        metadata={
+            "tenant_id": tenant.id,
+            "student_id": student.id,
+            "order_id": getattr(order, "id", None),
+            "txhash": clean_txhash,
+        },
+    )
+
+    import payments.tasks as payment_tasks
+
+    order_id = getattr(order, "id", None)
+    transaction.on_commit(
+        lambda tid=tenant.id, sid=student.id, oid=order_id, tx=clean_txhash: payment_tasks.safe_send_topup_security_alert_email(
+            tid, sid, oid, tx
+        )
+    )
+
+
+def schedule_topup_credited_notification(
+    *,
+    payment: Payment,
+    student: Optional["User"] = None,
+) -> None:
+    """
+    Create a deduplicated student TOPUP_CREDITED Notification for a completed crypto deposit.
+    """
+    target_student = student or resolve_payment_student(payment)
+    if target_student is None:
+        return
+
+    dedup_key = f"topup_credited:{payment.id}"
+    _create_dedup_notification(
+        recipient=target_student,
+        event_type=Notification.EventType.TOPUP_CREDITED,
+        level=Notification.Level.SUCCESS,
+        title="Wallet Deposit Credited",
+        message=(
+            f"+${payment.net_amount:.2f} {payment.currency} from your BEP-20 USDT deposit "
+            f"has been credited to your wallet."
+        ),
+        action_url=reverse("wallet:student_wallet"),
+        dedup_key=dedup_key,
+        metadata={
+            "payment_id": payment.id,
+            "order_id": payment.order_id,
+            "txhash": payment.txhash or "",
+            "amount": f"{payment.net_amount:.2f}",
+            "currency": payment.currency,
+        },
+    )
+
+
+def schedule_topup_rejected_notification(
+    *,
+    payment: Payment,
+    reason: str = "",
+) -> None:
+    """
+    Create a deduplicated student TOPUP_REJECTED Notification and enqueue the
+    rejection email strictly on transaction commit.
+    """
+    student = resolve_payment_student(payment)
+    if student is None:
+        return
+
+    resolved_reason = (
+        reason or (payment.raw_metadata or {}).get("rejection_reason") or ""
+    ).strip()
+    dedup_key = f"topup_rejected:{payment.id}"
+    reason_suffix = f" Reason: {resolved_reason}" if resolved_reason else ""
+
+    _create_dedup_notification(
+        recipient=student,
+        event_type=Notification.EventType.TOPUP_REJECTED,
+        level=Notification.Level.WARNING,
+        title="Deposit Review Rejected",
+        message=(
+            f"Your BEP-20 USDT deposit review could not be approved.{reason_suffix}"
+        ),
+        action_url=reverse("wallet:student_wallet"),
+        dedup_key=dedup_key,
+        metadata={
+            "payment_id": payment.id,
+            "order_id": payment.order_id,
+            "txhash": payment.txhash or "",
+            "reason": resolved_reason,
+        },
+    )
+
+    import payments.tasks as payment_tasks
+
+    transaction.on_commit(
+        lambda pid=payment.id, r=resolved_reason: payment_tasks.safe_send_topup_rejected_email(
+            pid, r
+        )
+    )
 
 
 def build_manual_external_id(tenant_id: int, reference_id: str) -> str:
@@ -1307,6 +1609,7 @@ def release_payout(
 FORMULA_INJECTION_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _MANUAL_PREFIX_RE = re.compile(r"^tenant_\d+:manual_")
 _MANUAL_TOPUP_DESC_RE = re.compile(r"^Manual top-up:\s*tenant_\d+:manual_")
+_CRYPTO_DEPOSIT_DESC_RE = re.compile(r"^BEP-20 USDT deposit:\s*", re.IGNORECASE)
 _REJECT_DESC_RE = re.compile(r"^Payout rejected \((.+)\): payout #\d+$")
 
 
@@ -1392,29 +1695,47 @@ def attach_ledger_display_fields(
     entries: list[LedgerEntry], tenant: "Tenant", viewer_tz: ZoneInfo
 ) -> None:
     """Attach localized timestamps, student names, stripped references, and manual notes."""
-    manual_refs = [
-        e.reference_id for e in entries if _MANUAL_PREFIX_RE.match(e.reference_id or "")
+    payment_refs = [
+        e.reference_id
+        for e in entries
+        if _MANUAL_PREFIX_RE.match(e.reference_id or "")
+        or (e.reference_id or "").startswith("bsc_usdt:")
     ]
     notes_by_external_id: dict[str, str] = {}
-    if manual_refs:
+    txhash_by_external_id: dict[str, str] = {}
+    if payment_refs:
         for payment in Payment.objects.filter(
             tenant=tenant,
-            external_id__in=manual_refs,
-        ).only("external_id", "raw_metadata"):
-            note = ((payment.raw_metadata or {}).get("notes") or "").strip()
+            external_id__in=payment_refs,
+        ).only("external_id", "provider", "txhash", "raw_metadata"):
+            note = extract_payment_notes(payment)
             if note:
                 notes_by_external_id[payment.external_id] = note
+            if payment.txhash:
+                txhash_by_external_id[payment.external_id] = payment.txhash
 
     for entry in entries:
         entry.local_created_at = to_viewer_local(entry.created_at, viewer_tz)
         entry.student_display_name = get_user_display_name(entry.wallet.user)
-        entry.display_reference = strip_manual_prefix(entry.reference_id)
+        ref = entry.reference_id or ""
+        if ref.startswith("bsc_usdt:"):
+            entry.display_reference = (
+                txhash_by_external_id.get(ref)
+                or extract_txhash_from_reference(ref)
+                or ref
+            )
+        else:
+            entry.display_reference = strip_manual_prefix(ref)
 
-        custom_note = notes_by_external_id.get(entry.reference_id)
+        custom_note = notes_by_external_id.get(ref)
         if custom_note:
             entry.display_description = custom_note
         elif _MANUAL_TOPUP_DESC_RE.match(entry.description or ""):
             entry.display_description = "Manual top-up"
+        elif _CRYPTO_DEPOSIT_DESC_RE.match(entry.description or "") or ref.startswith(
+            "bsc_usdt:"
+        ):
+            entry.display_description = "Wallet Deposit (BEP-20 USDT)"
         else:
             entry.display_description = entry.description
 

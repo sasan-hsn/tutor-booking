@@ -1,0 +1,12 @@
+Hello {{ student_name }},
+
+Your BEP-20 USDT deposit review could not be approved and was rejected.
+
+{% if txhash %}Transaction Hash: {{ txhash }}
+{% endif %}{% if order_id %}Order ID: #{{ order_id }}
+{% endif %}{% if reason %}Reason: {{ reason }}
+{% endif %}
+If your top-up order is still pending and unexpired, you may submit a different valid transaction hash in your wallet.
+
+View your wallet: {{ wallet_url }}
+Site: {{ site_domain }}
