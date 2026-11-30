@@ -21,7 +21,10 @@ from accounts.legal import extract_terms_version, load_terms_markdown
 from accounts.models import Tenant
 from booking.models import Booking
 from notifications.models import Notification
-from notifications.services import create_and_send_notification
+from notifications.services import (
+    create_and_send_notification,
+    schedule_user_ws_event,
+)
 from payments.eip55 import validate_bep20_address
 from payments.exceptions import (
     PayoutConflictError,
@@ -476,6 +479,10 @@ def mark_payment_successful(
                 payment=locked_payment,
                 student=student,
             )
+            schedule_payment_topup_status_updated(
+                payment=locked_payment,
+                student_id=student.id,
+            )
 
         transaction.on_commit(
             lambda pid=locked_payment.id: payment_tasks.safe_send_topup_credited_email(
@@ -531,11 +538,55 @@ def _create_dedup_notification(
     )
 
 
+def schedule_payment_topup_status_updated(
+    *,
+    payment: Payment,
+    student_id: Optional[int] = None,
+    message: str = "",
+) -> None:
+    """
+    Emit a live topup_status_updated WebSocket frame on transaction commit so the
+    student UI updates immediately when verification reaches a terminal or review state.
+    """
+    resolved_student = (
+        student_id
+        if student_id is not None
+        else getattr(resolve_payment_student(payment), "id", None)
+    )
+    if resolved_student is None:
+        return
+
+    meta = payment.raw_metadata or {}
+    schedule_user_ws_event(
+        user_id=resolved_student,
+        label="top-up status update",
+        payload={
+            "type": "topup_status_updated",
+            "payment_id": payment.id,
+            "order_id": payment.order_id,
+            "tenant_id": payment.tenant_id,
+            "txhash": payment.txhash or "",
+            "status": payment.status,
+            "review_reason": meta.get("review_reason") or "",
+            "failure_reason": meta.get("failure_reason") or "",
+            "message": message,
+        },
+    )
+
+
 def schedule_topup_needs_review_notification(*, payment: Payment) -> None:
     """
-    Create a deduplicated teacher Notification for a NEEDS_REVIEW crypto deposit
-    and dispatch the corresponding teacher email strictly on transaction commit.
+    Create a deduplicated teacher Notification for a NEEDS_REVIEW crypto deposit,
+    dispatch the corresponding teacher email on commit, and emit the live student
+    status update frame independently of teacher profile presence.
     """
+    student = resolve_payment_student(payment)
+    if student is not None:
+        schedule_payment_topup_status_updated(
+            payment=payment,
+            student_id=student.id,
+        )
+
     teacher_profile = getattr(payment.tenant, "teacher_profile", None)
     teacher_user = getattr(teacher_profile, "user", None) if teacher_profile else None
     if teacher_user is None:
@@ -544,7 +595,6 @@ def schedule_topup_needs_review_notification(*, payment: Payment) -> None:
     meta = payment.raw_metadata or {}
     review_reason = str(meta.get("review_reason") or "needs_review").strip()
     dedup_key = f"needs_review:{payment.id}:{review_reason}"
-    student = resolve_payment_student(payment)
     student_label = (
         get_user_display_name(student)
         if student is not None
@@ -712,6 +762,46 @@ def schedule_topup_rejected_notification(
         lambda pid=payment.id, r=resolved_reason: payment_tasks.safe_send_topup_rejected_email(
             pid, r
         )
+    )
+
+
+def schedule_topup_failed_notification(
+    *,
+    payment: Payment,
+    failure_reason: str,
+    title: str,
+    message: str,
+) -> None:
+    """
+    Create a deduplicated student Notification (reusing TOPUP_REJECTED with WARNING
+    level) and emit a live topup_status_updated WebSocket frame on commit when
+    automated TXID verification transitions to FAILED.
+    """
+    student = resolve_payment_student(payment)
+    if student is None:
+        return
+
+    dedup_key = f"topup_failed:{payment.id}:{failure_reason}"
+
+    _create_dedup_notification(
+        recipient=student,
+        event_type=Notification.EventType.TOPUP_REJECTED,
+        level=Notification.Level.WARNING,
+        title=title,
+        message=message,
+        action_url=reverse("wallet:student_wallet"),
+        dedup_key=dedup_key,
+        metadata={
+            "payment_id": payment.id,
+            "order_id": payment.order_id,
+            "txhash": payment.txhash or "",
+            "failure_reason": failure_reason,
+        },
+    )
+    schedule_payment_topup_status_updated(
+        payment=payment,
+        student_id=student.id,
+        message=message,
     )
 
 

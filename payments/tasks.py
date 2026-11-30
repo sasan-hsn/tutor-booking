@@ -5,14 +5,29 @@ from datetime import timedelta
 import requests
 from anymail.exceptions import AnymailAPIError
 from celery import shared_task
+from celery.exceptions import OperationalError as CeleryOperationalError
+from celery.exceptions import Retry as CeleryRetry
+from celery.exceptions import TimeoutError as CeleryTimeoutError
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from kombu.exceptions import OperationalError as KombuOperationalError
+from redis.exceptions import RedisError
 
 from payments import emails
 from payments.models import Order, Payment, PaymentAddress, Payout
 
 logger = logging.getLogger(__name__)
+
+BROKER_UNAVAILABLE_ERRORS = (
+    KombuOperationalError,
+    RedisError,
+    CeleryOperationalError,
+    CeleryTimeoutError,
+    ConnectionError,
+    TimeoutError,
+)
+BROKER_DOWN_SYNC_RPC_TIMEOUT_SECONDS = 3.5
 
 TRANSIENT_EMAIL_ERRORS = (
     smtplib.SMTPException,
@@ -639,3 +654,89 @@ def activate_pending_tenant_accounts_task() -> int:
         activated_count,
     )
     return activated_count
+
+
+@shared_task(
+    bind=True,
+    max_retries=None,
+    name="payments.tasks.verify_txid_payment_task",
+)
+def verify_txid_payment_task(self, payment_id: int) -> str:
+    """
+    Execute dual-node BSC verification idempotently on a PENDING_VERIFICATION
+    crypto_usdt Payment under Order -> Payment -> Wallet locking, enforcing
+    separated retry and timeout escalation windows.
+    """
+    from payments.providers.crypto_usdt.services import process_txid_verification
+
+    outcome = process_txid_verification(
+        payment_id=payment_id,
+        retry_count=self.request.retries,
+    )
+    if outcome.should_retry:
+        raise self.retry(countdown=outcome.retry_countdown)
+    return outcome.status_label
+
+
+def _run_broker_down_sync_fallback(payment_id: int) -> None:
+    """
+    Execute a single short-timeout (3-4s) synchronous verification attempt when
+    the Celery broker is unreachable, leaving PENDING_VERIFICATION intact on
+    transient or timeout outcomes for sweeper recovery.
+    """
+    from payments.providers.crypto_usdt.rpc import BscRpcClient
+    from payments.providers.crypto_usdt.services import process_txid_verification
+    from payments.providers.crypto_usdt.verifier import BscTransferVerifier
+
+    fallback_verifier = BscTransferVerifier(
+        client=BscRpcClient(timeout=BROKER_DOWN_SYNC_RPC_TIMEOUT_SECONDS)
+    )
+    try:
+        outcome = process_txid_verification(
+            payment_id=payment_id,
+            verifier=fallback_verifier,
+            apply_timeout_escalation=False,
+        )
+        if outcome.status_label in (
+            "not_found",
+            "unfinalized",
+            "node_divergence",
+            "rpc_unavailable",
+        ):
+            logger.info(
+                "Broker-down sync fallback left Payment #%s in PENDING_VERIFICATION "
+                "(outcome=%s) for sweeper recovery.",
+                payment_id,
+                outcome.status_label,
+            )
+    except Exception:
+        logger.exception(
+            "Broker-down sync fallback failed for Payment #%s; leaving in PENDING_VERIFICATION.",
+            payment_id,
+        )
+
+
+def safe_enqueue_txid_verification(payment_id: int) -> None:
+    """
+    Enqueue async TXID verification on Celery; fall back to one short-timeout
+    synchronous attempt if the Celery broker or Redis is unavailable.
+    """
+    try:
+        verify_txid_payment_task.delay(payment_id)
+    except CeleryRetry:
+        if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
+            logger.debug(
+                "Eager Celery execution requested retry for Payment #%s; keeping PENDING_VERIFICATION.",
+                payment_id,
+            )
+            return
+        raise
+    except BROKER_UNAVAILABLE_ERRORS as exc:
+        logger.warning(
+            "Celery broker unavailable while enqueuing verify_txid_payment_task for Payment #%s "
+            "(%s: %s); running short-timeout synchronous fallback.",
+            payment_id,
+            type(exc).__name__,
+            exc,
+        )
+        _run_broker_down_sync_fallback(payment_id)

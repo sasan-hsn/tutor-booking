@@ -27,6 +27,7 @@ from payments.services import (
     lock_order_then_payment,
     mark_payment_successful,
     resolve_payment_student,
+    schedule_topup_failed_notification,
     schedule_topup_needs_review_notification,
     schedule_topup_security_alert,
 )
@@ -68,6 +69,66 @@ class FailureReason(str, Enum):
     BELOW_DUST_THRESHOLD = "below_dust_threshold"
     HISTORICAL_TRANSACTION = "historical_transaction"
     DUPLICATE_LOG_INDEX = "duplicate_log_index"
+    TX_NOT_FOUND_ON_BSC = "tx_not_found_on_bsc"
+
+
+@dataclass(frozen=True)
+class _FailureCopy:
+    title: str
+    message: str
+
+
+_FAILURE_SPECS: dict[FailureReason, _FailureCopy] = {
+    FailureReason.TX_NOT_FOUND_ON_BSC: _FailureCopy(
+        title="Transaction Not Found on BSC",
+        message=(
+            "Transaction was not found on BNB Smart Chain (BSC) after 10 minutes. "
+            "Please verify your transaction hash and confirm you transferred BEP-20 USDT "
+            "on BNB Smart Chain (not Ethereum, Tron, or another network), then submit a valid TXID."
+        ),
+    ),
+    FailureReason.REVERTED_ON_CHAIN: _FailureCopy(
+        title="TXID Verification Failed",
+        message=(
+            "This transaction reverted on-chain and failed. "
+            "Please submit a new valid BEP-20 USDT transfer transaction hash."
+        ),
+    ),
+    FailureReason.WRONG_RECIPIENT: _FailureCopy(
+        title="TXID Verification Failed",
+        message=(
+            "No BEP-20 USDT transfer to this teacher's receiving address was found in this "
+            "transaction. Please verify the recipient address and transaction hash."
+        ),
+    ),
+    FailureReason.BELOW_DUST_THRESHOLD: _FailureCopy(
+        title="TXID Verification Failed",
+        message=(
+            "Transfer amount is below the $1.00 minimum deposit threshold and cannot be credited."
+        ),
+    ),
+    FailureReason.HISTORICAL_TRANSACTION: _FailureCopy(
+        title="TXID Verification Failed",
+        message=(
+            "This transaction occurred before the eligible deposit window for this order."
+        ),
+    ),
+    FailureReason.DUPLICATE_LOG_INDEX: _FailureCopy(
+        title="TXID Verification Failed",
+        message="All qualifying transfers in this transaction have already been processed.",
+    ),
+}
+_DEFAULT_FAILURE_COPY = _FailureCopy(
+    title="TXID Verification Failed",
+    message="Transaction verification failed.",
+)
+
+
+@dataclass(frozen=True)
+class TxidTaskOutcome:
+    status_label: str
+    should_retry: bool = False
+    retry_countdown: int = 0
 
 
 @dataclass(frozen=True)
@@ -578,6 +639,14 @@ def submit_txid_for_order(
             now=now,
         )
         if result is not None:
+            if result.created:
+                import payments.tasks as payment_tasks
+
+                transaction.on_commit(
+                    lambda pid=result.payment.id: payment_tasks.safe_enqueue_txid_verification(
+                        pid
+                    )
+                )
             return result
 
         _increment_txid_attempts(locked_order, order)
@@ -648,12 +717,20 @@ def _mark_payment_failed_with_reason(
     failure_reason: FailureReason,
     extra_meta: dict,
 ) -> Payment:
+    copy = _FAILURE_SPECS.get(failure_reason, _DEFAULT_FAILURE_COPY)
     meta = dict(locked_payment.raw_metadata or {})
     meta.update(extra_meta)
     meta["failure_reason"] = failure_reason.value
+    meta["error_message"] = copy.message
     locked_payment.status = Payment.Status.FAILED
     locked_payment.raw_metadata = meta
     locked_payment.save(update_fields=["status", "raw_metadata"])
+    schedule_topup_failed_notification(
+        payment=locked_payment,
+        failure_reason=failure_reason.value,
+        title=copy.title,
+        message=copy.message,
+    )
     return locked_payment
 
 
@@ -1098,3 +1175,151 @@ def verify_crypto_payment(
             resolved=True,
             created_payments=created_payments,
         )
+
+
+def _transition_pending_timeout(
+    *,
+    payment: Payment,
+    target_status_label: str,
+    apply_fn,
+) -> TxidTaskOutcome:
+    """
+    Acquire Order -> Payment locks, re-assert PENDING_VERIFICATION, and apply a
+    timeout-driven state transition idempotently.
+    """
+    with transaction.atomic():
+        _, locked_payment = lock_order_then_payment(
+            payment=payment,
+            initial_order_id=payment.order_id,
+        )
+        if locked_payment.status != Payment.Status.PENDING_VERIFICATION:
+            return TxidTaskOutcome(
+                status_label=f"already_{locked_payment.status.lower()}",
+            )
+        apply_fn(locked_payment)
+    return TxidTaskOutcome(status_label=target_status_label)
+
+
+def process_txid_verification(
+    *,
+    payment_id: int,
+    retry_count: int = 0,
+    verifier: Optional[BscTransferVerifier] = None,
+    apply_timeout_escalation: bool = True,
+) -> TxidTaskOutcome:
+    """
+    Execute one async verification step for a PENDING_VERIFICATION crypto_usdt
+    Payment and apply separated timeout escalation policy for transient states.
+    """
+    payment = (
+        Payment.objects.select_related("tenant", "order", "claimed_by")
+        .filter(pk=payment_id)
+        .first()
+    )
+    if payment is None:
+        logger.warning(
+            "Payment #%s not found; skipping TXID verification task.",
+            payment_id,
+        )
+        return TxidTaskOutcome(status_label="missing")
+
+    if payment.provider != CRYPTO_PROVIDER:
+        logger.warning(
+            "Payment #%s has provider=%s; skipping crypto TXID verification.",
+            payment_id,
+            payment.provider,
+        )
+        return TxidTaskOutcome(status_label="unsupported_provider")
+
+    if payment.status != Payment.Status.PENDING_VERIFICATION:
+        logger.info(
+            "Payment #%s already in status=%s; skipping duplicate TXID verification.",
+            payment_id,
+            payment.status,
+        )
+        return TxidTaskOutcome(status_label=f"already_{payment.status.lower()}")
+
+    routing = verify_crypto_payment(payment=payment, verifier=verifier)
+    if routing.already_resolved:
+        return TxidTaskOutcome(
+            status_label=f"already_{routing.payment.status.lower()}",
+        )
+    if routing.resolved:
+        return TxidTaskOutcome(
+            status_label=routing.payment.status.lower(),
+        )
+
+    outcome = routing.outcome
+    if not apply_timeout_escalation:
+        return TxidTaskOutcome(
+            status_label=(outcome.value if outcome else "pending").lower(),
+        )
+
+    current_time = timezone.now()
+    elapsed = current_time - routing.payment.created_at
+
+    if outcome == ReceiptOutcome.NOT_FOUND:
+        missing_window = timedelta(
+            minutes=int(getattr(settings, "TXID_MISSING_FAIL_MINUTES", 10))
+        )
+        if elapsed >= missing_window:
+            return _transition_pending_timeout(
+                payment=routing.payment,
+                target_status_label="failed",
+                apply_fn=lambda locked_payment: _mark_payment_failed_with_reason(
+                    locked_payment=locked_payment,
+                    failure_reason=FailureReason.TX_NOT_FOUND_ON_BSC,
+                    extra_meta={
+                        "failed_at": current_time.isoformat(),
+                        "last_transient_outcome": ReceiptOutcome.NOT_FOUND.value,
+                    },
+                ),
+            )
+
+        countdown = min(30, 20 + min(retry_count, 2) * 5)
+        return TxidTaskOutcome(
+            status_label="retry_not_found",
+            should_retry=True,
+            retry_countdown=countdown,
+        )
+
+    if outcome in (
+        ReceiptOutcome.UNFINALIZED,
+        ReceiptOutcome.NODE_DIVERGENCE,
+        ReceiptOutcome.RPC_UNAVAILABLE,
+    ):
+        outage_window = timedelta(
+            minutes=int(getattr(settings, "TXID_RPC_OUTAGE_ESCALATION_MINUTES", 60))
+        )
+        if elapsed >= outage_window:
+
+            def _escalate_to_needs_review(locked_payment: Payment) -> None:
+                meta = dict(locked_payment.raw_metadata or {})
+                meta["review_reason"] = ReviewReason.RPC_VERIFICATION_PENDING.value
+                meta["verified_at"] = None
+                meta["escalated_at"] = current_time.isoformat()
+                meta["last_transient_outcome"] = outcome.value
+                locked_payment.status = Payment.Status.NEEDS_REVIEW
+                locked_payment.raw_metadata = meta
+                locked_payment.save(update_fields=["status", "raw_metadata"])
+                schedule_topup_needs_review_notification(payment=locked_payment)
+
+            return _transition_pending_timeout(
+                payment=routing.payment,
+                target_status_label="needs_review",
+                apply_fn=_escalate_to_needs_review,
+            )
+
+        if outcome == ReceiptOutcome.UNFINALIZED:
+            countdown = 15
+        else:
+            countdown = min(60, 15 * (2 ** min(retry_count, 2)))
+        return TxidTaskOutcome(
+            status_label=f"retry_{outcome.value.lower()}",
+            should_retry=True,
+            retry_countdown=countdown,
+        )
+
+    return TxidTaskOutcome(
+        status_label=(outcome.value if outcome else "pending").lower(),
+    )
