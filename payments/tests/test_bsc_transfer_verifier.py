@@ -7,6 +7,7 @@ from payments.providers.crypto_usdt.rpc import (
     TRANSFER_TOPIC0,
     BscRpcClient,
     BscRpcTransportError,
+    pad_topic_address,
 )
 from payments.providers.crypto_usdt.verifier import (
     BscTransferVerifier,
@@ -21,9 +22,7 @@ SENDER = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359"
 TXHASH = "0x" + "ab" * 32
 BLOCK_HASH = "0x" + "cd" * 32
 
-
-def pad_addr(addr: str) -> str:
-    return "0x" + ("0" * 24) + addr[2:].lower()
+pad_addr = pad_topic_address
 
 
 def encode_uint256(value: int) -> str:
@@ -248,8 +247,18 @@ class BscTransferVerifierClassificationTests(SimpleTestCase):
             "tx": tx,
         }
 
+    def _spy_get_tx_transport(self, node: dict):
+        state = {"called": False}
+        base_transport = build_node_transport(node, node)
+
+        def spy_transport(url, payload, timeout):
+            if payload["method"] == "eth_getTransactionByHash":
+                state["called"] = True
+            return base_transport(url, payload, timeout)
+
+        return spy_transport, state
+
     def test_ignores_removed_and_malformed_logs_and_does_not_call_get_tx_on_match(self):
-        tx_called = False
         valid_log = {
             "logIndex": "0x5",
             "address": USDT_CONTRACT,
@@ -288,13 +297,7 @@ class BscTransferVerifierClassificationTests(SimpleTestCase):
             valid_log,
         ]
         node = self._base_node(logs=malformed_logs)
-        base_transport = build_node_transport(node, node)
-
-        def spy_transport(url, payload, timeout):
-            nonlocal tx_called
-            if payload["method"] == "eth_getTransactionByHash":
-                tx_called = True
-            return base_transport(url, payload, timeout)
+        spy_transport, state = self._spy_get_tx_transport(node)
 
         client = BscRpcClient(
             primary_url=PRIMARY_URL,
@@ -309,18 +312,11 @@ class BscTransferVerifierClassificationTests(SimpleTestCase):
         self.assertEqual(len(result.transfers), 1)
         self.assertEqual(result.transfers[0].log_index, 5)
         self.assertEqual(result.transfers[0].amount_usd, Decimal("25.00"))
-        self.assertFalse(tx_called)
+        self.assertFalse(state["called"])
 
     def test_reverted_status_zero_returns_reverted_without_bnb_lookup(self):
-        tx_called = False
         node = self._base_node(status="0x0", logs=[])
-        base_transport = build_node_transport(node, node)
-
-        def spy_transport(url, payload, timeout):
-            nonlocal tx_called
-            if payload["method"] == "eth_getTransactionByHash":
-                tx_called = True
-            return base_transport(url, payload, timeout)
+        spy_transport, state = self._spy_get_tx_transport(node)
 
         client = BscRpcClient(
             primary_url=PRIMARY_URL,
@@ -333,7 +329,7 @@ class BscTransferVerifierClassificationTests(SimpleTestCase):
         )
         self.assertEqual(result.outcome, ReceiptOutcome.REVERTED)
         self.assertEqual(result.status, 0)
-        self.assertFalse(tx_called)
+        self.assertFalse(state["called"])
 
     def test_multi_log_usdt_returns_all_transfers_without_summing(self):
         logs = [
@@ -650,3 +646,83 @@ class BscTransferVerifierConsensusAndFailureTests(SimpleTestCase):
         )
         self.assertEqual(res_mismatch.outcome, ReceiptOutcome.RPC_UNAVAILABLE)
         self.assertIn("chain_id_mismatch", res_mismatch.error_detail)
+
+    def test_unexpected_status_and_identical_malformed_block_hash_return_rpc_unavailable(
+        self,
+    ):
+        weird_status_node = {
+            "blocks": self._blocks(),
+            "receipt": self._receipt(status="0x2"),
+        }
+        client_status = BscRpcClient(
+            primary_url=PRIMARY_URL,
+            secondary_url=SECONDARY_URL,
+            transport=build_node_transport(weird_status_node, weird_status_node),
+        )
+        res_status = BscTransferVerifier(client=client_status).verify_transaction(
+            txhash=TXHASH,
+            recipient_addresses=[RECIPIENT],
+        )
+        self.assertEqual(res_status.outcome, ReceiptOutcome.RPC_UNAVAILABLE)
+
+        malformed_hash_node = {
+            "blocks": self._blocks(),
+            "receipt": self._receipt(block_hash="0x1234"),
+        }
+        client_hash = BscRpcClient(
+            primary_url=PRIMARY_URL,
+            secondary_url=SECONDARY_URL,
+            transport=build_node_transport(malformed_hash_node, malformed_hash_node),
+        )
+        res_hash = BscTransferVerifier(client=client_hash).verify_transaction(
+            txhash=TXHASH,
+            recipient_addresses=[RECIPIENT],
+        )
+        self.assertEqual(res_hash.outcome, ReceiptOutcome.RPC_UNAVAILABLE)
+
+    def test_removed_integer_or_string_representations_handled_safely(self):
+        node = {
+            "blocks": self._blocks(),
+            "receipt": {
+                "blockNumber": hex(1000),
+                "blockHash": BLOCK_HASH,
+                "status": "0x1",
+                "logs": [
+                    {
+                        "logIndex": "0x0",
+                        "address": USDT_CONTRACT,
+                        "topics": [
+                            TRANSFER_TOPIC0,
+                            pad_addr(SENDER),
+                            pad_addr(RECIPIENT),
+                        ],
+                        "data": encode_uint256(25_000_000_000_000_000_000),
+                        "removed": 1,
+                    },
+                    {
+                        "logIndex": "0x1",
+                        "address": USDT_CONTRACT,
+                        "topics": [
+                            TRANSFER_TOPIC0,
+                            pad_addr(SENDER),
+                            pad_addr(RECIPIENT),
+                        ],
+                        "data": encode_uint256(30_000_000_000_000_000_000),
+                        "removed": "false",
+                    },
+                ],
+            },
+        }
+        client = BscRpcClient(
+            primary_url=PRIMARY_URL,
+            secondary_url=SECONDARY_URL,
+            transport=build_node_transport(node, node),
+        )
+        result = BscTransferVerifier(client=client).verify_transaction(
+            txhash=TXHASH,
+            recipient_addresses=[RECIPIENT],
+        )
+        self.assertEqual(result.outcome, ReceiptOutcome.MATCHED_USDT)
+        self.assertEqual(len(result.transfers), 1)
+        self.assertEqual(result.transfers[0].log_index, 1)
+        self.assertEqual(result.transfers[0].amount_usd, Decimal("30.00"))

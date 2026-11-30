@@ -216,32 +216,21 @@ class BscRpcClient:
         self._lock = threading.Lock()
         self._verified_chain_endpoints: set[tuple[str, int]] = set()
 
+    def _resolve_url(self, override: Optional[str], setting_name: str) -> str:
+        raw = getattr(settings, setting_name) if override is None else override
+        return raw.strip()
+
     @property
     def primary_url(self) -> str:
-        raw = (
-            settings.BSC_RPC_PRIMARY_URL
-            if self._primary_url is None
-            else self._primary_url
-        )
-        return raw.strip()
+        return self._resolve_url(self._primary_url, "BSC_RPC_PRIMARY_URL")
 
     @property
     def secondary_url(self) -> str:
-        raw = (
-            settings.BSC_RPC_SECONDARY_URL
-            if self._secondary_url is None
-            else self._secondary_url
-        )
-        return raw.strip()
+        return self._resolve_url(self._secondary_url, "BSC_RPC_SECONDARY_URL")
 
     @property
     def read_fallback_url(self) -> str:
-        raw = (
-            settings.BSC_RPC_READ_FALLBACK_URL
-            if self._read_fallback_url is None
-            else self._read_fallback_url
-        )
-        return raw.strip()
+        return self._resolve_url(self._read_fallback_url, "BSC_RPC_READ_FALLBACK_URL")
 
     @property
     def chain_id(self) -> int:
@@ -319,15 +308,27 @@ class BscRpcClient:
         self.ensure_chain_id(endpoint_url)
         return self._raw_call(endpoint_url, method, params)
 
+    def _call_dict_or_none(
+        self,
+        endpoint_url: str,
+        method: str,
+        params: list[Any],
+        *,
+        label: str,
+    ) -> Optional[dict[str, Any]]:
+        result = self.call(endpoint_url, method, params)
+        if result is not None and not isinstance(result, dict):
+            raise BscRpcProtocolError(
+                f"Expected dict or null {label} from {endpoint_url}, got {type(result).__name__}."
+            )
+        return result
+
     def get_transaction_receipt(
         self, endpoint_url: str, txhash: str
     ) -> Optional[dict[str, Any]]:
-        result = self.call(endpoint_url, "eth_getTransactionReceipt", [txhash])
-        if result is not None and not isinstance(result, dict):
-            raise BscRpcProtocolError(
-                f"Expected dict or null receipt from {endpoint_url}, got {type(result).__name__}."
-            )
-        return result
+        return self._call_dict_or_none(
+            endpoint_url, "eth_getTransactionReceipt", [txhash], label="receipt"
+        )
 
     def get_block_by_number(
         self,
@@ -341,14 +342,12 @@ class BscRpcClient:
             if isinstance(block_tag_or_number, int)
             else block_tag_or_number
         )
-        result = self.call(
-            endpoint_url, "eth_getBlockByNumber", [block_param, full_transactions]
+        return self._call_dict_or_none(
+            endpoint_url,
+            "eth_getBlockByNumber",
+            [block_param, full_transactions],
+            label="block",
         )
-        if result is not None and not isinstance(result, dict):
-            raise BscRpcProtocolError(
-                f"Expected dict or null block from {endpoint_url}, got {type(result).__name__}."
-            )
-        return result
 
     def probe_node(self, endpoint_url: str) -> NodeHealth:
         """Validate chainId and compute hybrid finality safe_block for one endpoint."""
@@ -361,7 +360,7 @@ class BscRpcClient:
         except BscJsonRpcError:
             finalized_obj = None
 
-        if finalized_obj is not None:
+        if finalized_obj is not None and finalized_obj.get("number") is not None:
             finalized_block = parse_hex_int(
                 finalized_obj.get("number"), field_name="finalized.number"
             )
@@ -399,12 +398,9 @@ class BscRpcClient:
     def get_transaction(
         self, endpoint_url: str, txhash: str
     ) -> Optional[dict[str, Any]]:
-        result = self.call(endpoint_url, "eth_getTransactionByHash", [txhash])
-        if result is not None and not isinstance(result, dict):
-            raise BscRpcProtocolError(
-                f"Expected dict or null transaction from {endpoint_url}, got {type(result).__name__}."
-            )
-        return result
+        return self._call_dict_or_none(
+            endpoint_url, "eth_getTransactionByHash", [txhash], label="transaction"
+        )
 
     def _log_discovery_endpoints(self) -> list[str]:
         candidates = [self.primary_url, self.secondary_url, self.read_fallback_url]

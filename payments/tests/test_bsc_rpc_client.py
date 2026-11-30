@@ -13,6 +13,7 @@ from payments.providers.crypto_usdt.rpc import (
     BscRpcProtocolError,
     BscRpcTransportError,
     RequestsJsonRpcTransport,
+    pad_topic_address,
 )
 
 
@@ -260,6 +261,7 @@ class BscRpcClientHybridFinalityTests(SimpleTestCase):
         for finalized_response in (
             {"error": {"code": -32602, "message": "invalid block tag finalized"}},
             {"result": None},
+            {"result": {"number": None}},
         ):
             with self.subTest(finalized_response=finalized_response):
 
@@ -380,8 +382,8 @@ class BscRpcClientGetTransferLogsTests(SimpleTestCase):
         self.assertIsNone(topics[1])
         expected_padded = sorted(
             [
-                "0x" + ("0" * 24) + self.ADDR_1[2:].lower(),
-                "0x" + ("0" * 24) + self.ADDR_2[2:].lower(),
+                pad_topic_address(self.ADDR_1),
+                pad_topic_address(self.ADDR_2),
             ]
         )
         self.assertEqual(topics[2], expected_padded)
