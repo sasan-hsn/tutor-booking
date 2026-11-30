@@ -858,4 +858,36 @@ describe('Notifications Client Module', () => {
 
         client.disconnect();
     });
+
+    test('WebSocket topup_status_updated event dispatches tutor:topup:updated without creating toast', () => {
+        let dispatchedTopupEvent = null;
+        global.document.addEventListener('tutor:topup:updated', (e) => {
+            dispatchedTopupEvent = e;
+        });
+
+        const client = notifications.initNotifications({
+            autoConnectWs: true,
+            WebSocketClass: MockWebSocket,
+        });
+        const ws = MockWebSocket.instances[0];
+        ws.simulateOpen();
+
+        const topupPayload = {
+            type: 'topup_status_updated',
+            payment_id: 12,
+            order_id: 7,
+            status: 'NEEDS_REVIEW',
+            review_reason: 'rpc_verification_pending',
+            failure_reason: '',
+            message: '',
+        };
+        ws.simulateMessage(topupPayload);
+
+        assert.strictEqual(toastContainer.children.length, 0);
+        assert.notStrictEqual(dispatchedTopupEvent, null);
+        assert.strictEqual(dispatchedTopupEvent.type, 'tutor:topup:updated');
+        assert.deepStrictEqual(dispatchedTopupEvent.detail, topupPayload);
+
+        client.disconnect();
+    });
 });

@@ -450,6 +450,12 @@
                 reconnectAttempts = 0;
             };
 
+            function dispatchNotificationEvent(eventName, detail) {
+                if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
+                    document.dispatchEvent(new CustomEvent(eventName, { detail }));
+                }
+            }
+
             socket.onmessage = function (event) {
                 try {
                     const data = JSON.parse(event.data);
@@ -467,30 +473,24 @@
                             showNotificationToast(data, toastContainerEl, { elements });
                         }
 
-                        if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
-                            document.dispatchEvent(new CustomEvent('tutor:notification', { detail: data }));
-                        }
+                        dispatchNotificationEvent('tutor:notification', data);
                     } else if (data && data.type === 'notification_read') {
                         handleNotificationReadEvent(data, { elements, listEl });
 
-                        if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
-                            document.dispatchEvent(new CustomEvent('tutor:notification:read', { detail: data }));
-                        }
+                        dispatchNotificationEvent('tutor:notification:read', data);
                     } else if (data && data.type === 'unread_chat_count') {
                         const count = typeof data.count !== 'undefined' ? data.count : 0;
                         updateUnreadChatCount(count, elements);
 
-                        if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
-                            document.dispatchEvent(new CustomEvent('tutor:chat:unread_count', { detail: data }));
-                        }
+                        dispatchNotificationEvent('tutor:chat:unread_count', data);
                     } else if (data && data.type === 'wallet_balance_updated') {
                         handleWalletBalanceUpdated(data);
                         if (toastContainerEl) {
                             showNotificationToast(data, toastContainerEl, { elements });
                         }
-                        if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function') {
-                            document.dispatchEvent(new CustomEvent('tutor:wallet:updated', { detail: data }));
-                        }
+                        dispatchNotificationEvent('tutor:wallet:updated', data);
+                    } else if (data && data.type === 'topup_status_updated') {
+                        dispatchNotificationEvent('tutor:topup:updated', data);
                     }
                 } catch (err) {
                     console.error('Error handling notification message:', err);

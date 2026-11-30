@@ -132,8 +132,8 @@ _WALLET_CREDIT_TOAST_SPECS: dict[str, WalletToastSpec] = {
 }
 
 
-def broadcast_wallet_balance_updated(payload: dict, user_id: int) -> None:
-    """Broadcast a live wallet balance update frame to the user's private Channels group."""
+def _broadcast_user_group_event(payload: dict, user_id: int, label: str) -> None:
+    """Broadcast a real-time frame to a user's private Channels group safely."""
     channel_layer = get_channel_layer()
     if not channel_layer:
         return
@@ -143,9 +143,29 @@ def broadcast_wallet_balance_updated(payload: dict, user_id: int) -> None:
         async_to_sync(channel_layer.group_send)(group_name, payload)
     except Exception:
         logger.exception(
-            "Failed to broadcast wallet balance update for user #%s",
+            "Failed to broadcast %s for user #%s",
+            label,
             user_id,
         )
+
+
+def schedule_user_ws_event(
+    *,
+    user_id: int | None,
+    payload: dict,
+    label: str = "real-time update",
+) -> None:
+    """
+    Schedule a non-persistent real-time WebSocket frame to a user's private
+    Channels group strictly on transaction commit.
+    """
+    if user_id is None:
+        return
+    transaction.on_commit(
+        lambda p=dict(payload), uid=user_id, lbl=label: _broadcast_user_group_event(
+            p, uid, lbl
+        )
+    )
 
 
 def schedule_wallet_balance_updated(
@@ -181,7 +201,8 @@ def schedule_wallet_balance_updated(
         "message": f"+${amount:.2f} {wallet.currency} {spec.message_suffix}",
         "action_url": reverse("wallet:student_wallet"),
     }
-    target_user_id = wallet.user_id
-    transaction.on_commit(
-        lambda p=payload, uid=target_user_id: broadcast_wallet_balance_updated(p, uid)
+    schedule_user_ws_event(
+        user_id=wallet.user_id,
+        payload=payload,
+        label="wallet balance update",
     )
