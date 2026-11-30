@@ -740,3 +740,14 @@ def safe_enqueue_txid_verification(payment_id: int) -> None:
             exc,
         )
         _run_broker_down_sync_fallback(payment_id)
+
+
+@shared_task(name="payments.tasks.scan_finalized_blocks_task")
+def scan_finalized_blocks_task() -> int:
+    """
+    Periodic 60-second Celery Beat task sweeping finalized BSC blocks for
+    BEP-20 USDT transfers and recovering stuck PENDING_VERIFICATION payments.
+    """
+    from payments.providers.crypto_usdt.services import scan_finalized_blocks
+
+    return scan_finalized_blocks()

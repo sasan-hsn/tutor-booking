@@ -17,7 +17,9 @@ from payments.providers.crypto_usdt.services import (
     TxidSubmissionResult,
     TxidTaskOutcome,
     VerificationRoutingResult,
+    get_monitored_addresses,
     process_txid_verification,
+    scan_finalized_blocks,
     submit_txid_for_order,
     verify_crypto_payment,
 )
@@ -52,8 +54,10 @@ __all__ = [
     "TxidSubmissionResult",
     "TxidTaskOutcome",
     "VerificationRoutingResult",
+    "get_monitored_addresses",
     "process_txid_verification",
     "quantize_usdt_amount",
+    "scan_finalized_blocks",
     "submit_txid_for_order",
     "verify_crypto_payment",
 ]
