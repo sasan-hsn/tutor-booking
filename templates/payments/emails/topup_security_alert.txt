@@ -1,0 +1,12 @@
+Hello {{ teacher_name }},
+
+A student attempted to submit a transaction hash that has already been recorded on the platform.
+
+Attempting Student: {{ student_display }} (User #{{ student_id }})
+{% if order_id %}Order ID: #{{ order_id }}
+{% endif %}Attempted Transaction Hash: {{ txhash }}
+
+The duplicate submission was blocked automatically without crediting any wallet balance.
+
+Review your Finance dashboard: {{ finance_url }}
+Site: {{ site_domain }}

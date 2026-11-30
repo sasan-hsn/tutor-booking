@@ -29,6 +29,12 @@
                     <td style="padding: 6px 0; font-size: 13px; color: #5C6E61; font-weight: 500;">Updated Available Balance</td>
                     <td style="padding: 6px 0; font-size: 14px; color: #2F3E32; font-weight: 600;">${{ available_balance|floatformat:2 }} {{ currency }}</td>
                 </tr>
+                {% if deposit_method %}
+                <tr>
+                    <td style="padding: 6px 0; font-size: 13px; color: #5C6E61; font-weight: 500;">Deposit Method</td>
+                    <td style="padding: 6px 0; font-size: 14px; color: #2F3E32; font-weight: 600;">{{ deposit_method }}</td>
+                </tr>
+                {% endif %}
                 <tr>
                     <td style="padding: 6px 0; font-size: 13px; color: #5C6E61; font-weight: 500;">Ledger Reference</td>
                     <td style="padding: 6px 0; font-size: 13px; color: #2F3E32; font-weight: 600; font-family: monospace; word-break: break-all;">{{ reference_display }}</td>

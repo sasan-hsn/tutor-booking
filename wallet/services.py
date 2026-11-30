@@ -12,6 +12,7 @@ from django.db.models import Case, DecimalField, F, Sum, Value, When
 from django.utils import timezone
 
 from notifications.services import schedule_wallet_balance_updated
+from payments.txhash import extract_txhash_from_reference, format_short_txhash
 from wallet.exceptions import (
     CurrencyMismatchError,
     InsufficientBalanceError,
@@ -176,6 +177,7 @@ def get_entry_types_for_student_category(
 
 
 _TENANT_MANUAL_PREFIX_RE = re.compile(r"tenant_\d+:manual_")
+_CRYPTO_DEPOSIT_DESC_RE = re.compile(r"^BEP-20 USDT deposit:\s*(.+)$", re.IGNORECASE)
 _BOOKING_REF_RE = re.compile(r"^booking_(\d+)$")
 _BOOKING_DESC_RE = re.compile(r"booking\s*#(\d+)", re.IGNORECASE)
 _INTERNAL_AUDIT_TOKEN_RE = re.compile(
@@ -236,6 +238,15 @@ def format_student_ledger_description(entry: LedgerEntry) -> str:
         return label
 
     if entry_type == LedgerEntry.EntryType.CREDIT:
+        if _CRYPTO_DEPOSIT_DESC_RE.match(raw_desc) or (
+            entry.reference_id or ""
+        ).startswith("bsc_usdt:"):
+            txhash = extract_txhash_from_reference(
+                raw_desc
+            ) or extract_txhash_from_reference(entry.reference_id or "")
+            if txhash:
+                return f"Wallet Deposit (BEP-20 USDT) ({format_short_txhash(txhash)})"
+            return "Wallet Deposit (BEP-20 USDT)"
         if not raw_desc or _INTERNAL_AUDIT_TOKEN_RE.search(raw_desc):
             return "Wallet Deposit Credit"
         return raw_desc

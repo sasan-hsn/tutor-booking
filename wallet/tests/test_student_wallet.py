@@ -145,6 +145,22 @@ class StudentLedgerClassificationTests(SimpleTestCase):
             ),
             (
                 LedgerEntry(
+                    entry_type=LedgerEntry.EntryType.CREDIT,
+                    reference_id="bsc_usdt:0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef:0",
+                    description="BEP-20 USDT deposit: 0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+                ),
+                "Wallet Deposit (BEP-20 USDT) (0x12345678...abcdef)",
+            ),
+            (
+                LedgerEntry(
+                    entry_type=LedgerEntry.EntryType.CREDIT,
+                    reference_id="bsc_usdt:0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef:wrong_token",
+                    description="BEP-20 USDT deposit: bsc_usdt:wrong_token_fallback",
+                ),
+                "Wallet Deposit (BEP-20 USDT) (0x12345678...abcdef)",
+            ),
+            (
+                LedgerEntry(
                     entry_type=LedgerEntry.EntryType.WAIVER,
                     reference_id="booking_149",
                     description="Penalty waiver for booking #149: Goodwill fee waiver",

@@ -224,14 +224,16 @@ def send_topup_credited_email(payment) -> bool:
     Send a branded deposit receipt email to the student confirming a credited
     manual or on-chain top-up, updated available balance, and ledger reference.
     """
-    from payments.services import strip_manual_prefix
+    from payments.services import (
+        DEFAULT_RECEIVING_ADDRESS_PROVIDER,
+        extract_payment_notes,
+        resolve_payment_student,
+        strip_manual_prefix,
+    )
+    from payments.txhash import extract_txhash_from_reference
     from wallet.models import Wallet
 
-    student = (
-        payment.order.student
-        if getattr(payment, "order", None) is not None
-        else payment.claimed_by
-    )
+    student = resolve_payment_student(payment)
     if student is None:
         return False
 
@@ -251,8 +253,19 @@ def send_topup_credited_email(payment) -> bool:
     site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
     site_name = getattr(settings, "SITE_NAME", "Tutor Booking")
     wallet_url = f"{site_url}{reverse('wallet:student_wallet')}"
-    reference_display = strip_manual_prefix(payment.external_id) or payment.external_id
-    notes = ((payment.raw_metadata or {}).get("notes") or "").strip()
+    notes = extract_payment_notes(payment)
+    if payment.provider == DEFAULT_RECEIVING_ADDRESS_PROVIDER:
+        reference_display = (
+            payment.txhash
+            or extract_txhash_from_reference(payment.external_id)
+            or payment.external_id
+        )
+        deposit_method = "Wallet Deposit (BEP-20 USDT)"
+    else:
+        reference_display = (
+            strip_manual_prefix(payment.external_id) or payment.external_id
+        )
+        deposit_method = ""
 
     return send_dedup_multipart_email(
         recipient_email=recipient_email,
@@ -270,9 +283,128 @@ def send_topup_credited_email(payment) -> bool:
             "amount_credited": payment.net_amount,
             "currency": payment.currency,
             "available_balance": available_balance,
+            "deposit_method": deposit_method,
             "reference_display": reference_display,
             "order_id": payment.order_id,
             "notes": notes,
+            "wallet_url": wallet_url,
+        },
+    )
+
+
+def send_topup_needs_review_email(payment, *, review_reason: str = "") -> bool:
+    """
+    Send a deduplicated alert email to the tenant's teacher when an on-chain
+    deposit enters NEEDS_REVIEW.
+    """
+    from payments.services import resolve_payment_student
+
+    teacher_user = payment.tenant.teacher_profile.user
+    meta = payment.raw_metadata or {}
+    resolved_reason = (
+        review_reason or meta.get("review_reason") or "needs_review"
+    ).strip()
+    student = resolve_payment_student(payment)
+    student_display = (
+        (student.get_full_name() or student.username)
+        if student is not None
+        else "Unassigned / Unasserted"
+    )
+    site_name = getattr(settings, "SITE_NAME", "Tutor Booking")
+    return _send_dedup_teacher_email(
+        teacher_user=teacher_user,
+        dedup_key=build_dedup_key(
+            f"payment_{payment.id}", f"needs_review_{resolved_reason}"
+        ),
+        subject=(
+            f"[Needs Review] ${payment.net_amount:.2f} {payment.currency} Crypto Deposit – "
+            f"{site_name}"
+        ),
+        text_template="payments/emails/topup_needs_review_alert.txt",
+        html_template="payments/emails/topup_needs_review_alert.html",
+        header_subtitle="Deposit Needs Review",
+        require_verified=False,
+        extra_context={
+            "payment": payment,
+            "student_display": student_display,
+            "order_id": payment.order_id,
+            "amount_display": f"{payment.net_amount:.2f}",
+            "currency": payment.currency,
+            "review_reason_label": resolved_reason.replace("_", " ").title(),
+            "txhash": payment.txhash or "",
+        },
+    )
+
+
+def send_topup_security_alert_email(
+    *,
+    tenant,
+    student,
+    order=None,
+    txhash: str,
+) -> bool:
+    """
+    Send a deduplicated high-priority security alert email to the tenant's teacher
+    when a duplicate/replayed transaction hash submission is blocked.
+    """
+    teacher_user = tenant.teacher_profile.user
+    student_display = student.get_full_name() or student.username
+    site_name = getattr(settings, "SITE_NAME", "Tutor Booking")
+    return _send_dedup_teacher_email(
+        teacher_user=teacher_user,
+        dedup_key=build_dedup_key(
+            f"tenant_{tenant.id}_student_{student.id}", f"security_{txhash.lower()}"
+        ),
+        subject=f"[Security Alert] Duplicate TXID Attempt Blocked – {site_name}",
+        text_template="payments/emails/topup_security_alert.txt",
+        html_template="payments/emails/topup_security_alert.html",
+        header_subtitle="Security Alert",
+        headers={"X-Priority": "1", "Importance": "high"},
+        require_verified=False,
+        extra_context={
+            "student_display": student_display,
+            "student_id": student.id,
+            "order_id": getattr(order, "id", None),
+            "txhash": txhash.lower(),
+        },
+    )
+
+
+def send_topup_rejected_email(payment, *, reason: str = "") -> bool:
+    """
+    Send a deduplicated notification email to the student when a NEEDS_REVIEW
+    deposit is permanently REJECTED by the teacher.
+    """
+    from payments.services import resolve_payment_student
+
+    student = resolve_payment_student(payment)
+    if student is None:
+        return False
+
+    recipient_email = (getattr(student, "email", "") or "").strip()
+    if not recipient_email:
+        return False
+
+    site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
+    site_name = getattr(settings, "SITE_NAME", "Tutor Booking")
+    wallet_url = f"{site_url}{reverse('wallet:student_wallet')}"
+    resolved_reason = (
+        reason or (payment.raw_metadata or {}).get("rejection_reason") or ""
+    ).strip()
+
+    return send_dedup_multipart_email(
+        recipient_email=recipient_email,
+        dedup_key=build_dedup_key(f"payment_{payment.id}", "topup_rejected"),
+        subject=f"Wallet Deposit Rejected – {site_name}",
+        text_template="payments/emails/topup_rejected.txt",
+        html_template="payments/emails/topup_rejected.html",
+        header_subtitle="Deposit Rejected",
+        extra_context={
+            "payment": payment,
+            "student_name": student.first_name or student.username,
+            "txhash": payment.txhash or "",
+            "order_id": payment.order_id,
+            "reason": resolved_reason,
             "wallet_url": wallet_url,
         },
     )
