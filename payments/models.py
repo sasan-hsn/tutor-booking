@@ -102,6 +102,7 @@ class Order(models.Model):
     claimed_at = models.DateTimeField(null=True, blank=True)
     claimed_txhash = models.CharField(max_length=128, blank=True)
     claimed_paid_at = models.DateTimeField(null=True, blank=True)
+    txid_attempt_count = models.PositiveIntegerField(default=0)
 
     def clean(self):
         super().clean()
@@ -126,6 +127,7 @@ class Payment(models.Model):
         COMPLETED = "COMPLETED", "Completed"
         FAILED = "FAILED", "Failed"
         NEEDS_REVIEW = "NEEDS_REVIEW", "Needs Review"
+        REJECTED = "REJECTED", "Rejected"
 
     tenant = models.ForeignKey(
         "accounts.Tenant",
@@ -148,6 +150,8 @@ class Payment(models.Model):
     )
     provider = models.CharField(max_length=32, default="manual")
     external_id = models.CharField(max_length=255, unique=True, db_index=True)
+    txhash = models.CharField(max_length=66, null=True, blank=True, db_index=True)
+    log_index = models.PositiveIntegerField(null=True, blank=True)
     gross_amount = models.DecimalField(max_digits=12, decimal_places=2)
     fee_amount = models.DecimalField(
         max_digits=12,
@@ -161,12 +165,71 @@ class Payment(models.Model):
         choices=Status.choices,
         default=Status.INITIATED,
     )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="reviewed_payments",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
     raw_metadata = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["provider", "txhash"],
+                condition=(
+                    models.Q(txhash__isnull=False, log_index__isnull=True)
+                    & ~models.Q(status="FAILED")
+                ),
+                name="unique_payment_active_txhash_pending",
+            ),
+            models.UniqueConstraint(
+                fields=["provider", "txhash", "log_index"],
+                condition=(
+                    models.Q(txhash__isnull=False, log_index__isnull=False)
+                    & ~models.Q(status="FAILED")
+                ),
+                name="unique_payment_active_txhash_log_index",
+            ),
+        ]
+
+    def _normalize_txhash(self) -> None:
+        if self.txhash is not None:
+            cleaned = self.txhash.strip().lower()
+            self.txhash = cleaned or None
+
+    def clean(self):
+        super().clean()
+        self._normalize_txhash()
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        if update_fields is None or "txhash" in update_fields:
+            self._normalize_txhash()
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"Payment({self.external_id}, gross={self.gross_amount} {self.currency}, status={self.status})"
+
+
+class BlockchainScanState(models.Model):
+    provider = models.CharField(max_length=32, primary_key=True)
+    last_scanned_block = models.BigIntegerField(default=0)
+    last_scanned_block_time = models.DateTimeField(null=True, blank=True)
+    last_scanned_at = models.DateTimeField(auto_now=True)
+    locked_until = models.DateTimeField(null=True, blank=True)
+    last_error = models.TextField(blank=True, default="")
+    consecutive_failures = models.PositiveIntegerField(default=0)
+
+    def __str__(self):
+        return (
+            f"BlockchainScanState({self.provider}, "
+            f"last_scanned_block={self.last_scanned_block})"
+        )
 
 
 class Payout(models.Model):

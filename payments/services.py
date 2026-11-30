@@ -29,6 +29,7 @@ from payments.exceptions import (
     TopupOrderConflictError,
 )
 from payments.models import Order, Payment, PaymentAddress, Payout
+from payments.txhash import extract_txhash_from_reference
 from wallet.exceptions import (
     TenantMismatchError,
     WalletFrozenError,
@@ -440,12 +441,16 @@ def process_manual_topup(
 
     clean_ref = reference_id.strip()
     external_id = build_manual_external_id(tenant.id, clean_ref)
+    txhash = extract_txhash_from_reference(clean_ref)
 
     with transaction.atomic():
         existing_payment = Payment.objects.filter(external_id=external_id).first()
         if existing_payment is not None:
             if existing_payment.status == Payment.Status.COMPLETED:
                 return existing_payment
+            if txhash is not None and existing_payment.txhash is None:
+                existing_payment.txhash = txhash
+                existing_payment.save(update_fields=["txhash"])
             return mark_payment_successful(payment=existing_payment)
 
         # Look for matching active, unexpired pending Order with the same amount
@@ -476,6 +481,7 @@ def process_manual_topup(
             claimed_by=student,
             provider="manual",
             external_id=external_id,
+            txhash=txhash,
             gross_amount=amount,
             fee_amount=Decimal("0.00"),
             net_amount=amount,
