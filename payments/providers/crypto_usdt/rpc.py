@@ -2,6 +2,8 @@ import itertools
 import re
 import threading
 from dataclasses import dataclass
+from datetime import datetime
+from datetime import timezone as dt_timezone
 from typing import Any, Callable, Iterable, Optional, Union
 
 import requests
@@ -402,13 +404,44 @@ class BscRpcClient:
             endpoint_url, "eth_getTransactionByHash", [txhash], label="transaction"
         )
 
-    def _log_discovery_endpoints(self) -> list[str]:
+    def _ordered_endpoints(self) -> list[str]:
         candidates = [self.primary_url, self.secondary_url, self.read_fallback_url]
         unique_endpoints: list[str] = []
         for url in candidates:
             if url and url not in unique_endpoints:
                 unique_endpoints.append(url)
         return unique_endpoints
+
+    def get_block_timestamp(self, block_number: int) -> Optional[datetime]:
+        """
+        Fetch the UTC timestamp for `block_number` across configured RPC endpoints
+        (primary -> secondary -> read_fallback). Returns None if nodes return null
+        or omit timestamp.
+        """
+        endpoints = self._ordered_endpoints()
+        if not endpoints:
+            raise BscRpcTransportError(
+                "No BSC RPC endpoints are configured for eth_getBlockByNumber."
+            )
+
+        last_rpc_error: Optional[BscRpcError] = None
+        for url in endpoints:
+            try:
+                block_obj = self.get_block_by_number(url, block_number)
+            except BscRpcError as exc:
+                last_rpc_error = exc
+                continue
+            if block_obj is None:
+                continue
+            raw_ts = block_obj.get("timestamp")
+            if raw_ts is None:
+                continue
+            ts_int = parse_hex_int(raw_ts, field_name="block.timestamp")
+            return datetime.fromtimestamp(ts_int, tz=dt_timezone.utc)
+
+        if last_rpc_error is not None:
+            raise last_rpc_error
+        return None
 
     def get_transfer_logs(
         self,
@@ -442,7 +475,7 @@ class BscRpcClient:
             "topics": [TRANSFER_TOPIC0, None, padded_topics],
         }
 
-        endpoints = self._log_discovery_endpoints()
+        endpoints = self._ordered_endpoints()
         if not endpoints:
             raise BscRpcTransportError(
                 "No BSC RPC endpoints are configured for eth_getLogs."

@@ -748,6 +748,6 @@ def scan_finalized_blocks_task() -> int:
     Periodic 60-second Celery Beat task sweeping finalized BSC blocks for
     BEP-20 USDT transfers and recovering stuck PENDING_VERIFICATION payments.
     """
-    from payments.providers.crypto_usdt.services import scan_finalized_blocks
+    from payments.providers.crypto_usdt.sweeper import scan_finalized_blocks
 
     return scan_finalized_blocks()

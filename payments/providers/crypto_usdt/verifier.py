@@ -138,7 +138,8 @@ def quantize_usdt_amount(raw_uint256: int, decimals: int) -> Decimal:
     return Decimal(f"{cents // 100}.{cents % 100:02d}")
 
 
-def _parse_removed_flag(raw_removed: Any) -> bool:
+def parse_removed_flag(raw_removed: Any) -> bool:
+    """Parse JSON-RPC `removed` log field (boolean or case-insensitive string)."""
     if isinstance(raw_removed, str):
         return raw_removed.strip().lower() == "true"
     return bool(raw_removed)
@@ -173,7 +174,7 @@ def _canonicalize_logs(logs: Any) -> list[_CanonicalLog]:
                 address=address,
                 topics=tuple(topic.strip().lower() for topic in raw_topics),
                 data=raw_data.strip().lower(),
-                removed=_parse_removed_flag(log.get("removed")),
+                removed=parse_removed_flag(log.get("removed")),
             )
         )
     canonical.sort()
@@ -238,14 +239,18 @@ class BscTransferVerifier:
         self._usdt_decimals = usdt_decimals
 
     @property
+    def client(self) -> BscRpcClient:
+        """Return the underlying BSC JSON-RPC client used by this verifier."""
+        return self._client
+
+    @property
     def usdt_contract_address(self) -> str:
         raw = (
             settings.BSC_USDT_CONTRACT_ADDRESS
             if self._usdt_contract_address is None
             else self._usdt_contract_address
         )
-        normalized = normalize_evm_address(raw)
-        return to_eip55_address(normalized[2:])
+        return to_eip55_address(normalize_evm_address(raw))
 
     @property
     def usdt_decimals(self) -> int:
@@ -419,16 +424,14 @@ class BscTransferVerifier:
         ):
             primary_from_raw = primary_tx.get("from") or ""
             try:
-                from_eip55 = to_eip55_address(
-                    normalize_evm_address(primary_from_raw)[2:]
-                )
+                from_eip55 = to_eip55_address(normalize_evm_address(primary_from_raw))
             except ValueError:
                 from_eip55 = str(primary_from_raw)
             return ctx.build_result(
                 ReceiptOutcome.NATIVE_BNB,
                 native_bnb_transfer=NativeBnbTransfer(
                     from_address=from_eip55,
-                    to_address=to_eip55_address(primary_to[2:]),
+                    to_address=to_eip55_address(primary_to),
                     value_wei=str(primary_value),
                 ),
             )

@@ -584,7 +584,7 @@ class SweeperColdStartAndChunkingTests(TestCase):
                 side_effect=transport,
             ),
             patch(
-                "payments.providers.crypto_usdt.services.monotonic",
+                "payments.providers.crypto_usdt.sweeper.monotonic",
                 side_effect=lambda: next(monotonic_values, 200.0),
             ),
         ):
@@ -852,7 +852,7 @@ class SweeperCandidateProcessingTests(TestCase):
         with (
             self.captureOnCommitCallbacks(execute=True),
             self.assertLogs(
-                "payments.providers.crypto_usdt.services", level=logging.INFO
+                "payments.providers.crypto_usdt.sweeper", level=logging.INFO
             ) as logs,
             patch(
                 "payments.providers.crypto_usdt.rpc.RequestsJsonRpcTransport.__call__",
@@ -1361,6 +1361,307 @@ class SweeperCandidateProcessingTests(TestCase):
             ).exists()
         )
 
+    def test_needs_review_with_null_log_index_suppresses_duplicate_capture_for_tenant(
+        self,
+    ):
+        from payments.providers.crypto_usdt.services import scan_finalized_blocks
+
+        # Tenant B is a separate enabled tenant on the same platform.
+        teacher_b = User.objects.create_user(
+            username="sweeper_cand_teacher_b_nr",
+            password="testpassword",
+            role=User.Role.TEACHER,
+            email="sweeper_cand_teacher_b_nr@example.com",
+        )
+        tenant_b = Tenant.objects.get(teacher_profile=teacher_b.teacher_profile)
+        TenantPaymentAccount.objects.create(
+            tenant=tenant_b,
+            provider="crypto_usdt",
+            ingestion_enabled=True,
+        )
+        tenant_b_addr = "0x9999999999999999999999999999999999999999"
+        PaymentAddress.objects.create(
+            tenant=tenant_b,
+            provider="crypto_usdt",
+            address=tenant_b_addr,
+            status=PaymentAddress.Status.ACTIVE,
+        )
+
+        # Single-tenant NEEDS_REVIEW with log_index=None (e.g. rpc_verification_pending)
+        tx_single = "0x" + "73" * 32
+        Payment.objects.create(
+            tenant=self.tenant,
+            order=None,
+            claimed_by=self.student_a,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{tx_single}:pending:escalated",
+            txhash=tx_single,
+            log_index=None,
+            gross_amount=Decimal("0.00"),
+            net_amount=Decimal("0.00"),
+            status=Payment.Status.NEEDS_REVIEW,
+            raw_metadata={"review_reason": "rpc_verification_pending"},
+        )
+        log_single = _make_usdt_log(
+            txhash=tx_single,
+            block_number=50_000_015,
+            log_index=0,
+            to_addr=ACTIVE_ADDR,
+            amount_str="25.00",
+        )
+
+        # Batch tx: Tenant A has NEEDS_REVIEW(log_index=None) while Tenant B receives log_index=1
+        tx_batch = "0x" + "74" * 32
+        Payment.objects.create(
+            tenant=self.tenant,
+            order=None,
+            claimed_by=self.student_a,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{tx_batch}:wrong_token",
+            txhash=tx_batch,
+            log_index=None,
+            gross_amount=Decimal("0.00"),
+            net_amount=Decimal("0.00"),
+            status=Payment.Status.NEEDS_REVIEW,
+            raw_metadata={"review_reason": "wrong_token"},
+        )
+        log_batch_a = _make_usdt_log(
+            txhash=tx_batch,
+            block_number=50_000_016,
+            log_index=0,
+            to_addr=ACTIVE_ADDR,
+            amount_str="25.00",
+        )
+        log_batch_b = _make_usdt_log(
+            txhash=tx_batch,
+            block_number=50_000_016,
+            log_index=1,
+            to_addr=tenant_b_addr,
+            amount_str="40.00",
+        )
+
+        receipts = {
+            tx_single: {
+                "blockNumber": hex(50_000_015),
+                "blockHash": BLOCK_HASH,
+                "status": "0x1",
+                "logs": [log_single],
+            },
+            tx_batch: {
+                "blockNumber": hex(50_000_016),
+                "blockHash": BLOCK_HASH,
+                "status": "0x1",
+                "logs": [log_batch_a, log_batch_b],
+            },
+        }
+        transport, _ = _build_sweeper_rpc_transport(
+            safe_block=50_000_020,
+            logs_handler=lambda url, f: [log_single, log_batch_a, log_batch_b],
+            receipts=receipts,
+        )
+
+        with (
+            self.captureOnCommitCallbacks(execute=True),
+            patch(
+                "payments.providers.crypto_usdt.rpc.RequestsJsonRpcTransport.__call__",
+                autospec=True,
+                side_effect=transport,
+            ),
+        ):
+            captured_count = scan_finalized_blocks()
+
+        # Only Tenant B's log_index=1 in tx_batch should be captured; Tenant A gets 0 duplicates.
+        self.assertEqual(captured_count, 1)
+        self.assertEqual(Payment.objects.filter(txhash=tx_single).count(), 1)
+        self.assertEqual(
+            Payment.objects.filter(txhash=tx_batch, tenant=self.tenant).count(), 1
+        )
+        self.assertTrue(
+            Payment.objects.filter(
+                txhash=tx_batch,
+                tenant=tenant_b,
+                log_index=1,
+                status=Payment.Status.NEEDS_REVIEW,
+                gross_amount=Decimal("40.00"),
+            ).exists()
+        )
+
+    def test_completed_with_null_log_index_suppresses_duplicate_capture_for_tenant(
+        self,
+    ):
+        from payments.providers.crypto_usdt.services import scan_finalized_blocks
+
+        txhash = "0x" + "75" * 32
+        Payment.objects.create(
+            tenant=self.tenant,
+            order=None,
+            claimed_by=self.student_a,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{txhash}:manual_override",
+            txhash=txhash,
+            log_index=None,
+            gross_amount=Decimal("25.00"),
+            net_amount=Decimal("25.00"),
+            status=Payment.Status.COMPLETED,
+            raw_metadata={"manual_override": True},
+        )
+        log = _make_usdt_log(
+            txhash=txhash,
+            block_number=50_000_015,
+            log_index=0,
+            to_addr=ACTIVE_ADDR,
+            amount_str="25.00",
+        )
+        receipts = {
+            txhash: {
+                "blockNumber": hex(50_000_015),
+                "blockHash": BLOCK_HASH,
+                "status": "0x1",
+                "logs": [log],
+            }
+        }
+        transport, _ = _build_sweeper_rpc_transport(
+            safe_block=50_000_020,
+            logs_handler=lambda url, f: [log],
+            receipts=receipts,
+        )
+
+        with (
+            self.captureOnCommitCallbacks(execute=True),
+            patch(
+                "payments.providers.crypto_usdt.rpc.RequestsJsonRpcTransport.__call__",
+                autospec=True,
+                side_effect=transport,
+            ),
+        ):
+            captured_count = scan_finalized_blocks()
+
+        self.assertEqual(captured_count, 0)
+        self.assertEqual(Payment.objects.filter(txhash=txhash).count(), 1)
+        self.assertEqual(
+            Payment.objects.get(txhash=txhash).status,
+            Payment.Status.COMPLETED,
+        )
+
+    def test_batch_tx_with_pending_verification_still_captures_other_tenant_unasserted_transfer(
+        self,
+    ):
+        from payments.providers.crypto_usdt.services import scan_finalized_blocks
+
+        # Prior completed crypto deposit so student_a passes first-deposit gate
+        Payment.objects.create(
+            tenant=self.tenant,
+            claimed_by=self.student_a,
+            provider="crypto_usdt",
+            external_id="bsc_usdt:0x" + "02" * 32 + ":0",
+            txhash="0x" + "02" * 32,
+            log_index=0,
+            gross_amount=Decimal("20.00"),
+            net_amount=Decimal("20.00"),
+            status=Payment.Status.COMPLETED,
+        )
+        order_a = create_topup_order(
+            tenant=self.tenant,
+            student=self.student_a,
+            amount=Decimal("25.00"),
+        )
+
+        # Tenant B setup (ingestion_enabled=True, distinct receiving address)
+        teacher_b = User.objects.create_user(
+            username="sweeper_cand_teacher_b_batch",
+            password="testpassword",
+            role=User.Role.TEACHER,
+            email="sweeper_cand_teacher_b_batch@example.com",
+        )
+        tenant_b = Tenant.objects.get(teacher_profile=teacher_b.teacher_profile)
+        TenantPaymentAccount.objects.create(
+            tenant=tenant_b,
+            provider="crypto_usdt",
+            ingestion_enabled=True,
+        )
+        tenant_b_addr = "0x9999999999999999999999999999999999999999"
+        PaymentAddress.objects.create(
+            tenant=tenant_b,
+            provider="crypto_usdt",
+            address=tenant_b_addr,
+            status=PaymentAddress.Status.ACTIVE,
+        )
+
+        txhash = "0x" + "76" * 32
+        pending_a = Payment.objects.create(
+            tenant=self.tenant,
+            order=order_a,
+            claimed_by=self.student_a,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{txhash}:pending:{uuid.uuid4().hex}",
+            txhash=txhash,
+            log_index=None,
+            gross_amount=Decimal("0.00"),
+            net_amount=Decimal("0.00"),
+            status=Payment.Status.PENDING_VERIFICATION,
+        )
+
+        log_a = _make_usdt_log(
+            txhash=txhash,
+            block_number=50_000_015,
+            log_index=0,
+            to_addr=ACTIVE_ADDR,
+            amount_str="25.00",
+        )
+        log_b = _make_usdt_log(
+            txhash=txhash,
+            block_number=50_000_015,
+            log_index=1,
+            to_addr=tenant_b_addr,
+            amount_str="40.00",
+        )
+        receipts = {
+            txhash: {
+                "blockNumber": hex(50_000_015),
+                "blockHash": BLOCK_HASH,
+                "status": "0x1",
+                "logs": [log_a, log_b],
+            }
+        }
+        transport, _ = _build_sweeper_rpc_transport(
+            safe_block=50_000_020,
+            block_timestamps={
+                50_000_015: int((timezone.now() + timedelta(seconds=10)).timestamp())
+            },
+            logs_handler=lambda url, f: [log_a, log_b],
+            receipts=receipts,
+        )
+
+        mail.outbox.clear()
+        with (
+            self.captureOnCommitCallbacks(execute=True),
+            patch(
+                "payments.providers.crypto_usdt.rpc.RequestsJsonRpcTransport.__call__",
+                autospec=True,
+                side_effect=transport,
+            ),
+        ):
+            captured_count = scan_finalized_blocks()
+
+        # Both Tenant A's resolved PENDING_VERIFICATION and Tenant B's unasserted transfer are processed.
+        self.assertEqual(captured_count, 2)
+        self.assertEqual(Payment.objects.filter(txhash=txhash).count(), 2)
+
+        pending_a.refresh_from_db()
+        order_a.refresh_from_db()
+        self.assertEqual(pending_a.status, Payment.Status.COMPLETED)
+        self.assertEqual(pending_a.log_index, 0)
+        self.assertEqual(pending_a.net_amount, Decimal("25.00"))
+        self.assertEqual(order_a.status, Order.Status.COMPLETED)
+
+        unasserted_b = Payment.objects.get(txhash=txhash, tenant=tenant_b)
+        self.assertEqual(unasserted_b.status, Payment.Status.NEEDS_REVIEW)
+        self.assertEqual(unasserted_b.log_index, 1)
+        self.assertEqual(unasserted_b.net_amount, Decimal("40.00"))
+        self.assertIsNone(unasserted_b.order)
+        self.assertIsNone(unasserted_b.claimed_by)
+        self.assertTrue(unasserted_b.raw_metadata.get("unasserted"))
+
 
 @override_settings(
     BSC_RPC_PRIMARY_URL=PRIMARY_URL,
@@ -1698,3 +1999,72 @@ class SweeperStuckRecoveryAndAlertsTests(TestCase):
         ):
             scan_finalized_blocks(now=now)
         self.assertEqual(captured, [])
+
+    def test_block_timestamp_failover_and_module_reexports(self):
+        from payments.eip55 import to_eip55_address
+        from payments.providers.crypto_usdt import (
+            get_monitored_addresses as pkg_get_monitored_addresses,
+        )
+        from payments.providers.crypto_usdt import (
+            scan_finalized_blocks as pkg_scan_finalized_blocks,
+        )
+        from payments.providers.crypto_usdt.rpc import BscRpcClient
+        from payments.providers.crypto_usdt.services import (
+            get_monitored_addresses as svc_get_monitored_addresses,
+        )
+        from payments.providers.crypto_usdt.services import (
+            scan_finalized_blocks as svc_scan_finalized_blocks,
+        )
+        from payments.providers.crypto_usdt.sweeper import (
+            get_monitored_addresses,
+            scan_finalized_blocks,
+        )
+
+        self.assertIs(pkg_get_monitored_addresses, get_monitored_addresses)
+        self.assertIs(svc_get_monitored_addresses, get_monitored_addresses)
+        self.assertIs(pkg_scan_finalized_blocks, scan_finalized_blocks)
+        self.assertIs(svc_scan_finalized_blocks, scan_finalized_blocks)
+
+        self.assertEqual(to_eip55_address(ACTIVE_ADDR.lower()), ACTIVE_ADDR)
+        self.assertEqual(to_eip55_address(ACTIVE_ADDR[2:].lower()), ACTIVE_ADDR)
+        with self.assertRaises(ValueError):
+            to_eip55_address("0x1234")
+
+        fallback_ts = 1_750_000_123
+        calls: list[str] = []
+
+        def transport(self_transport, url, payload, timeout):
+            method = payload["method"]
+            if method == "eth_chainId":
+                return {"jsonrpc": "2.0", "id": payload["id"], "result": "0x38"}
+            if method == "eth_getBlockByNumber":
+                calls.append(url)
+                if url in (PRIMARY_URL, SECONDARY_URL):
+                    raise BscRpcTransportError(f"{url} down")
+                return {
+                    "jsonrpc": "2.0",
+                    "id": payload["id"],
+                    "result": {
+                        "number": payload["params"][0],
+                        "timestamp": hex(fallback_ts),
+                    },
+                }
+            raise AssertionError(f"Unexpected method: {method}")
+
+        client = BscRpcClient(
+            primary_url=PRIMARY_URL,
+            secondary_url=SECONDARY_URL,
+            read_fallback_url=READ_FALLBACK_URL,
+        )
+        with patch(
+            "payments.providers.crypto_usdt.rpc.RequestsJsonRpcTransport.__call__",
+            autospec=True,
+            side_effect=transport,
+        ):
+            resolved = client.get_block_timestamp(50_000_020)
+
+        self.assertEqual(calls, [PRIMARY_URL, SECONDARY_URL, READ_FALLBACK_URL])
+        self.assertEqual(
+            resolved,
+            datetime.fromtimestamp(fallback_ts, tz=dt_timezone.utc),
+        )
