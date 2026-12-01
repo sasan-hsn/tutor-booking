@@ -15,7 +15,12 @@ from django.db.models import Q
 from django.utils import timezone
 
 from payments.exceptions import TopupOrderConflictError
-from payments.models import Order, Payment, PaymentAddress, TenantPaymentAccount
+from payments.models import (
+    Order,
+    Payment,
+    PaymentAddress,
+    TenantPaymentAccount,
+)
 from payments.providers.crypto_usdt.verifier import (
     BscTransferVerifier,
     DecodedTransfer,
@@ -367,16 +372,20 @@ def _validate_order_submission_window(
         )
 
 
-def _find_matching_active_payments(txhash: str) -> list[Payment]:
+def _find_matching_active_payments(
+    txhash: str,
+    *,
+    lock: bool = False,
+    extra_external_id: Optional[str] = None,
+) -> list[Payment]:
     manual_suffix = f":manual_{txhash}"
-    return list(
-        Payment.objects.filter(
-            Q(txhash=txhash)
-            | (Q(provider="manual") & Q(external_id__iendswith=manual_suffix))
-        )
-        .exclude(status=Payment.Status.FAILED)
-        .order_by("id")
+    query = Q(txhash=txhash) | (
+        Q(provider="manual") & Q(external_id__iendswith=manual_suffix)
     )
+    if extra_external_id:
+        query = query | Q(external_id=extra_external_id)
+    qs = Payment.objects.select_for_update() if lock else Payment.objects
+    return list(qs.filter(query).exclude(status=Payment.Status.FAILED).order_by("id"))
 
 
 def _select_unasserted_candidate(
@@ -810,9 +819,14 @@ def _build_transfer_metadata(
     base_meta: dict,
     review_reason: Optional[ReviewReason],
     unasserted: bool = False,
+    is_retired: Optional[bool] = None,
 ) -> dict:
-    is_retired = _is_retired_recipient_address(
-        tenant=tenant, to_address=transfer.to_address
+    retired = (
+        is_retired
+        if is_retired is not None
+        else _is_retired_recipient_address(
+            tenant=tenant, to_address=transfer.to_address
+        )
     )
     meta = dict(base_meta)
     meta.update(transfer.raw_metadata)
@@ -820,7 +834,7 @@ def _build_transfer_metadata(
         {
             "from_address": transfer.from_address,
             "to_address": transfer.to_address,
-            "retired_address_deposit": is_retired,
+            "retired_address_deposit": retired,
         }
     )
     if review_reason is not None:
@@ -828,6 +842,35 @@ def _build_transfer_metadata(
     if unasserted:
         meta["unasserted"] = True
     return meta
+
+
+def create_needs_review_crypto_payment(
+    *,
+    tenant: "Tenant",
+    txhash: str,
+    log_index: int,
+    amount_usd: Decimal,
+    raw_metadata: dict,
+    currency: Optional[str] = None,
+) -> Payment:
+    """Create an unasserted NEEDS_REVIEW crypto_usdt Payment and schedule notification."""
+    created_payment = Payment.objects.create(
+        tenant=tenant,
+        order=None,
+        claimed_by=None,
+        provider=CRYPTO_PROVIDER,
+        external_id=f"bsc_usdt:{txhash}:{log_index}",
+        txhash=txhash,
+        log_index=log_index,
+        gross_amount=amount_usd,
+        fee_amount=Decimal("0.00"),
+        net_amount=amount_usd,
+        currency=currency or tenant.default_currency,
+        status=Payment.Status.NEEDS_REVIEW,
+        raw_metadata=raw_metadata,
+    )
+    schedule_topup_needs_review_notification(payment=created_payment)
+    return created_payment
 
 
 def _route_multiple_usdt_logs(
@@ -921,22 +964,14 @@ def _route_multiple_usdt_logs(
             unasserted=True,
         )
         extra_meta["batch_log_count"] = len(result.transfers)
-        extra_payment = Payment.objects.create(
+        extra_payment = create_needs_review_crypto_payment(
             tenant=locked_payment.tenant,
-            order=None,
-            claimed_by=None,
-            provider=CRYPTO_PROVIDER,
-            external_id=f"bsc_usdt:{txhash}:{extra_transfer.log_index}",
             txhash=txhash,
             log_index=extra_transfer.log_index,
-            gross_amount=extra_transfer.amount_usd,
-            fee_amount=Decimal("0.00"),
-            net_amount=extra_transfer.amount_usd,
+            amount_usd=extra_transfer.amount_usd,
             currency=locked_payment.currency,
-            status=Payment.Status.NEEDS_REVIEW,
             raw_metadata=extra_meta,
         )
-        schedule_topup_needs_review_notification(payment=extra_payment)
         extra_created.append(extra_payment)
 
     return locked_payment, tuple(extra_created)
@@ -1323,3 +1358,11 @@ def process_txid_verification(
     return TxidTaskOutcome(
         status_label=(outcome.value if outcome else "pending").lower(),
     )
+
+
+def __getattr__(name: str) -> object:
+    if name in ("get_monitored_addresses", "scan_finalized_blocks"):
+        from payments.providers.crypto_usdt import sweeper
+
+        return getattr(sweeper, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

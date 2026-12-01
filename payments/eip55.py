@@ -3,6 +3,7 @@ import re
 from django.core.exceptions import ValidationError
 
 _ETH_ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
+_HEX_BODY_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
 # Keccak-f[1600] round constants and rotation offsets (original Keccak, NOT NIST SHA-3).
 _KECCAK_RC = (
@@ -102,8 +103,14 @@ def keccak_256(data: bytes) -> bytes:
     return bytes(out)
 
 
-def to_eip55_address(hex_body: str) -> str:
-    """Convert a 40-character hex address body (without 0x) into canonical EIP-55 format."""
+def to_eip55_address(address_or_hex: str) -> str:
+    """Convert a 40-char hex body or 0x-prefixed EVM address into canonical EIP-55 format."""
+    cleaned = (address_or_hex or "").strip() if isinstance(address_or_hex, str) else ""
+    hex_body = cleaned[2:] if cleaned.startswith(("0x", "0X")) else cleaned
+    if not _HEX_BODY_RE.match(hex_body):
+        raise ValueError(
+            f"Invalid EVM address for EIP-55 formatting: {address_or_hex!r}"
+        )
     lower_hex = hex_body.lower()
     digest_hex = keccak_256(lower_hex.encode("ascii")).hex()
     checksummed = "".join(

@@ -324,6 +324,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "payments.tasks.activate_pending_tenant_accounts_task",
         "schedule": 3600.0,
     },
+    "scan-finalized-bsc-blocks-every-60-seconds": {
+        "task": "payments.tasks.scan_finalized_blocks_task",
+        "schedule": 60.0,
+    },
 }
 
 TEACHER_DAILY_DIGEST_HOUR = int(os.getenv("TEACHER_DAILY_DIGEST_HOUR", "20"))
