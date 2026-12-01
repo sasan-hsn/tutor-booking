@@ -17,7 +17,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body py-2 px-3">
-                <div id="topupErrorAlert" class="alert alert-danger d-none py-2 px-3 mb-2 small" role="alert"></div>
+                <div id="topupErrorAlert" class="alert alert-danger d-none py-2 px-3 mb-2 small text-break topup-txid-wrap" role="alert"></div>
 
                 {% if not topup_has_active_address %}
                 <div id="topupInactiveAddressAlert" class="alert alert-warning py-2 px-3 mb-2 small" role="alert">
@@ -226,10 +226,10 @@
                         <i class="bi bi-check-circle-fill fs-2"></i>
                     </div>
                     <h6 class="fw-bold mb-1" id="topupConfirmedTitle">Payment Claim Submitted</h6>
-                    <p class="text-muted small mb-2" id="topupClaimConfirmationMsg">
+                    <p class="text-muted small mb-2 text-break topup-txid-wrap" id="topupClaimConfirmationMsg">
                         Your payment claim has been submitted. The teacher will verify the deposit and credit your account shortly.
                     </p>
-                    <div class="small text-muted" id="topupClaimConfirmationMeta"></div>
+                    <div class="small text-muted text-break topup-txid-wrap" id="topupClaimConfirmationMeta"></div>
                 </div>
 
                 <!-- Step 4: Automated TXID Verification / Review Status -->
@@ -241,10 +241,10 @@
                         <i class="bi bi-hourglass-split fs-2 text-warning"></i>
                     </div>
                     <h6 class="fw-bold mb-1" id="topupVerifyingTitle">Verifying on BNB Smart Chain</h6>
-                    <p class="text-muted small mb-2" id="topupVerifyingMessage">
+                    <p class="text-muted small mb-2 text-break topup-txid-wrap" id="topupVerifyingMessage">
                         Verifying your transaction on BNB Smart Chain (BEP-20)...
                     </p>
-                    <div class="small text-muted mb-2" id="topupVerifyingMeta"></div>
+                    <div class="small text-muted mb-2 text-break topup-txid-wrap" id="topupVerifyingMeta"></div>
                     <a id="topupVerifyingBscscanLink"
                         href="#"
                         target="_blank"

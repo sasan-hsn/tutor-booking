@@ -1091,4 +1091,202 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         assert.strictEqual(elements.topupStepVerifying.classList.contains('d-none'), true);
         assert.strictEqual(elements.topupStepInstructions.classList.contains('d-none'), true);
     });
+
+    test('BEP-20 checkbox toggles QR/address reveal on fresh order and fetches instructions on FAILED reopen', async () => {
+        const failedTx = '0x' + 'e'.repeat(64);
+        const depositAddr = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
+        const qrUri = 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=';
+
+        // Case A: Reopen active FAILED order from topupActiveOrderData (which omits address/QR in SSR HTML)
+        buildEnv({
+            ingestionEnabled: true,
+            activeOrder: {
+                order_id: 505,
+                order_status: 'PENDING',
+                amount: '30.00',
+                currency: 'USD',
+                already_claimed: false,
+                ingestion_enabled: true,
+                payment_id: 901,
+                payment_status: 'FAILED',
+                txhash: failedTx,
+                poll_url: '/wallet/topup/payments/901/status/',
+                txid_submit_url: '/wallet/topup/505/submit-txid/',
+                claim_url: '/wallet/topup/505/claim/',
+                cancel_url: '/wallet/topup/505/cancel/',
+                attempts_remaining: 4,
+                error_message: 'Transaction verification failed.',
+            },
+        });
+
+        global.fetch = async (url, opts) => {
+            fetchCalls.push({ url, opts });
+            if (url === '/wallet/topup/initiate/') {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        success: true,
+                        reused: true,
+                        order_id: 505,
+                        order_status: 'PENDING',
+                        amount: '30.00',
+                        currency: 'USD',
+                        address: depositAddr,
+                        qr_data_uri: qrUri,
+                        expires_at_display: 'Dec 02, 2026 10:00',
+                        already_claimed: false,
+                        ingestion_enabled: true,
+                        payment_id: 901,
+                        payment_status: 'FAILED',
+                        txhash: failedTx,
+                        poll_url: '/wallet/topup/payments/901/status/',
+                        txid_submit_url: '/wallet/topup/505/submit-txid/',
+                        claim_url: '/wallet/topup/505/claim/',
+                        cancel_url: '/wallet/topup/505/cancel/',
+                        attempts_remaining: 4,
+                        error_message: 'Transaction verification failed.',
+                    }),
+                };
+            }
+            if (url === '/wallet/topup/505/submit-txid/') {
+                return {
+                    ok: false,
+                    status: 409,
+                    json: async () => ({
+                        success: false,
+                        error: 'This top-up order has expired. Please use Submit Late TXID.',
+                    }),
+                };
+            }
+            throw new Error(`Unexpected URL ${url}`);
+        };
+
+        studentWallet.initStudentWallet(global.document, global.window);
+        await elements.topUpModal.dispatchEvent({ type: 'show.bs.modal' });
+        // Allow async instruction fetch microtask to settle
+        await new Promise((r) => setTimeout(r, 0));
+
+        assert.strictEqual(fetchCalls.length, 1);
+        assert.strictEqual(fetchCalls[0].url, '/wallet/topup/initiate/');
+        assert.strictEqual(elements.topupDepositAddressText.value, depositAddr);
+        assert.strictEqual(elements.topupQrImg.src, qrUri);
+
+        // Initially unchecked -> QR blurred & overlay visible
+        assert.strictEqual(elements.bep20AckCheckbox.checked, false);
+        assert.strictEqual(
+            elements.topupDepositPreview.classList.contains('topup-deposit-blurred'),
+            true
+        );
+        assert.strictEqual(elements.topupDepositLockOverlay.classList.contains('d-none'), false);
+
+        // Tick checkbox -> QR unblurs & overlay hides & TXID input unlocks
+        elements.bep20AckCheckbox.checked = true;
+        await elements.bep20AckCheckbox.dispatchEvent({ type: 'change' });
+        assert.strictEqual(
+            elements.topupDepositPreview.classList.contains('topup-deposit-blurred'),
+            false
+        );
+        assert.strictEqual(elements.topupDepositLockOverlay.classList.contains('d-none'), true);
+        assert.strictEqual(elements.txidInput.disabled, false);
+
+        // 409 expired error displays safely via textContent
+        elements.txidInput.value = '0x' + '1'.repeat(64);
+        await elements.topupTxidForm.dispatchEvent({ type: 'submit' });
+        assert.strictEqual(elements.topupErrorAlert.classList.contains('d-none'), false);
+        assert.match(elements.topupErrorAlert.textContent, /expired.*Submit Late TXID/i);
+    });
+
+    test('PENDING_VERIFICATION restored without address never leaves BEP-20 checkbox checked while QR is blurred on FAILED', async () => {
+        const tx = '0x' + 'f'.repeat(64);
+        const depositAddr = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
+        const qrUri = 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=';
+
+        buildEnv({
+            ingestionEnabled: true,
+            activeOrder: {
+                order_id: 606,
+                order_status: 'PENDING',
+                amount: '25.00',
+                currency: 'USD',
+                already_claimed: false,
+                ingestion_enabled: true,
+                payment_id: 950,
+                payment_status: 'PENDING_VERIFICATION',
+                txhash: tx,
+                poll_url: '/wallet/topup/payments/950/status/',
+                txid_submit_url: '/wallet/topup/606/submit-txid/',
+                attempts_remaining: 4,
+            },
+        });
+
+        await withMockIntervals(async ({ scheduledIntervals }) => {
+            global.fetch = async (url) => {
+                fetchCalls.push({ url });
+                if (url === '/wallet/topup/payments/950/status/') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            success: true,
+                            payment_id: 950,
+                            order_id: 606,
+                            payment_status: 'FAILED',
+                            status: 'FAILED',
+                            txhash: tx,
+                            attempts_remaining: 4,
+                            error_message: 'Reverted on-chain.',
+                        }),
+                    };
+                }
+                if (url === '/wallet/topup/initiate/') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            success: true,
+                            reused: true,
+                            order_id: 606,
+                            order_status: 'PENDING',
+                            amount: '25.00',
+                            currency: 'USD',
+                            address: depositAddr,
+                            qr_data_uri: qrUri,
+                            already_claimed: false,
+                            ingestion_enabled: true,
+                            payment_id: 950,
+                            payment_status: 'FAILED',
+                            txhash: tx,
+                            attempts_remaining: 4,
+                            error_message: 'Reverted on-chain.',
+                        }),
+                    };
+                }
+                throw new Error(`Unexpected URL ${url}`);
+            };
+
+            studentWallet.initStudentWallet(global.document, global.window);
+            await elements.topUpModal.dispatchEvent({ type: 'show.bs.modal' });
+            // Simulate checkbox having been ticked earlier
+            elements.bep20AckCheckbox.checked = true;
+
+            await scheduledIntervals[0].fn();
+            await new Promise((r) => setTimeout(r, 0));
+
+            assert.strictEqual(elements.topupDepositAddressText.value, depositAddr);
+            assert.strictEqual(
+                elements.bep20AckCheckbox.checked,
+                !elements.topupDepositPreview.classList.contains('topup-deposit-blurred')
+            );
+            assert.strictEqual(elements.bep20AckCheckbox.checked, false);
+
+            elements.bep20AckCheckbox.checked = true;
+            await elements.bep20AckCheckbox.dispatchEvent({ type: 'change' });
+            assert.strictEqual(
+                elements.topupDepositPreview.classList.contains('topup-deposit-blurred'),
+                false
+            );
+            assert.strictEqual(elements.topupDepositLockOverlay.classList.contains('d-none'), true);
+        });
+    });
 });

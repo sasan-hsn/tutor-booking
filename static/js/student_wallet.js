@@ -239,7 +239,69 @@
             pollTimer: null,
             pollingPaymentId: null,
             openingLateOrder: false,
+            instructionsFetchPromise: null,
         };
+
+        async function ensureOrderInstructions() {
+            if (
+                !state.currentOrder
+                || state.currentOrder.is_late_order
+                || state.currentOrder.order_status === 'EXPIRED'
+            ) {
+                return false;
+            }
+            if (state.currentOrder.address && state.currentOrder.qr_data_uri) {
+                return true;
+            }
+            if (state.instructionsFetchPromise) {
+                return state.instructionsFetchPromise;
+            }
+            const initiateUrl = modalEl.dataset.initiateUrl;
+            if (!initiateUrl || typeof fetch !== 'function') {
+                return false;
+            }
+            const targetOrderId = state.currentOrder.order_id;
+            state.instructionsFetchPromise = (async function () {
+                try {
+                    const response = await fetch(initiateUrl, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded',
+                            'Accept': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest',
+                            'X-CSRFToken': getCsrfToken(documentRef),
+                        },
+                        body: `amount=${encodeURIComponent(state.currentOrder.amount || '')}`,
+                    });
+                    if (!response.ok) return false;
+                    const data = await response.json();
+                    if (!data || !data.success) return false;
+                    if (!state.currentOrder || state.currentOrder.order_id !== targetOrderId) {
+                        return false;
+                    }
+                    state.currentOrder.address = data.address || '';
+                    state.currentOrder.qr_data_uri = data.qr_data_uri || '';
+                    if (data.claim_url) state.currentOrder.claim_url = data.claim_url;
+                    if (data.cancel_url) state.currentOrder.cancel_url = data.cancel_url;
+                    if (data.txid_submit_url) {
+                        state.currentOrder.txid_submit_url = data.txid_submit_url;
+                    }
+                    if (elements.addressInput) {
+                        elements.addressInput.value = state.currentOrder.address;
+                    }
+                    if (elements.qrImg) {
+                        elements.qrImg.src = state.currentOrder.qr_data_uri;
+                    }
+                    syncBep20Gate();
+                    return Boolean(state.currentOrder.address);
+                } catch (_) {
+                    return false;
+                } finally {
+                    state.instructionsFetchPromise = null;
+                }
+            })();
+            return state.instructionsFetchPromise;
+        }
 
         function stopPolling() {
             if (state.pollTimer) {
@@ -301,6 +363,9 @@
             );
             const isChecked = Boolean(elements.bep20Checkbox && elements.bep20Checkbox.checked);
             const hasOrder = Boolean(state.currentOrder && state.currentOrder.address);
+            if (!isLateExpired && isChecked && state.currentOrder && !hasOrder) {
+                ensureOrderInstructions();
+            }
             const unlocked = isChecked && hasOrder;
             const attemptsRemaining = getRemainingAttempts(state.currentOrder);
             const txidUnlocked = (isLateExpired || unlocked) && attemptsRemaining > 0;
@@ -476,8 +541,11 @@
             if (elements.qrImg) {
                 elements.qrImg.src = orderData.qr_data_uri || '';
             }
-            if (elements.bep20Checkbox && !opts.preserveBep20Check) {
-                elements.bep20Checkbox.checked = false;
+            if (elements.bep20Checkbox) {
+                const canPreserve = Boolean(opts.preserveBep20Check && orderData && orderData.address);
+                if (!canPreserve) {
+                    elements.bep20Checkbox.checked = false;
+                }
             }
             if (elements.txidInput) {
                 elements.txidInput.value = isFailureRetry ? orderData.txhash || '' : '';
@@ -495,6 +563,9 @@
             resetCopyButtonLabel();
             syncBep20Gate();
             showOnlyStep('instructions');
+            if (!isLateExpired && !orderData.address) {
+                ensureOrderInstructions();
+            }
         }
 
         function applyCryptoPaymentStatus(statusData, options) {

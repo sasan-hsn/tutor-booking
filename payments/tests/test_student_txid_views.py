@@ -703,6 +703,9 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         self.assertContains(resp, "Submit Late TXID")
         self.assertContains(resp, f"#{inflight_expired.id}")
         self.assertContains(resp, "View Verification Status")
+        self.assertContains(resp, "btn btn-sm btn-outline-secondary")
+        self.assertContains(resp, 'id="topupVerifyingMeta"')
+        self.assertContains(resp, "text-break topup-txid-wrap")
         self.assertNotContains(resp, f"#{too_old_expired.id}")
         self.assertNotContains(resp, f"#{reviewed_expired.id}")
         self.assertNotContains(resp, f"#{other_student_expired.id}")
@@ -724,3 +727,45 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
             active_payload["payment_status"], Payment.Status.PENDING_VERIFICATION
         )
         self.assertEqual(active_payload["txhash"], active_tx)
+
+    def test_change_amount_cancel_and_initiate_do_not_mutate_locked_pending_order(
+        self,
+    ):
+        order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("25.00"),
+        )
+        Payment.objects.create(
+            tenant=self.tenant,
+            order=order,
+            claimed_by=self.student_user,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{self.TXHASH}:pending:lock",
+            txhash=self.TXHASH,
+            gross_amount=Decimal("0.00"),
+            net_amount=Decimal("0.00"),
+            currency="USD",
+            status=Payment.Status.PENDING_VERIFICATION,
+        )
+
+        # Cancel ("Change amount") is blocked with 409
+        cancel_resp = self.student_client.post(
+            reverse("wallet:student_topup_cancel", kwargs={"order_id": order.id}),
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(cancel_resp.status_code, 409)
+
+        # Re-initiating with a different amount reuses order without mutating Order.amount
+        init_resp = self.student_client.post(
+            reverse("wallet:student_topup_initiate"),
+            {"amount": "99.00"},
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(init_resp.status_code, 200)
+        init_data = init_resp.json()
+        self.assertTrue(init_data["reused"])
+        self.assertEqual(init_data["order_id"], order.id)
+        self.assertEqual(init_data["amount"], "25.00")
+        order.refresh_from_db()
+        self.assertEqual(order.amount, Decimal("25.00"))
