@@ -46,6 +46,7 @@ from payments.services import (
     DUPLICATE_PAYOUT_EXTERNAL_REF_ERROR,
     attach_ledger_display_fields,
     attach_payout_display_fields,
+    build_crypto_payment_status_payload,
     build_manual_external_id,
     build_tenant_ledger_csv,
     build_topup_order_payload,
@@ -54,11 +55,13 @@ from payments.services import (
     create_payout_request,
     create_topup_order,
     get_active_pending_order,
+    get_order_attempts_remaining,
     get_payout_by_raw_token,
     get_student_payouts_for_display,
     get_user_display_name,
     has_duplicate_payout_external_ref,
     inspect_payout_confirmation_state,
+    is_crypto_ingestion_enabled,
     mark_payout_processing,
     process_manual_topup,
     release_payout,
@@ -869,6 +872,127 @@ def student_topup_cancel(request, order_id: int):
         )
 
     return _run_student_order_action(request, order_id, perform_cancel)
+
+
+def _handle_student_txid_submission(request, order_id: int, *, require_expired: bool):
+    """Shared handler for active and late student TXID submissions."""
+
+    def perform_submit(tenant: Tenant, order: Order) -> JsonResponse:
+        if not is_crypto_ingestion_enabled(tenant):
+            return JsonResponse(
+                {
+                    "success": False,
+                    "error": (
+                        "Automated TXID verification is not enabled for this workspace. "
+                        "Please submit a manual claim instead."
+                    ),
+                },
+                status=409,
+            )
+
+        is_expired_or_past_due = (
+            order.status == Order.Status.EXPIRED or order.expires_at <= timezone.now()
+        )
+        if require_expired and not is_expired_or_past_due:
+            raise TopupOrderConflictError(
+                "Late TXID submission is only available for expired top-up orders."
+            )
+        if not require_expired and is_expired_or_past_due:
+            raise TopupOrderConflictError(
+                "This top-up order has expired. Please use Submit Late TXID."
+            )
+
+        from payments.providers.crypto_usdt import submit_txid_for_order
+
+        try:
+            result = submit_txid_for_order(
+                tenant=tenant,
+                student=request.user,
+                order=order,
+                raw_txhash=request.POST.get("txhash", ""),
+            )
+        except TopupOrderConflictError:
+            raise
+        except ValidationError as exc:
+            order.refresh_from_db(fields=["txid_attempt_count"])
+            msg = _validation_error_message(exc)
+            return JsonResponse(
+                {
+                    "success": False,
+                    "error": msg,
+                    "errors": {"txhash": [msg]},
+                    "attempts_remaining": get_order_attempts_remaining(order),
+                },
+                status=400,
+            )
+
+        status_payload = build_crypto_payment_status_payload(result.payment)
+        return JsonResponse(
+            {
+                "success": True,
+                "created": result.created,
+                **status_payload,
+            }
+        )
+
+    return _run_student_order_action(request, order_id, perform_submit)
+
+
+@student_required
+@require_POST
+@terms_accepted_required
+def student_topup_submit_txid(request, order_id: int):
+    """Submit a BSC transaction hash for automated verification on an active top-up order."""
+    return _handle_student_txid_submission(request, order_id, require_expired=False)
+
+
+@student_required
+@require_POST
+@terms_accepted_required
+def student_topup_submit_late_txid(request, order_id: int):
+    """Submit a late BSC transaction hash for a recently expired top-up order."""
+    return _handle_student_txid_submission(request, order_id, require_expired=True)
+
+
+@student_required
+@require_GET
+def student_topup_payment_status(request, payment_id: int):
+    """Return owner-scoped, user-safe JSON verification status for a crypto_usdt Payment."""
+    tenant = get_default_tenant()
+    if tenant is None:
+        return JsonResponse(
+            {"success": False, "error": "No active storefront tenant configured."},
+            status=400,
+        )
+
+    payment = (
+        Payment.objects.select_related("order")
+        .filter(pk=payment_id, provider=DEFAULT_RECEIVING_ADDRESS_PROVIDER)
+        .first()
+    )
+    if payment is None or payment.tenant_id != tenant.id:
+        return JsonResponse(
+            {"success": False, "error": "Payment not found."},
+            status=404,
+        )
+
+    owner_id = (
+        payment.order.student_id
+        if payment.order_id is not None and payment.order is not None
+        else payment.claimed_by_id
+    )
+    if owner_id is None or owner_id != request.user.id:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": "You do not have permission to view this payment.",
+            },
+            status=403,
+        )
+
+    payload = build_crypto_payment_status_payload(payment)
+    payload["success"] = True
+    return JsonResponse(payload)
 
 
 def _render_student_payouts_html(request, tenant: Tenant, user) -> str:

@@ -128,6 +128,108 @@ _DEFAULT_FAILURE_COPY = _FailureCopy(
     message="Transaction verification failed.",
 )
 
+_DEFAULT_NEEDS_REVIEW_MESSAGE = (
+    "Your deposit has been verified on-chain and queued for teacher review."
+)
+_REVIEW_REASON_STUDENT_MESSAGES: dict[str, str] = {
+    ReviewReason.RPC_VERIFICATION_PENDING.value: (
+        "Blockchain verification is taking longer than expected. "
+        "Your submission has been queued for teacher review."
+    ),
+    ReviewReason.FIRST_DEPOSIT.value: (
+        "Your first crypto deposit has been verified on-chain and queued for teacher review."
+    ),
+    ReviewReason.UNDERPAYMENT.value: (
+        "Your deposit was verified on-chain with a lower amount than your order and queued for teacher review."
+    ),
+    ReviewReason.OVERPAYMENT.value: (
+        "Your deposit was verified on-chain with a higher amount than your order and queued for teacher review."
+    ),
+    ReviewReason.BELOW_MINIMUM.value: (
+        "Your deposit is below the standard minimum top-up and has been queued for teacher review."
+    ),
+    ReviewReason.ABOVE_CEILING.value: (
+        "Your deposit exceeds the automatic credit limit and has been queued for teacher review."
+    ),
+    ReviewReason.EXPIRED_ORDER.value: (
+        "Your late deposit has been verified on-chain and queued for teacher review."
+    ),
+    ReviewReason.LATE_DEPOSIT.value: (
+        "Your deposit arrived outside the order window and has been queued for teacher review."
+    ),
+    ReviewReason.PRE_ORDER_DEPOSIT.value: (
+        "Your deposit occurred before this order was created and has been queued for teacher review."
+    ),
+    ReviewReason.WRONG_TOKEN.value: (
+        "A non-USDT or native BNB transfer was detected and queued for teacher review."
+    ),
+    ReviewReason.MULTIPLE_TRANSFERS.value: (
+        "Multiple transfers were detected in this transaction and queued for teacher review."
+    ),
+    ReviewReason.RETIRED_ADDRESS.value: (
+        "Your deposit arrived at a retired receiving address and has been queued for teacher review."
+    ),
+    ReviewReason.AUTO_CREDIT_DISABLED.value: _DEFAULT_NEEDS_REVIEW_MESSAGE,
+}
+
+
+def get_user_safe_review_reason(payment: Payment) -> str:
+    """Return the safe review_reason enum string for a NEEDS_REVIEW payment, or empty string."""
+    if payment.status != Payment.Status.NEEDS_REVIEW:
+        return ""
+    meta = payment.raw_metadata if isinstance(payment.raw_metadata, dict) else {}
+    return str(meta.get("review_reason") or "").strip()
+
+
+def get_user_safe_payment_messages(payment: Payment) -> tuple[str, str]:
+    """
+    Return strictly user-safe (status_message, error_message) for a crypto_usdt Payment
+    using curated copy only (never echoing raw RPC/internal errors).
+    """
+    meta = payment.raw_metadata if isinstance(payment.raw_metadata, dict) else {}
+
+    if payment.status == Payment.Status.PENDING_VERIFICATION:
+        return (
+            "Verifying your transaction on BNB Smart Chain (BEP-20)...",
+            "",
+        )
+
+    if payment.status == Payment.Status.COMPLETED:
+        return (
+            f"Deposit verified! ${payment.net_amount:.2f} {payment.currency} has been credited to your wallet.",
+            "",
+        )
+
+    if payment.status == Payment.Status.NEEDS_REVIEW:
+        review_reason = str(meta.get("review_reason") or "").strip()
+        msg = _REVIEW_REASON_STUDENT_MESSAGES.get(
+            review_reason, _DEFAULT_NEEDS_REVIEW_MESSAGE
+        )
+        return (msg, "")
+
+    if payment.status == Payment.Status.FAILED:
+        raw_reason = str(meta.get("failure_reason") or "").strip()
+        try:
+            reason_enum = FailureReason(raw_reason)
+            msg = _FAILURE_SPECS[reason_enum].message
+        except (ValueError, KeyError):
+            msg = (
+                "Transaction verification failed. "
+                "Please double-check your transaction hash and try again."
+            )
+        return (msg, msg)
+
+    if payment.status == Payment.Status.REJECTED:
+        rejection_reason = str(meta.get("rejection_reason") or "").strip()
+        msg = (
+            f"Your deposit review was rejected: {rejection_reason}"
+            if rejection_reason
+            else "Your deposit review was rejected."
+        )
+        return (msg, msg)
+
+    return ("Payment verification initialized.", "")
+
 
 @dataclass(frozen=True)
 class TxidTaskOutcome:

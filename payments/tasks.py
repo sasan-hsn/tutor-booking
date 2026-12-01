@@ -462,14 +462,25 @@ def expire_orders_task() -> int:
     Transitions them to EXPIRED.
     Returns the count of expired orders.
     """
+    from payments.services import ACTIVE_ORDER_LOCKING_PAYMENT_STATUSES
+
     now = timezone.now()
     logger.info("Starting hourly order expiration task sweep.")
 
+    protected_order_ids = Payment.objects.filter(
+        order_id__isnull=False,
+        status__in=ACTIVE_ORDER_LOCKING_PAYMENT_STATUSES,
+    ).values("order_id")
+
     with transaction.atomic():
-        expired_count = Order.objects.filter(
-            status=Order.Status.PENDING,
-            expires_at__lte=now,
-        ).update(status=Order.Status.EXPIRED)
+        expired_count = (
+            Order.objects.filter(
+                status=Order.Status.PENDING,
+                expires_at__lte=now,
+            )
+            .exclude(id__in=protected_order_ids)
+            .update(status=Order.Status.EXPIRED)
+        )
 
     logger.info(
         "Order expiration sweep completed: %d orders transitioned to EXPIRED.",

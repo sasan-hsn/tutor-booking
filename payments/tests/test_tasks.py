@@ -149,6 +149,83 @@ class PeriodicExpirationTasksTests(TestCase):
         order_completed.refresh_from_db()
         self.assertEqual(order_completed.status, Order.Status.COMPLETED)
 
+    def test_expire_orders_task_skips_orders_with_active_payments_and_expires_failed_only(
+        self,
+    ):
+        from payments.models import Payment
+
+        now = timezone.now()
+        protected_orders = {}
+        for idx, payment_status in enumerate(
+            (
+                Payment.Status.PENDING_VERIFICATION,
+                Payment.Status.NEEDS_REVIEW,
+                Payment.Status.COMPLETED,
+            ),
+            start=1,
+        ):
+            order = Order.objects.create(
+                tenant=self.tenant,
+                student=self.student,
+                amount=Decimal("25.00"),
+                currency="USD",
+                status=Order.Status.PENDING,
+                idempotency_key=f"protected_order_{idx}",
+                expires_at=now - timedelta(minutes=10),
+            )
+            Payment.objects.create(
+                tenant=self.tenant,
+                order=order,
+                claimed_by=self.student,
+                provider="crypto_usdt",
+                external_id=f"bsc_usdt:0x{str(idx) * 64}:pending:{idx}",
+                txhash="0x" + str(idx) * 64,
+                gross_amount=Decimal("25.00"),
+                net_amount=Decimal("25.00"),
+                currency="USD",
+                status=payment_status,
+            )
+            protected_orders[payment_status] = order
+
+        expirable_orders = {}
+        for idx, payment_status in enumerate(
+            (Payment.Status.FAILED, Payment.Status.REJECTED),
+            start=4,
+        ):
+            order = Order.objects.create(
+                tenant=self.tenant,
+                student=self.student,
+                amount=Decimal("25.00"),
+                currency="USD",
+                status=Order.Status.PENDING,
+                idempotency_key=f"expirable_order_{idx}",
+                expires_at=now - timedelta(minutes=10),
+            )
+            Payment.objects.create(
+                tenant=self.tenant,
+                order=order,
+                claimed_by=self.student,
+                provider="crypto_usdt",
+                external_id=f"bsc_usdt:0x{str(idx) * 64}:pending:{idx}",
+                txhash="0x" + str(idx) * 64,
+                gross_amount=Decimal("0.00"),
+                net_amount=Decimal("0.00"),
+                currency="USD",
+                status=payment_status,
+            )
+            expirable_orders[payment_status] = order
+
+        expired_count = expire_orders_task()
+        self.assertEqual(expired_count, 2)
+
+        for order in protected_orders.values():
+            order.refresh_from_db()
+            self.assertEqual(order.status, Order.Status.PENDING)
+
+        for order in expirable_orders.values():
+            order.refresh_from_db()
+            self.assertEqual(order.status, Order.Status.EXPIRED)
+
     def test_payout_reminder_task(self):
         now = timezone.now()
 

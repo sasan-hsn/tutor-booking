@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
@@ -31,7 +32,13 @@ from payments.exceptions import (
     PayoutInsufficientBalanceError,
     TopupOrderConflictError,
 )
-from payments.models import Order, Payment, PaymentAddress, Payout
+from payments.models import (
+    Order,
+    Payment,
+    PaymentAddress,
+    Payout,
+    TenantPaymentAccount,
+)
 from payments.txhash import extract_txhash_from_reference, format_short_txhash
 from wallet.exceptions import (
     TenantMismatchError,
@@ -48,6 +55,12 @@ if TYPE_CHECKING:
     from accounts.models import User
 
 logger = logging.getLogger(__name__)
+
+ACTIVE_ORDER_LOCKING_PAYMENT_STATUSES = (
+    Payment.Status.PENDING_VERIFICATION,
+    Payment.Status.NEEDS_REVIEW,
+    Payment.Status.COMPLETED,
+)
 
 
 def _validate_topup_amount(
@@ -95,6 +108,109 @@ def get_active_pending_order(
     )
 
 
+def is_crypto_ingestion_enabled(tenant: "Tenant") -> bool:
+    """Return True when automated crypto_usdt ingestion is enabled for this tenant."""
+    return TenantPaymentAccount.objects.filter(
+        tenant=tenant,
+        provider=DEFAULT_RECEIVING_ADDRESS_PROVIDER,
+        ingestion_enabled=True,
+    ).exists()
+
+
+def get_order_attempts_remaining(order: Order) -> int:
+    """Return remaining TXID submission attempts for an Order under MAX_TXID_ATTEMPTS_PER_ORDER."""
+    max_attempts = int(getattr(settings, "MAX_TXID_ATTEMPTS_PER_ORDER", 5))
+    used = int(getattr(order, "txid_attempt_count", 0) or 0)
+    return max(0, max_attempts - used)
+
+
+def get_order_display_crypto_payment(order: Order) -> Optional[Payment]:
+    """
+    Return the active crypto_usdt Payment for an Order (PENDING_VERIFICATION,
+    NEEDS_REVIEW, COMPLETED), or fall back to its latest crypto_usdt Payment.
+    """
+    qs = Payment.objects.filter(
+        order=order,
+        provider=DEFAULT_RECEIVING_ADDRESS_PROVIDER,
+    )
+    active = (
+        qs.filter(status__in=ACTIVE_ORDER_LOCKING_PAYMENT_STATUSES)
+        .order_by("-created_at", "-id")
+        .first()
+    )
+    if active is not None:
+        return active
+    return qs.order_by("-created_at", "-id").first()
+
+
+def build_crypto_payment_status_payload(payment: Payment) -> dict:
+    """Serialize a crypto_usdt Payment status into a strictly user-safe dictionary."""
+    from payments.providers.crypto_usdt import (
+        get_user_safe_payment_messages,
+        get_user_safe_review_reason,
+    )
+
+    status_message, error_message = get_user_safe_payment_messages(payment)
+    return {
+        "payment_id": payment.id,
+        "order_id": payment.order_id,
+        "status": payment.status,
+        "payment_status": payment.status,
+        "txhash": payment.txhash or "",
+        "poll_url": reverse(
+            "wallet:student_topup_payment_status",
+            kwargs={"payment_id": payment.id},
+        ),
+        "net_amount": f"{payment.net_amount:.2f}",
+        "currency": payment.currency,
+        "message": status_message,
+        "error_message": error_message,
+        "review_reason": get_user_safe_review_reason(payment),
+        "attempts_remaining": (
+            get_order_attempts_remaining(payment.order)
+            if payment.order_id is not None and payment.order is not None
+            else None
+        ),
+    }
+
+
+def get_recent_expired_topup_orders(
+    tenant: "Tenant",
+    student: "User",
+) -> list[Order]:
+    """
+    Return recent EXPIRED (or past-expiry un-swept PENDING) orders within
+    TXID_SUBMISSION_MAX_DAYS that do not have a COMPLETED/NEEDS_REVIEW payment
+    or manual claim, ordered newest-expired first.
+    """
+    now = timezone.now()
+    max_days = int(getattr(settings, "TXID_SUBMISSION_MAX_DAYS", 7))
+    cutoff = now - timedelta(days=max_days)
+
+    excluded_order_ids = Payment.objects.filter(
+        order_id__isnull=False,
+        status__in=[
+            Payment.Status.COMPLETED,
+            Payment.Status.NEEDS_REVIEW,
+        ],
+    ).values("order_id")
+
+    return list(
+        Order.objects.filter(
+            tenant=tenant,
+            student=student,
+            claimed_at__isnull=True,
+            expires_at__gte=cutoff,
+        )
+        .filter(
+            Q(status=Order.Status.EXPIRED)
+            | Q(status=Order.Status.PENDING, expires_at__lte=now)
+        )
+        .exclude(id__in=excluded_order_ids)
+        .order_by("-expires_at", "-id")
+    )
+
+
 def build_topup_order_payload(
     order: Order,
     tenant: "Tenant",
@@ -104,8 +220,27 @@ def build_topup_order_payload(
 ) -> dict:
     """Serialize a top-up Order for student wallet templates and JSON responses."""
     local_expires = to_viewer_local(order.expires_at, viewer_tz)
+    ingestion_enabled = is_crypto_ingestion_enabled(tenant)
+    latest_crypto_payment = get_order_display_crypto_payment(order)
+    payment_status_data = (
+        build_crypto_payment_status_payload(latest_crypto_payment)
+        if latest_crypto_payment is not None
+        else None
+    )
+
+    is_late_order = order.status == Order.Status.EXPIRED or (
+        order.status == Order.Status.PENDING and order.expires_at <= timezone.now()
+    )
+    txid_submit_url = (
+        reverse("wallet:student_topup_submit_late_txid", kwargs={"order_id": order.id})
+        if is_late_order
+        else reverse("wallet:student_topup_submit_txid", kwargs={"order_id": order.id})
+    )
+
     payload = {
         "order_id": order.id,
+        "order_status": order.status,
+        "is_late_order": is_late_order,
         "amount": f"{order.amount:.2f}",
         "currency": order.currency,
         "expires_at_iso": order.expires_at.isoformat(),
@@ -119,6 +254,26 @@ def build_topup_order_payload(
         ),
         "cancel_url": reverse(
             "wallet:student_topup_cancel", kwargs={"order_id": order.id}
+        ),
+        "ingestion_enabled": ingestion_enabled,
+        "txid_submit_url": txid_submit_url,
+        "attempts_remaining": get_order_attempts_remaining(order),
+        "payment_id": (
+            payment_status_data["payment_id"] if payment_status_data else None
+        ),
+        "payment_status": (
+            payment_status_data["payment_status"] if payment_status_data else None
+        ),
+        "txhash": payment_status_data["txhash"] if payment_status_data else "",
+        "poll_url": payment_status_data["poll_url"] if payment_status_data else "",
+        "error_message": (
+            payment_status_data["error_message"] if payment_status_data else ""
+        ),
+        "status_message": (
+            payment_status_data["message"] if payment_status_data else ""
+        ),
+        "net_amount": (
+            payment_status_data["net_amount"] if payment_status_data else None
         ),
     }
     if include_instructions:
@@ -217,6 +372,13 @@ def _lock_owned_pending_order(
     if locked_order.claimed_at is not None:
         raise TopupOrderConflictError(
             "A payment claim has already been submitted for this order."
+        )
+    if Payment.objects.filter(
+        order=locked_order,
+        status__in=ACTIVE_ORDER_LOCKING_PAYMENT_STATUSES,
+    ).exists():
+        raise TopupOrderConflictError(
+            "An on-chain payment verification is already active or completed for this order."
         )
     return locked_order
 
