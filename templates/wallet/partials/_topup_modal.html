@@ -1,6 +1,8 @@
 <div class="modal fade" id="topUpModal" tabindex="-1" aria-labelledby="topUpModalLabel" aria-hidden="true"
     data-initiate-url="{% url 'wallet:student_topup_initiate' %}"
     data-has-active-address="{% if topup_has_active_address %}true{% else %}false{% endif %}"
+    data-ingestion-enabled="{% if ingestion_enabled %}true{% else %}false{% endif %}"
+    data-max-txid-attempts="{{ max_txid_attempts|default:5 }}"
     data-min-amount="{{ topup_min_amount|floatformat:2 }}"
     data-currency="{{ wallet_snapshot.currency }}"
     data-terms-required="{% if terms_required %}true{% else %}false{% endif %}"
@@ -88,12 +90,19 @@
                         </div>
                     </div>
 
-                    <div class="topup-bep20-gate mb-2">
+                    <div id="topupBep20Gate" class="topup-bep20-gate mb-2">
                         <input class="form-check-input flex-shrink-0 mt-1" type="checkbox" id="bep20AckCheckbox">
                         <label class="form-check-label small fw-medium mb-0" for="bep20AckCheckbox">
                             I confirm I will send USDT on the BNB Smart Chain (BEP-20) network only.
                         </label>
                     </div>
+
+                    {% if ingestion_enabled %}
+                    <div id="topupWithdrawalFeeNote" class="alert alert-info py-2 px-3 mb-2 small" role="note">
+                        <i class="bi bi-info-circle-fill me-1"></i>
+                        <strong>Account for exchange withdrawal fees:</strong> Send enough USDT so the exact order amount (<strong id="topupExactOrderAmountNote"></strong>) arrives on-chain.
+                    </div>
+                    {% endif %}
 
                     <div id="topupDepositDetails" class="topup-deposit-card border rounded p-2 mb-2 position-relative">
                         <div id="topupDepositPreview" class="topup-deposit-preview topup-deposit-blurred" aria-hidden="true">
@@ -129,11 +138,46 @@
                         </div>
                     </div>
 
+                    {% if ingestion_enabled %}
+                    <div id="topupTxidSection" class="border-top pt-2 mt-2">
+                        <form id="topupTxidForm" novalidate>
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <label for="txidInput" class="form-label small fw-semibold mb-0">
+                                    BSC Transaction Hash (TXID) or BscScan URL
+                                </label>
+                                <span id="topupAttemptsRemainingBadge" class="badge text-bg-light border text-muted small"></span>
+                            </div>
+                            <input type="text"
+                                class="form-control form-control-sm font-monospace"
+                                id="txidInput"
+                                name="txhash"
+                                maxlength="256"
+                                autocomplete="off"
+                                placeholder="0x... or https://bscscan.com/tx/0x..."
+                                disabled>
+                            <div id="txidValidationHint" class="form-text text-danger d-none mt-1"></div>
+                            <div class="d-grid mt-2">
+                                <button type="submit" class="btn btn-primary btn-sm py-2" id="submitTxidBtn" disabled>
+                                    <i class="bi bi-shield-check me-1"></i>Verify Transaction
+                                </button>
+                            </div>
+                        </form>
+                        <div id="manualFallbackToggleWrap" class="text-center mt-2">
+                            <button type="button"
+                                class="btn btn-link btn-sm p-0 text-muted text-decoration-none small"
+                                id="showManualClaimFallbackBtn"
+                                disabled>
+                                Don't have a <code>0x...</code> TXID? Submit a manual claim instead
+                            </button>
+                        </div>
+                    </div>
+                    {% else %}
                     <div class="d-grid mb-0">
                         <button type="button" class="btn btn-success btn-sm py-2" id="showClaimFormBtn" disabled>
                             <i class="bi bi-check2-circle me-1"></i>I Have Paid
                         </button>
                     </div>
+                    {% endif %}
 
                     <form id="topupClaimForm" class="d-none border-top pt-2 mt-2" novalidate>
                         <p class="small text-muted mb-2">
@@ -164,6 +208,15 @@
                                 Submit Payment Claim
                             </button>
                         </div>
+                        {% if ingestion_enabled %}
+                        <div class="text-center mt-2">
+                            <button type="button"
+                                class="btn btn-link btn-sm p-0 text-muted text-decoration-none small"
+                                id="backToTxidFormBtn">
+                                Back to automated TXID verification
+                            </button>
+                        </div>
+                        {% endif %}
                     </form>
                 </div>
 
@@ -172,11 +225,33 @@
                     <div class="mb-2 text-success">
                         <i class="bi bi-check-circle-fill fs-2"></i>
                     </div>
-                    <h6 class="fw-bold mb-1">Payment Claim Submitted</h6>
+                    <h6 class="fw-bold mb-1" id="topupConfirmedTitle">Payment Claim Submitted</h6>
                     <p class="text-muted small mb-2" id="topupClaimConfirmationMsg">
                         Your payment claim has been submitted. The teacher will verify the deposit and credit your account shortly.
                     </p>
                     <div class="small text-muted" id="topupClaimConfirmationMeta"></div>
+                </div>
+
+                <!-- Step 4: Automated TXID Verification / Review Status -->
+                <div id="topupStepVerifying" class="d-none text-center py-2">
+                    <div id="topupVerifyingSpinner" class="spinner-border text-primary mb-2" role="status">
+                        <span class="visually-hidden">Verifying...</span>
+                    </div>
+                    <div id="topupVerifyingIcon" class="mb-2 d-none">
+                        <i class="bi bi-hourglass-split fs-2 text-warning"></i>
+                    </div>
+                    <h6 class="fw-bold mb-1" id="topupVerifyingTitle">Verifying on BNB Smart Chain</h6>
+                    <p class="text-muted small mb-2" id="topupVerifyingMessage">
+                        Verifying your transaction on BNB Smart Chain (BEP-20)...
+                    </p>
+                    <div class="small text-muted mb-2" id="topupVerifyingMeta"></div>
+                    <a id="topupVerifyingBscscanLink"
+                        href="#"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="btn btn-sm btn-outline-secondary d-none">
+                        View on BscScan <i class="bi bi-box-arrow-up-right ms-1"></i>
+                    </a>
                 </div>
             </div>
             <div class="modal-footer py-2 px-3">

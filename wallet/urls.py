@@ -24,6 +24,21 @@ urlpatterns = [
         name="student_topup_cancel",
     ),
     path(
+        "topup/<int:order_id>/submit-txid/",
+        payment_views.student_topup_submit_txid,
+        name="student_topup_submit_txid",
+    ),
+    path(
+        "topup/<int:order_id>/submit-late-txid/",
+        payment_views.student_topup_submit_late_txid,
+        name="student_topup_submit_late_txid",
+    ),
+    path(
+        "topup/payments/<int:payment_id>/status/",
+        payment_views.student_topup_payment_status,
+        name="student_topup_payment_status",
+    ),
+    path(
         "payouts/request/",
         payment_views.student_payout_request,
         name="student_payout_request",

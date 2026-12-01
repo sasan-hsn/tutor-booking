@@ -128,12 +128,46 @@ describe('Student Wallet Top-Up Modal Controller', () => {
             termsAcceptanceModal: new MockEl('DIV', 'termsAcceptanceModal'),
         };
 
+        if (options.ingestionEnabled) {
+            Object.assign(elements, {
+                topupBep20Gate: new MockEl('DIV', 'topupBep20Gate'),
+                topupWithdrawalFeeNote: new MockEl('DIV', 'topupWithdrawalFeeNote'),
+                topupExactOrderAmountNote: new MockEl('STRONG', 'topupExactOrderAmountNote'),
+                topupTxidSection: new MockEl('DIV', 'topupTxidSection'),
+                topupTxidForm: new MockEl('FORM', 'topupTxidForm'),
+                txidInput: new MockEl('INPUT', 'txidInput'),
+                txidValidationHint: new MockEl('DIV', 'txidValidationHint'),
+                topupAttemptsRemainingBadge: new MockEl('SPAN', 'topupAttemptsRemainingBadge'),
+                submitTxidBtn: new MockEl('BUTTON', 'submitTxidBtn'),
+                manualFallbackToggleWrap: new MockEl('DIV', 'manualFallbackToggleWrap'),
+                showManualClaimFallbackBtn: new MockEl('BUTTON', 'showManualClaimFallbackBtn'),
+                backToTxidFormBtn: new MockEl('BUTTON', 'backToTxidFormBtn'),
+                topupConfirmedTitle: new MockEl('H6', 'topupConfirmedTitle'),
+                topupStepVerifying: new MockEl('DIV', 'topupStepVerifying'),
+                topupVerifyingSpinner: new MockEl('DIV', 'topupVerifyingSpinner'),
+                topupVerifyingIcon: new MockEl('DIV', 'topupVerifyingIcon'),
+                topupVerifyingTitle: new MockEl('H6', 'topupVerifyingTitle'),
+                topupVerifyingMessage: new MockEl('P', 'topupVerifyingMessage'),
+                topupVerifyingMeta: new MockEl('DIV', 'topupVerifyingMeta'),
+                topupVerifyingBscscanLink: new MockEl('A', 'topupVerifyingBscscanLink'),
+            });
+            elements.txidInput.disabled = true;
+            elements.submitTxidBtn.disabled = true;
+            elements.showManualClaimFallbackBtn.disabled = true;
+            elements.txidValidationHint.classList.add('d-none');
+            elements.topupStepVerifying.classList.add('d-none');
+            elements.topupVerifyingIcon.classList.add('d-none');
+            elements.topupVerifyingBscscanLink.classList.add('d-none');
+        }
+
         elements.copyTopupAddressBtn._spanChild = copySpan;
         elements.copyTopupAddressBtn.disabled = true;
         elements.showClaimFormBtn.disabled = true;
 
         elements.topUpModal.dataset.initiateUrl = '/wallet/topup/initiate/';
         elements.topUpModal.dataset.hasActiveAddress = options.hasActiveAddress ?? 'true';
+        elements.topUpModal.dataset.ingestionEnabled = options.ingestionEnabled ? 'true' : 'false';
+        elements.topUpModal.dataset.maxTxidAttempts = '5';
         elements.topUpModal.dataset.minAmount = options.minAmount ?? '20.00';
         elements.topUpModal.dataset.currency = 'USD';
         elements.topUpModal.dataset.termsRequired = options.termsRequired ?? 'true';
@@ -154,10 +188,22 @@ describe('Student Wallet Top-Up Modal Controller', () => {
             elements.topupActiveOrderData = scriptEl;
         }
 
+        const docListeners = {};
+        const queryAllMap = options.querySelectorAllMap || {};
         global.document = {
             cookie: 'csrftoken=csrf-wallet-token',
             getElementById: (id) => elements[id] || null,
-            querySelectorAll: () => [],
+            querySelectorAll: (sel) => queryAllMap[sel] || [],
+            addEventListener: (type, fn) => {
+                if (!docListeners[type]) docListeners[type] = [];
+                docListeners[type].push(fn);
+            },
+            dispatchEvent: async (event) => {
+                const handlers = docListeners[event.type] || [];
+                for (const fn of handlers) {
+                    await fn(event);
+                }
+            },
         };
 
         class MockModal {
@@ -722,5 +768,327 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         await studentPayoutsContainer.dispatchEvent({ type: 'submit', target: cancelForm });
         assert.strictEqual(studentPayoutsAlert.classList.contains('alert-danger'), true);
         assert.match(studentPayoutsAlert.textContent, /PROCESSING/);
+    });
+
+    async function withMockIntervals(fn) {
+        const scheduledIntervals = [];
+        const clearedIntervals = [];
+        const origSetInterval = global.setInterval;
+        const origClearInterval = global.clearInterval;
+        global.setInterval = (cb, ms) => {
+            const handle = { id: scheduledIntervals.length + 1, fn: cb, ms };
+            scheduledIntervals.push(handle);
+            return handle;
+        };
+        global.clearInterval = (handle) => {
+            if (handle) clearedIntervals.push(handle.id);
+        };
+        try {
+            await fn({ scheduledIntervals, clearedIntervals });
+        } finally {
+            global.setInterval = origSetInterval;
+            global.clearInterval = origClearInterval;
+        }
+    }
+
+    test('ingestion_enabled=true validates 42-char address client-side, polls TXID status, and clears timer on COMPLETED', async () => {
+        buildEnv({ ingestionEnabled: true });
+        const validTx = '0x' + 'a'.repeat(64);
+        let pollCalls = 0;
+
+        await withMockIntervals(async ({ scheduledIntervals, clearedIntervals }) => {
+            global.fetch = async (url, opts) => {
+                fetchCalls.push({ url, opts });
+                if (url === '/wallet/topup/initiate/') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            success: true,
+                            reused: false,
+                            order_id: 101,
+                            order_status: 'PENDING',
+                            amount: '25.00',
+                            currency: 'USD',
+                            address: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed',
+                            qr_data_uri: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+                            expires_at_display: 'Dec 02, 2026 10:00',
+                            already_claimed: false,
+                            ingestion_enabled: true,
+                            txid_submit_url: '/wallet/topup/101/submit-txid/',
+                            claim_url: '/wallet/topup/101/claim/',
+                            cancel_url: '/wallet/topup/101/cancel/',
+                            attempts_remaining: 5,
+                        }),
+                    };
+                }
+                if (url === '/wallet/topup/101/submit-txid/') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            success: true,
+                            payment_id: 501,
+                            order_id: 101,
+                            payment_status: 'PENDING_VERIFICATION',
+                            status: 'PENDING_VERIFICATION',
+                            txhash: validTx,
+                            poll_url: '/wallet/topup/payments/501/status/',
+                            attempts_remaining: 4,
+                            message: 'Verifying your transaction on BNB Smart Chain (BEP-20)...',
+                            error_message: '',
+                        }),
+                    };
+                }
+                if (url === '/wallet/topup/payments/501/status/') {
+                    pollCalls += 1;
+                    return {
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            success: true,
+                            payment_id: 501,
+                            order_id: 101,
+                            payment_status: 'COMPLETED',
+                            status: 'COMPLETED',
+                            txhash: validTx,
+                            net_amount: '25.00',
+                            currency: 'USD',
+                            attempts_remaining: 4,
+                            message: 'Deposit verified! $25.00 USD has been credited to your wallet.',
+                            error_message: '',
+                        }),
+                    };
+                }
+                throw new Error(`Unexpected URL ${url}`);
+            };
+
+            studentWallet.initStudentWallet(global.document, global.window);
+            await elements.topupInitiateForm.dispatchEvent({ type: 'submit' });
+
+            assert.strictEqual(elements.topupExactOrderAmountNote.textContent, '$25.00 USD');
+            assert.strictEqual(elements.txidInput.disabled, true);
+            assert.strictEqual(elements.submitTxidBtn.disabled, true);
+            assert.strictEqual(elements.showManualClaimFallbackBtn.disabled, true);
+
+            elements.bep20AckCheckbox.checked = true;
+            await elements.bep20AckCheckbox.dispatchEvent({ type: 'change' });
+            assert.strictEqual(elements.txidInput.disabled, false);
+            assert.strictEqual(elements.submitTxidBtn.disabled, false);
+            assert.strictEqual(elements.showManualClaimFallbackBtn.disabled, false);
+
+            // 42-char wallet address shows client hint without calling fetch
+            elements.txidInput.value = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
+            await elements.topupTxidForm.dispatchEvent({ type: 'submit' });
+            assert.strictEqual(fetchCalls.length, 1);
+            assert.strictEqual(elements.txidValidationHint.classList.contains('d-none'), false);
+            assert.match(elements.txidValidationHint.textContent, /wallet address/i);
+
+            // BscScan URL extracts hash, submits, enters verifying state, starts polling
+            elements.txidInput.value = `https://bscscan.com/tx/${validTx.toUpperCase().replace('0X', '0x')}?tab=logs`;
+            await elements.topupTxidForm.dispatchEvent({ type: 'submit' });
+            assert.strictEqual(fetchCalls.length, 2);
+            assert.ok(fetchCalls[1].opts.body.includes(encodeURIComponent(validTx)));
+            assert.strictEqual(elements.topupStepVerifying.classList.contains('d-none'), false);
+            assert.strictEqual(scheduledIntervals.length, 1);
+
+            // Trigger poll tick -> COMPLETED stops interval and renders confirmed state
+            await scheduledIntervals[0].fn();
+            assert.strictEqual(pollCalls, 1);
+            assert.deepStrictEqual(clearedIntervals, [1]);
+            assert.strictEqual(elements.topupStepConfirmed.classList.contains('d-none'), false);
+            assert.match(elements.topupClaimConfirmationMsg.textContent, /\$25\.00 USD/);
+        });
+    });
+
+    test('tutor:topup:updated WebSocket event updates active verifying modal to NEEDS_REVIEW and clears polling', async () => {
+        const validTx = '0x' + 'b'.repeat(64);
+        buildEnv({
+            ingestionEnabled: true,
+            activeOrder: {
+                order_id: 202,
+                order_status: 'PENDING',
+                amount: '30.00',
+                currency: 'USD',
+                already_claimed: false,
+                ingestion_enabled: true,
+                payment_id: 601,
+                payment_status: 'PENDING_VERIFICATION',
+                txhash: validTx,
+                poll_url: '/wallet/topup/payments/601/status/',
+                txid_submit_url: '/wallet/topup/202/submit-txid/',
+                attempts_remaining: 4,
+            },
+        });
+
+        await withMockIntervals(async ({ scheduledIntervals, clearedIntervals }) => {
+            global.fetch = async (url) => {
+                fetchCalls.push({ url });
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        success: true,
+                        payment_id: 601,
+                        order_id: 202,
+                        payment_status: 'NEEDS_REVIEW',
+                        status: 'NEEDS_REVIEW',
+                        txhash: validTx,
+                        attempts_remaining: 4,
+                        message: 'Your first crypto deposit has been verified on-chain and queued for teacher review.',
+                        error_message: '',
+                    }),
+                };
+            };
+
+            studentWallet.initStudentWallet(global.document, global.window);
+            // Must NOT start polling while modal is still closed on initial page load
+            assert.strictEqual(scheduledIntervals.length, 0);
+
+            await elements.topUpModal.dispatchEvent({ type: 'show.bs.modal' });
+            assert.strictEqual(elements.topupStepVerifying.classList.contains('d-none'), false);
+            assert.strictEqual(scheduledIntervals.length, 1);
+
+            await global.document.dispatchEvent({
+                type: 'tutor:topup:updated',
+                detail: {
+                    type: 'topup_status_updated',
+                    payment_id: 601,
+                    order_id: 202,
+                    status: 'NEEDS_REVIEW',
+                    review_reason: 'first_deposit',
+                },
+            });
+
+            assert.deepStrictEqual(clearedIntervals, [1]);
+            assert.strictEqual(elements.topupVerifyingSpinner.classList.contains('d-none'), true);
+            assert.strictEqual(elements.topupVerifyingIcon.classList.contains('d-none'), false);
+            assert.match(elements.topupVerifyingTitle.textContent, /Review/i);
+            assert.match(elements.topupVerifyingMessage.textContent, /teacher review/i);
+
+            // Closing modal clears any interval safely
+            await elements.topUpModal.dispatchEvent({ type: 'hidden.bs.modal' });
+        });
+    });
+
+    test('FAILED status displays error and attempts remaining, allows retry, and manual fallback reveals claim form', async () => {
+        const failedTx = '0x' + 'c'.repeat(64);
+        buildEnv({
+            ingestionEnabled: true,
+            activeOrder: {
+                order_id: 303,
+                order_status: 'PENDING',
+                amount: '40.00',
+                currency: 'USD',
+                address: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed',
+                qr_data_uri: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+                expires_at_display: 'Dec 02, 2026 10:00',
+                already_claimed: false,
+                ingestion_enabled: true,
+                payment_id: 701,
+                payment_status: 'FAILED',
+                txhash: failedTx,
+                poll_url: '/wallet/topup/payments/701/status/',
+                txid_submit_url: '/wallet/topup/303/submit-txid/',
+                claim_url: '/wallet/topup/303/claim/',
+                cancel_url: '/wallet/topup/303/cancel/',
+                attempts_remaining: 3,
+                error_message: 'This transaction reverted on-chain and failed.',
+            },
+        });
+
+        studentWallet.initStudentWallet(global.document, global.window);
+        await elements.topUpModal.dispatchEvent({ type: 'show.bs.modal' });
+
+        assert.strictEqual(elements.topupStepInstructions.classList.contains('d-none'), false);
+        assert.strictEqual(elements.topupErrorAlert.classList.contains('d-none'), false);
+        assert.match(elements.topupErrorAlert.textContent, /reverted on-chain/i);
+        assert.match(elements.topupAttemptsRemainingBadge.textContent, /3 attempts remaining/);
+
+        // Manual claim fallback toggle reveals Phase 1 claim form
+        elements.bep20AckCheckbox.checked = true;
+        await elements.bep20AckCheckbox.dispatchEvent({ type: 'change' });
+        await elements.showManualClaimFallbackBtn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(elements.topupClaimForm.classList.contains('d-none'), false);
+        assert.strictEqual(elements.topupTxidSection.classList.contains('d-none'), true);
+
+        await elements.backToTxidFormBtn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(elements.topupClaimForm.classList.contains('d-none'), true);
+        assert.strictEqual(elements.topupTxidSection.classList.contains('d-none'), false);
+    });
+
+    test('Submit Late TXID trigger clears prior polling, hides deposit preview, and posts to late endpoint', async () => {
+        const lateBtn = new MockEl('BUTTON');
+        lateBtn.dataset.orderPayloadId = 'lateOrderData-404';
+        const lateScript = new MockEl('SCRIPT', 'lateOrderData-404');
+        lateScript.textContent = JSON.stringify({
+            order_id: 404,
+            order_status: 'EXPIRED',
+            amount: '25.00',
+            currency: 'USD',
+            expires_at_display: 'Nov 29, 2026 10:00',
+            already_claimed: false,
+            ingestion_enabled: true,
+            payment_id: null,
+            payment_status: null,
+            txhash: '',
+            poll_url: '',
+            txid_submit_url: '/wallet/topup/404/submit-late-txid/',
+            attempts_remaining: 5,
+            error_message: '',
+        });
+
+        buildEnv({
+            ingestionEnabled: true,
+            querySelectorAllMap: {
+                '.late-txid-trigger-btn': [lateBtn],
+            },
+        });
+        elements['lateOrderData-404'] = lateScript;
+
+        const lateTx = '0x' + 'd'.repeat(64);
+        global.fetch = async (url, opts) => {
+            fetchCalls.push({ url, opts });
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    success: true,
+                    payment_id: 801,
+                    order_id: 404,
+                    payment_status: 'PENDING_VERIFICATION',
+                    status: 'PENDING_VERIFICATION',
+                    txhash: lateTx,
+                    poll_url: '/wallet/topup/payments/801/status/',
+                    attempts_remaining: 4,
+                    message: 'Verifying your transaction on BNB Smart Chain (BEP-20)...',
+                    error_message: '',
+                }),
+            };
+        };
+
+        const controller = studentWallet.initStudentWallet(global.document, global.window);
+        await lateBtn.dispatchEvent({ type: 'click' });
+        await elements.topUpModal.dispatchEvent({ type: 'show.bs.modal' });
+
+        assert.strictEqual(modalStates.topUpModal.shown, 1);
+        assert.strictEqual(elements.topupDepositDetails.classList.contains('d-none'), true);
+        assert.strictEqual(elements.txidInput.disabled, false);
+        assert.strictEqual(elements.submitTxidBtn.disabled, false);
+
+        elements.txidInput.value = lateTx;
+        await elements.topupTxidForm.dispatchEvent({ type: 'submit' });
+        assert.strictEqual(fetchCalls.length, 1);
+        assert.strictEqual(fetchCalls[0].url, '/wallet/topup/404/submit-late-txid/');
+        assert.strictEqual(elements.topupStepVerifying.classList.contains('d-none'), false);
+
+        // Clean up polling interval on modal close, then reopen normally via Add Funds -> resets to amount step
+        await elements.topUpModal.dispatchEvent({ type: 'hidden.bs.modal' });
+        controller.stopPolling();
+
+        await elements.topUpModal.dispatchEvent({ type: 'show.bs.modal' });
+        assert.strictEqual(elements.topupStepAmount.classList.contains('d-none'), false);
+        assert.strictEqual(elements.topupStepVerifying.classList.contains('d-none'), true);
+        assert.strictEqual(elements.topupStepInstructions.classList.contains('d-none'), true);
     });
 });

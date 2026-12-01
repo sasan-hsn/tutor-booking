@@ -12,7 +12,8 @@ from django.utils import timezone
 from accounts.models import Tenant, TermsAcceptance, User
 from accounts.tests.base import RoleTestCase
 from notifications.models import Notification
-from payments.models import Order, PaymentAddress
+from payments.exceptions import TopupOrderConflictError
+from payments.models import Order, Payment, PaymentAddress, TenantPaymentAccount
 from payments.services import (
     cancel_pending_topup_order,
     create_topup_order,
@@ -311,6 +312,210 @@ class SubmitTopupClaimServiceTests(TestCase):
                 student=self.student_user,
                 order=completed_order,
             )
+
+    def test_order_guards_block_cancel_and_claim_when_active_crypto_payment_exists(
+        self,
+    ):
+        for payment_status in (
+            Payment.Status.PENDING_VERIFICATION,
+            Payment.Status.NEEDS_REVIEW,
+            Payment.Status.COMPLETED,
+        ):
+            order = create_topup_order(
+                tenant=self.tenant,
+                student=self.student_user,
+                amount=Decimal("30.00"),
+            )
+            txhash = f"0x{payment_status.lower().encode().hex():0<64}"[:66]
+            Payment.objects.create(
+                tenant=self.tenant,
+                order=order,
+                claimed_by=self.student_user,
+                provider="crypto_usdt",
+                external_id=f"bsc_usdt:{txhash}:pending:{order.id}",
+                txhash=txhash,
+                gross_amount=Decimal("30.00"),
+                net_amount=Decimal("30.00"),
+                currency="USD",
+                status=payment_status,
+            )
+            self.assertIsNone(order.claimed_at)
+
+            with self.assertRaises(TopupOrderConflictError):
+                cancel_pending_topup_order(
+                    tenant=self.tenant,
+                    student=self.student_user,
+                    order=order,
+                )
+            with self.assertRaises(TopupOrderConflictError):
+                submit_topup_claim(
+                    tenant=self.tenant,
+                    student=self.student_user,
+                    order=order,
+                    txhash="0xmanualfallback",
+                )
+
+            # Move order out of PENDING so create_topup_order creates a fresh one next iteration
+            order.status = Order.Status.CANCELLED
+            order.save(update_fields=["status"])
+
+    def test_order_guards_allow_cancel_and_claim_when_only_failed_or_rejected_payment_exists(
+        self,
+    ):
+        for payment_status in (Payment.Status.FAILED, Payment.Status.REJECTED):
+            order = create_topup_order(
+                tenant=self.tenant,
+                student=self.student_user,
+                amount=Decimal("30.00"),
+            )
+            txhash = f"0x{payment_status.lower().encode().hex():0<64}"[:66]
+            Payment.objects.create(
+                tenant=self.tenant,
+                order=order,
+                claimed_by=self.student_user,
+                provider="crypto_usdt",
+                external_id=f"bsc_usdt:{txhash}:pending:{order.id}",
+                txhash=txhash,
+                gross_amount=Decimal("0.00"),
+                net_amount=Decimal("0.00"),
+                currency="USD",
+                status=payment_status,
+            )
+
+            cancelled = cancel_pending_topup_order(
+                tenant=self.tenant,
+                student=self.student_user,
+                order=order,
+            )
+            self.assertEqual(cancelled.status, Order.Status.CANCELLED)
+
+        claimable_order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("32.00"),
+        )
+        Payment.objects.create(
+            tenant=self.tenant,
+            order=claimable_order,
+            claimed_by=self.student_user,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:0x{'f' * 64}:pending:{claimable_order.id}",
+            txhash="0x" + "f" * 64,
+            gross_amount=Decimal("0.00"),
+            net_amount=Decimal("0.00"),
+            currency="USD",
+            status=Payment.Status.FAILED,
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            claimed = submit_topup_claim(
+                tenant=self.tenant,
+                student=self.student_user,
+                order=claimable_order,
+                txhash="0xmanualclaim",
+            )
+        self.assertIsNotNone(claimed.claimed_at)
+
+    def test_build_topup_order_payload_includes_ingestion_and_safe_payment_state(self):
+        from zoneinfo import ZoneInfo
+
+        from payments.services import build_topup_order_payload
+
+        order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("25.00"),
+        )
+        tz = ZoneInfo("UTC")
+
+        # Phase 1 default: ingestion_enabled=False, no crypto payment
+        payload_off = build_topup_order_payload(order, self.tenant, tz)
+        self.assertFalse(payload_off["ingestion_enabled"])
+        self.assertIsNone(payload_off["payment_id"])
+        self.assertIsNone(payload_off["payment_status"])
+        self.assertEqual(payload_off["txhash"], "")
+        self.assertEqual(payload_off["attempts_remaining"], 5)
+        self.assertEqual(payload_off["poll_url"], "")
+        self.assertEqual(payload_off["error_message"], "")
+        self.assertEqual(
+            payload_off["txid_submit_url"],
+            reverse("wallet:student_topup_submit_txid", kwargs={"order_id": order.id}),
+        )
+
+        # Enable ingestion + create FAILED payment with raw internal noise in raw_metadata
+        TenantPaymentAccount.objects.create(
+            tenant=self.tenant,
+            provider="crypto_usdt",
+            ingestion_enabled=True,
+        )
+        order.txid_attempt_count = 1
+        order.save(update_fields=["txid_attempt_count"])
+        failed_tx = "0x" + "1" * 64
+        failed_payment = Payment.objects.create(
+            tenant=self.tenant,
+            order=order,
+            claimed_by=self.student_user,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{failed_tx}:pending:1",
+            txhash=failed_tx,
+            gross_amount=Decimal("0.00"),
+            net_amount=Decimal("0.00"),
+            currency="USD",
+            status=Payment.Status.FAILED,
+            raw_metadata={
+                "failure_reason": "reverted_on_chain",
+                "error_message": "raw internal RPC stacktrace leak",
+                "last_error": "http://secret-rpc-node:8545 timeout",
+            },
+        )
+        payload_failed = build_topup_order_payload(order, self.tenant, tz)
+        self.assertTrue(payload_failed["ingestion_enabled"])
+        self.assertEqual(payload_failed["payment_id"], failed_payment.id)
+        self.assertEqual(payload_failed["payment_status"], Payment.Status.FAILED)
+        self.assertEqual(payload_failed["txhash"], failed_tx)
+        self.assertEqual(payload_failed["attempts_remaining"], 4)
+        self.assertEqual(
+            payload_failed["poll_url"],
+            reverse(
+                "wallet:student_topup_payment_status",
+                kwargs={"payment_id": failed_payment.id},
+            ),
+        )
+        self.assertIn("reverted on-chain", payload_failed["error_message"].lower())
+        self.assertNotIn("secret-rpc-node", payload_failed["error_message"])
+        self.assertNotIn("stacktrace", payload_failed["error_message"])
+
+        # Newer active PENDING_VERIFICATION payment supersedes prior FAILED payment
+        active_tx = "0x" + "2" * 64
+        active_payment = Payment.objects.create(
+            tenant=self.tenant,
+            order=order,
+            claimed_by=self.student_user,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{active_tx}:pending:2",
+            txhash=active_tx,
+            gross_amount=Decimal("0.00"),
+            net_amount=Decimal("0.00"),
+            currency="USD",
+            status=Payment.Status.PENDING_VERIFICATION,
+        )
+        payload_active = build_topup_order_payload(order, self.tenant, tz)
+        self.assertEqual(payload_active["payment_id"], active_payment.id)
+        self.assertEqual(
+            payload_active["payment_status"], Payment.Status.PENDING_VERIFICATION
+        )
+        self.assertEqual(payload_active["txhash"], active_tx)
+        self.assertEqual(payload_active["error_message"], "")
+
+        # EXPIRED order exposes late-TXID submit URL
+        order.status = Order.Status.EXPIRED
+        order.save(update_fields=["status"])
+        payload_expired = build_topup_order_payload(order, self.tenant, tz)
+        self.assertEqual(
+            payload_expired["txid_submit_url"],
+            reverse(
+                "wallet:student_topup_submit_late_txid", kwargs={"order_id": order.id}
+            ),
+        )
 
 
 class LocalQrGeneratorTests(TestCase):

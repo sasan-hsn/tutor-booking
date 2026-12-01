@@ -15,7 +15,9 @@ from payments.services import (
     build_topup_order_payload,
     get_active_crypto_receiving_address,
     get_active_pending_order,
+    get_recent_expired_topup_orders,
     get_student_payouts_for_display,
+    is_crypto_ingestion_enabled,
 )
 from wallet.models import LedgerEntry
 from wallet.services import (
@@ -83,6 +85,27 @@ def student_wallet(request):
         if snapshot.tenant is not None
         else settings.MIN_TOPUP_AMOUNT
     )
+    ingestion_enabled = (
+        is_crypto_ingestion_enabled(snapshot.tenant)
+        if snapshot.tenant is not None
+        else False
+    )
+    recent_expired_orders = []
+    if ingestion_enabled and snapshot.tenant is not None:
+        for exp_order in get_recent_expired_topup_orders(snapshot.tenant, request.user):
+            exp_payload = build_topup_order_payload(
+                exp_order,
+                snapshot.tenant,
+                viewer_tz,
+                include_instructions=False,
+            )
+            recent_expired_orders.append(
+                {
+                    **exp_payload,
+                    "script_id": f"lateOrderData-{exp_order.id}",
+                    "payload": exp_payload,
+                }
+            )
     student_payouts = get_student_payouts_for_display(
         snapshot.tenant,
         request.user,
@@ -103,6 +126,12 @@ def student_wallet(request):
         "topup_min_amount": topup_min_amount,
         "topup_expiry_hours": getattr(settings, "ORDER_EXPIRY_HOURS", 24),
         "topup_active_order_data": topup_active_order_data,
+        "ingestion_enabled": ingestion_enabled,
+        "recent_expired_orders": recent_expired_orders,
+        "txid_submission_max_days": int(
+            getattr(settings, "TXID_SUBMISSION_MAX_DAYS", 7)
+        ),
+        "max_txid_attempts": int(getattr(settings, "MAX_TXID_ATTEMPTS_PER_ORDER", 5)),
         "student_payouts": student_payouts,
         "payout_confirmation_hours": getattr(settings, "PAYOUT_CONFIRMATION_HOURS", 24),
     }

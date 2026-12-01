@@ -60,6 +60,63 @@
     {% include "wallet/partials/_student_payouts_list.html" %}
 </section>
 
+{% if ingestion_enabled and recent_expired_orders %}
+<section id="recentExpiredOrdersSection" class="mb-4" aria-label="Recent Expired Top-Up Orders">
+    <div class="card border-warning-subtle shadow-sm">
+        <div class="card-header bg-warning-subtle bg-opacity-50 d-flex align-items-center justify-content-between flex-wrap gap-2 py-2 px-3">
+            <div>
+                <h6 class="mb-0 fw-semibold">Recent Expired Top-Up Orders</h6>
+                <p class="small text-muted mb-0">
+                    Sent USDT after an order expired? Submit your transaction hash within {{ txid_submission_max_days }} days for verification.
+                </p>
+            </div>
+        </div>
+        <div class="list-group list-group-flush">
+            {% for item in recent_expired_orders %}
+            <div class="list-group-item d-flex align-items-center justify-content-between flex-wrap gap-2 py-2 px-3">
+                <div>
+                    <div class="fw-semibold small">
+                        Order #{{ item.order_id }} &middot; ${{ item.amount }} {{ item.currency }}
+                    </div>
+                    <div class="text-muted small">
+                        Expired {{ item.expires_at_display }}
+                        {% if item.payment_status == "PENDING_VERIFICATION" %}
+                        &middot; <span class="badge text-bg-info">Verifying TXID</span>
+                        {% elif item.payment_status == "FAILED" %}
+                        &middot; <span class="badge text-bg-danger">Failed</span>
+                        {% elif item.payment_status == "REJECTED" %}
+                        &middot; <span class="badge text-bg-secondary">Rejected</span>
+                        {% endif %}
+                    </div>
+                    {% if item.error_message %}
+                    <div class="text-danger small mt-1">{{ item.error_message }}</div>
+                    {% endif %}
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    {% if item.payment_status == "PENDING_VERIFICATION" %}
+                    <button type="button"
+                        class="btn btn-sm btn-outline-primary late-txid-trigger-btn"
+                        data-order-payload-id="{{ item.script_id }}">
+                        <i class="bi bi-hourglass-split me-1"></i>View Verification Status
+                    </button>
+                    {% elif item.attempts_remaining > 0 %}
+                    <button type="button"
+                        class="btn btn-sm btn-outline-warning text-dark fw-semibold late-txid-trigger-btn"
+                        data-order-payload-id="{{ item.script_id }}">
+                        <i class="bi bi-link-45deg me-1"></i>Submit Late TXID
+                    </button>
+                    {% else %}
+                    <span class="badge text-bg-secondary">Max attempts reached</span>
+                    {% endif %}
+                </div>
+                {{ item.payload|json_script:item.script_id }}
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</section>
+{% endif %}
+
 <section aria-label="Transaction Ledger History">
     <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
         <h4 class="mb-0">Transaction History</h4>

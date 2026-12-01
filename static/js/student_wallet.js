@@ -15,6 +15,59 @@
 
     const DEFAULT_CLAIM_CONFIRMATION_MSG =
         'Your payment claim has been submitted. The teacher will verify the deposit and credit your account shortly.';
+    const POLL_INTERVAL_MS = 3000;
+    const STRICT_TXHASH_RE = /^0x[0-9a-f]{64}$/;
+    const WALLET_ADDRESS_RE = /^0x[0-9a-f]{40}$/;
+    const BSCSCAN_HOSTS = new Set(['bscscan.com', 'www.bscscan.com']);
+    const WALLET_ADDRESS_HINT = 'That looks like a wallet address, not a transaction hash.';
+    const INVALID_TXHASH_HINT =
+        'Enter a valid BSC transaction hash (0x followed by 64 hex characters) or a BscScan transaction URL.';
+    const ACTIVE_LOCKED_PAYMENT_STATUSES = new Set([
+        'PENDING_VERIFICATION',
+        'NEEDS_REVIEW',
+        'COMPLETED',
+    ]);
+
+    function validateAndNormalizeTxid(rawValue) {
+        const cleaned = typeof rawValue === 'string' ? rawValue.trim() : '';
+        if (!cleaned) {
+            return { valid: false, error: INVALID_TXHASH_HINT };
+        }
+        let candidate = cleaned.toLowerCase();
+        if (candidate.includes('bscscan.com/')) {
+            const urlToParse = cleaned.includes('://')
+                ? cleaned
+                : `https://${cleaned.replace(/^\/+/, '')}`;
+            try {
+                const parsed = new URL(urlToParse);
+                const host = (parsed.hostname || '').toLowerCase();
+                if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !BSCSCAN_HOSTS.has(host)) {
+                    return { valid: false, error: INVALID_TXHASH_HINT };
+                }
+                const parts = parsed.pathname.split('/').filter(Boolean);
+                if (parts.length === 2 && parts[0].toLowerCase() === 'tx') {
+                    candidate = parts[1].toLowerCase();
+                } else if (
+                    parts.length === 2
+                    && parts[0].toLowerCase() === 'address'
+                    && WALLET_ADDRESS_RE.test(parts[1].toLowerCase())
+                ) {
+                    return { valid: false, error: WALLET_ADDRESS_HINT };
+                } else {
+                    return { valid: false, error: INVALID_TXHASH_HINT };
+                }
+            } catch (_) {
+                return { valid: false, error: INVALID_TXHASH_HINT };
+            }
+        }
+        if (WALLET_ADDRESS_RE.test(candidate)) {
+            return { valid: false, error: WALLET_ADDRESS_HINT };
+        }
+        if (!STRICT_TXHASH_RE.test(candidate)) {
+            return { valid: false, error: INVALID_TXHASH_HINT };
+        }
+        return { valid: true, txhash: candidate };
+    }
 
     function getCsrfToken(doc) {
         if (!doc || !doc.cookie) return '';
@@ -155,15 +208,56 @@
             claimTxhashInput: documentRef.getElementById('claimTxhashInput'),
             claimPaidAtInput: documentRef.getElementById('claimPaidAtInput'),
             submitClaimBtn: documentRef.getElementById('submitClaimBtn'),
+            confirmationTitle: documentRef.getElementById('topupConfirmedTitle'),
             confirmationMsg: documentRef.getElementById('topupClaimConfirmationMsg'),
             confirmationMeta: documentRef.getElementById('topupClaimConfirmationMeta'),
+            bep20Gate: documentRef.getElementById('topupBep20Gate'),
+            withdrawalFeeNote: documentRef.getElementById('topupWithdrawalFeeNote'),
+            exactOrderAmountNote: documentRef.getElementById('topupExactOrderAmountNote'),
+            txidSection: documentRef.getElementById('topupTxidSection'),
+            txidForm: documentRef.getElementById('topupTxidForm'),
+            txidInput: documentRef.getElementById('txidInput'),
+            txidValidationHint: documentRef.getElementById('txidValidationHint'),
+            attemptsRemainingBadge: documentRef.getElementById('topupAttemptsRemainingBadge'),
+            submitTxidBtn: documentRef.getElementById('submitTxidBtn'),
+            manualFallbackToggleWrap: documentRef.getElementById('manualFallbackToggleWrap'),
+            showManualClaimFallbackBtn: documentRef.getElementById('showManualClaimFallbackBtn'),
+            backToTxidFormBtn: documentRef.getElementById('backToTxidFormBtn'),
+            stepVerifying: documentRef.getElementById('topupStepVerifying'),
+            verifyingSpinner: documentRef.getElementById('topupVerifyingSpinner'),
+            verifyingIcon: documentRef.getElementById('topupVerifyingIcon'),
+            verifyingTitle: documentRef.getElementById('topupVerifyingTitle'),
+            verifyingMessage: documentRef.getElementById('topupVerifyingMessage'),
+            verifyingMeta: documentRef.getElementById('topupVerifyingMeta'),
+            verifyingBscscanLink: documentRef.getElementById('topupVerifyingBscscanLink'),
             navbarTopupBtn: documentRef.getElementById('navbarWalletTopupBtn'),
         };
 
         const state = {
             currentOrder: null,
             copyTimer: null,
+            pollTimer: null,
+            pollingPaymentId: null,
+            openingLateOrder: false,
         };
+
+        function stopPolling() {
+            if (state.pollTimer) {
+                clearInterval(state.pollTimer);
+                state.pollTimer = null;
+            }
+            state.pollingPaymentId = null;
+        }
+
+        function startPolling(pollUrl, paymentId) {
+            if (!pollUrl || !paymentId) return;
+            if (state.pollTimer && state.pollingPaymentId === paymentId) return;
+            stopPolling();
+            state.pollingPaymentId = paymentId;
+            state.pollTimer = setInterval(async function () {
+                await pollPaymentStatus(pollUrl, paymentId);
+            }, POLL_INTERVAL_MS);
+        }
 
         function showOnlyStep(stepName) {
             if (elements.stepAmount) {
@@ -175,12 +269,41 @@
             if (elements.stepConfirmed) {
                 elements.stepConfirmed.classList.toggle('d-none', stepName !== 'confirmed');
             }
+            if (elements.stepVerifying) {
+                elements.stepVerifying.classList.toggle('d-none', stepName !== 'verifying');
+            }
+        }
+
+        function getRemainingAttempts(orderData) {
+            if (orderData && typeof orderData.attempts_remaining === 'number') {
+                return Math.max(0, orderData.attempts_remaining);
+            }
+            const parsedMax = Number.parseInt(modalEl.dataset.maxTxidAttempts || '5', 10);
+            return Number.isNaN(parsedMax) ? 5 : parsedMax;
+        }
+
+        function updateAttemptsBadge(attemptsRemaining) {
+            if (!elements.attemptsRemainingBadge) return;
+            const suffix = attemptsRemaining === 1 ? 'attempt remaining' : 'attempts remaining';
+            elements.attemptsRemainingBadge.textContent = `${attemptsRemaining} ${suffix}`;
+        }
+
+        function setTxidValidationHint(message) {
+            if (!elements.txidValidationHint) return;
+            elements.txidValidationHint.textContent = message || '';
+            elements.txidValidationHint.classList.toggle('d-none', !message);
         }
 
         function syncBep20Gate() {
+            const isLateExpired = Boolean(
+                state.currentOrder
+                && (state.currentOrder.is_late_order || state.currentOrder.order_status === 'EXPIRED')
+            );
             const isChecked = Boolean(elements.bep20Checkbox && elements.bep20Checkbox.checked);
             const hasOrder = Boolean(state.currentOrder && state.currentOrder.address);
             const unlocked = isChecked && hasOrder;
+            const attemptsRemaining = getRemainingAttempts(state.currentOrder);
+            const txidUnlocked = (isLateExpired || unlocked) && attemptsRemaining > 0;
 
             if (elements.depositPreview) {
                 elements.depositPreview.classList.toggle('topup-deposit-blurred', !unlocked);
@@ -203,8 +326,20 @@
                     elements.showClaimFormBtn.classList.remove('d-none');
                 }
             }
-            if (!unlocked && elements.claimForm) {
+            if (elements.txidInput) {
+                elements.txidInput.disabled = !txidUnlocked;
+            }
+            if (elements.submitTxidBtn) {
+                elements.submitTxidBtn.disabled = !txidUnlocked;
+            }
+            if (elements.showManualClaimFallbackBtn) {
+                elements.showManualClaimFallbackBtn.disabled = !unlocked || isLateExpired;
+            }
+            if (!unlocked && !isLateExpired && elements.claimForm) {
                 elements.claimForm.classList.add('d-none');
+                if (elements.txidSection) {
+                    elements.txidSection.classList.remove('d-none');
+                }
             }
         }
 
@@ -214,30 +349,96 @@
             if (span) span.textContent = 'Copy';
         }
 
-        function renderConfirmedState(orderData, message) {
+        function renderConfirmedState(orderData, message, titleText) {
+            stopPolling();
             setAlert(elements.errorAlert, '');
+            if (elements.confirmationTitle) {
+                elements.confirmationTitle.textContent = titleText || 'Payment Claim Submitted';
+            }
             if (elements.confirmationMsg && message) {
                 elements.confirmationMsg.textContent = message;
             }
             if (elements.confirmationMeta && orderData) {
-                const txPart = orderData.claimed_txhash
-                    ? ` · Reference: ${orderData.claimed_txhash}`
-                    : '';
+                const txValue = orderData.txhash || orderData.claimed_txhash || '';
+                const txPart = txValue ? ` · Reference: ${txValue}` : '';
+                const amountVal = orderData.net_amount || orderData.amount;
                 elements.confirmationMeta.textContent =
-                    `Order #${orderData.order_id} · $${orderData.amount} ${orderData.currency || 'USD'}${txPart}`;
+                    `Order #${orderData.order_id} · $${amountVal} ${orderData.currency || 'USD'}${txPart}`;
             }
             showOnlyStep('confirmed');
         }
 
-        function renderInstructionsState(orderData) {
-            state.currentOrder = orderData;
+        function renderVerifyingOrReviewPanel(statusData, isReviewState) {
             setAlert(elements.errorAlert, '');
+            if (elements.verifyingSpinner) {
+                elements.verifyingSpinner.classList.toggle('d-none', isReviewState);
+            }
+            if (elements.verifyingIcon) {
+                elements.verifyingIcon.classList.toggle('d-none', !isReviewState);
+            }
+            if (elements.verifyingTitle) {
+                elements.verifyingTitle.textContent = isReviewState
+                    ? 'Deposit Queued for Teacher Review'
+                    : 'Verifying on BNB Smart Chain';
+            }
+            if (elements.verifyingMessage) {
+                elements.verifyingMessage.textContent =
+                    statusData.message
+                    || statusData.status_message
+                    || (isReviewState
+                        ? 'Your deposit has been verified on-chain and queued for teacher review.'
+                        : 'Verifying your transaction on BNB Smart Chain (BEP-20)...');
+            }
+            const orderId = statusData.order_id || (state.currentOrder && state.currentOrder.order_id);
+            const amountVal =
+                statusData.net_amount
+                || (state.currentOrder && state.currentOrder.amount)
+                || '';
+            const currency =
+                statusData.currency
+                || (state.currentOrder && state.currentOrder.currency)
+                || 'USD';
+            const txhash = statusData.txhash || (state.currentOrder && state.currentOrder.txhash) || '';
+            if (elements.verifyingMeta && orderId) {
+                const txPart = txhash ? ` · TXID: ${txhash}` : '';
+                const amountPart = amountVal ? ` · $${amountVal} ${currency}` : '';
+                elements.verifyingMeta.textContent = `Order #${orderId}${amountPart}${txPart}`;
+            }
+            if (elements.verifyingBscscanLink) {
+                if (txhash) {
+                    elements.verifyingBscscanLink.href = `https://bscscan.com/tx/${txhash}`;
+                    elements.verifyingBscscanLink.classList.remove('d-none');
+                } else {
+                    elements.verifyingBscscanLink.classList.add('d-none');
+                }
+            }
+            showOnlyStep('verifying');
+        }
+
+        function renderInstructionsState(orderData, options) {
+            const opts = options || {};
+            stopPolling();
+            state.currentOrder = orderData;
+            const isLateExpired = Boolean(
+                orderData.is_late_order || orderData.order_status === 'EXPIRED'
+            );
+            const isFailureRetry =
+                orderData.payment_status === 'FAILED' || orderData.payment_status === 'REJECTED';
+            setAlert(
+                elements.errorAlert,
+                isFailureRetry ? orderData.error_message || '' : '',
+                'alert-danger'
+            );
+            setTxidValidationHint('');
 
             if (elements.orderLabel) {
                 elements.orderLabel.textContent = `#${orderData.order_id}`;
             }
             if (elements.orderAmountDisplay) {
                 elements.orderAmountDisplay.textContent = `$${orderData.amount} ${orderData.currency}`;
+            }
+            if (elements.exactOrderAmountNote) {
+                elements.exactOrderAmountNote.textContent = `$${orderData.amount} ${orderData.currency || 'USD'}`;
             }
             if (elements.orderExpiresDisplay) {
                 elements.orderExpiresDisplay.textContent = orderData.expires_at_display || '24 hours';
@@ -246,8 +447,25 @@
                 elements.orderReusedNote.classList.toggle('d-none', !orderData.reused);
             }
             if (elements.changeAmountBtn) {
-                const canChange = !orderData.already_claimed && Boolean(orderData.cancel_url);
+                const isLockedByPayment = ACTIVE_LOCKED_PAYMENT_STATUSES.has(orderData.payment_status);
+                const canChange =
+                    !isLateExpired
+                    && !orderData.already_claimed
+                    && !isLockedByPayment
+                    && Boolean(orderData.cancel_url);
                 elements.changeAmountBtn.classList.toggle('d-none', !canChange);
+            }
+            if (elements.bep20Gate) {
+                elements.bep20Gate.classList.toggle('d-none', isLateExpired);
+            }
+            if (elements.withdrawalFeeNote) {
+                elements.withdrawalFeeNote.classList.toggle('d-none', isLateExpired);
+            }
+            if (elements.depositDetails) {
+                elements.depositDetails.classList.toggle('d-none', isLateExpired);
+            }
+            if (elements.manualFallbackToggleWrap) {
+                elements.manualFallbackToggleWrap.classList.toggle('d-none', isLateExpired);
             }
             if (elements.amountInput && orderData.amount) {
                 elements.amountInput.value = orderData.amount;
@@ -258,8 +476,15 @@
             if (elements.qrImg) {
                 elements.qrImg.src = orderData.qr_data_uri || '';
             }
-            if (elements.bep20Checkbox) {
+            if (elements.bep20Checkbox && !opts.preserveBep20Check) {
                 elements.bep20Checkbox.checked = false;
+            }
+            if (elements.txidInput) {
+                elements.txidInput.value = isFailureRetry ? orderData.txhash || '' : '';
+            }
+            updateAttemptsBadge(getRemainingAttempts(orderData));
+            if (elements.txidSection) {
+                elements.txidSection.classList.remove('d-none');
             }
             if (elements.claimForm) {
                 elements.claimForm.classList.add('d-none');
@@ -270,6 +495,153 @@
             resetCopyButtonLabel();
             syncBep20Gate();
             showOnlyStep('instructions');
+        }
+
+        function applyCryptoPaymentStatus(statusData, options) {
+            const opts = options || {};
+            const status = statusData.payment_status || statusData.status;
+            if (!status) return;
+
+            if (state.currentOrder) {
+                state.currentOrder.payment_id = statusData.payment_id || state.currentOrder.payment_id;
+                state.currentOrder.payment_status = status;
+                if (statusData.txhash) {
+                    state.currentOrder.txhash = statusData.txhash;
+                }
+                if (statusData.poll_url) {
+                    state.currentOrder.poll_url = statusData.poll_url;
+                }
+                if (typeof statusData.attempts_remaining === 'number') {
+                    state.currentOrder.attempts_remaining = statusData.attempts_remaining;
+                }
+                if (statusData.error_message !== undefined) {
+                    state.currentOrder.error_message = statusData.error_message;
+                }
+                if (statusData.net_amount !== undefined && statusData.net_amount !== null) {
+                    state.currentOrder.net_amount = statusData.net_amount;
+                }
+            }
+
+            if (status === 'PENDING_VERIFICATION') {
+                renderVerifyingOrReviewPanel(statusData, false);
+                if (opts.startPoll !== false) {
+                    const pollUrl =
+                        statusData.poll_url || (state.currentOrder && state.currentOrder.poll_url);
+                    const paymentId =
+                        statusData.payment_id || (state.currentOrder && state.currentOrder.payment_id);
+                    startPolling(pollUrl, paymentId);
+                }
+                return;
+            }
+
+            stopPolling();
+
+            if (status === 'COMPLETED') {
+                const confirmedData = Object.assign({}, state.currentOrder || {}, statusData);
+                renderConfirmedState(
+                    confirmedData,
+                    statusData.message
+                        || statusData.status_message
+                        || 'Your deposit has been verified and credited to your wallet.',
+                    'Deposit Verified & Credited'
+                );
+                return;
+            }
+
+            if (status === 'NEEDS_REVIEW') {
+                renderVerifyingOrReviewPanel(statusData, true);
+                return;
+            }
+
+            if (status === 'FAILED' || status === 'REJECTED') {
+                const targetOrder = Object.assign({}, state.currentOrder || {}, {
+                    payment_status: status,
+                    error_message:
+                        statusData.error_message
+                        || statusData.message
+                        || 'Transaction verification failed. Please double-check your transaction hash and try again.',
+                    txhash: statusData.txhash || (state.currentOrder && state.currentOrder.txhash) || '',
+                    attempts_remaining:
+                        typeof statusData.attempts_remaining === 'number'
+                            ? statusData.attempts_remaining
+                            : getRemainingAttempts(state.currentOrder),
+                });
+                const keepAck = Boolean(elements.bep20Checkbox && elements.bep20Checkbox.checked);
+                renderInstructionsState(targetOrder, { preserveBep20Check: keepAck });
+            }
+        }
+
+        async function pollPaymentStatus(pollUrl, expectedPaymentId) {
+            if (!pollUrl) return;
+            try {
+                const response = await fetch(pollUrl, {
+                    method: 'GET',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                });
+                if (!response.ok) return;
+                const data = await response.json();
+                if (!data || !data.success) return;
+                if (
+                    expectedPaymentId
+                    && state.currentOrder
+                    && state.currentOrder.payment_id
+                    && state.currentOrder.payment_id !== expectedPaymentId
+                ) {
+                    return;
+                }
+                applyCryptoPaymentStatus(data);
+            } catch (_) {
+                // Transient network error during poll; retry on next tick.
+            }
+        }
+
+        function resetModalToAmountStep() {
+            stopPolling();
+            state.currentOrder = null;
+            setAlert(elements.errorAlert, '');
+            setTxidValidationHint('');
+            if (elements.bep20Checkbox) {
+                elements.bep20Checkbox.checked = false;
+            }
+            if (elements.claimForm) {
+                elements.claimForm.classList.add('d-none');
+            }
+            if (elements.txidSection) {
+                elements.txidSection.classList.remove('d-none');
+            }
+            showOnlyStep('amount');
+        }
+
+        function restoreOrderState(orderData, options) {
+            const opts = options || {};
+            if (!orderData) {
+                resetModalToAmountStep();
+                return;
+            }
+            state.currentOrder = orderData;
+            if (orderData.already_claimed) {
+                renderConfirmedState(orderData, DEFAULT_CLAIM_CONFIRMATION_MSG);
+                return;
+            }
+            if (orderData.ingestion_enabled && orderData.payment_status) {
+                if (orderData.payment_status === 'FAILED' || orderData.payment_status === 'REJECTED') {
+                    renderInstructionsState(orderData);
+                } else {
+                    applyCryptoPaymentStatus(orderData, opts);
+                }
+                return;
+            }
+            if (orderData.is_late_order || orderData.order_status === 'EXPIRED') {
+                renderInstructionsState(orderData);
+                return;
+            }
+            resetModalToAmountStep();
+            if (elements.amountInput && orderData.amount) {
+                elements.amountInput.value = orderData.amount;
+            }
         }
 
         function getOpenTermsFn() {
@@ -381,8 +753,65 @@
                 renderConfirmedState(result.data, DEFAULT_CLAIM_CONFIRMATION_MSG);
                 return;
             }
+            if (
+                result.data.ingestion_enabled
+                && result.data.payment_status
+                && result.data.payment_status !== 'FAILED'
+                && result.data.payment_status !== 'REJECTED'
+            ) {
+                state.currentOrder = result.data;
+                applyCryptoPaymentStatus(result.data);
+                return;
+            }
 
             renderInstructionsState(result.data);
+        }
+
+        async function submitTxidVerification() {
+            if (!state.currentOrder || !state.currentOrder.txid_submit_url) return;
+            const isLateExpired = Boolean(
+                state.currentOrder.is_late_order || state.currentOrder.order_status === 'EXPIRED'
+            );
+            if (!isLateExpired && (!elements.bep20Checkbox || !elements.bep20Checkbox.checked)) {
+                return;
+            }
+
+            const rawInput = elements.txidInput ? elements.txidInput.value : '';
+            const validation = validateAndNormalizeTxid(rawInput);
+            if (!validation.valid) {
+                setTxidValidationHint(validation.error);
+                return;
+            }
+            setTxidValidationHint('');
+
+            const result = await postTopupForm(
+                state.currentOrder.txid_submit_url,
+                `txhash=${encodeURIComponent(validation.txhash)}`,
+                elements.submitTxidBtn,
+                'Submitting TXID...',
+                'Verify Transaction'
+            );
+            if (result.networkError) return;
+
+            if (!result.ok) {
+                if (result.status === 403 && result.data && result.data.error === 'terms_not_accepted') {
+                    if (handleTermsNotAccepted(result.data, submitTxidVerification)) {
+                        return;
+                    }
+                }
+                if (result.data && typeof result.data.attempts_remaining === 'number') {
+                    state.currentOrder.attempts_remaining = result.data.attempts_remaining;
+                    updateAttemptsBadge(result.data.attempts_remaining);
+                    syncBep20Gate();
+                }
+                const errorMsg = (result.data && result.data.error)
+                    ? result.data.error
+                    : 'Unable to submit this transaction hash. Please try again.';
+                setAlert(elements.errorAlert, errorMsg, 'alert-danger');
+                return;
+            }
+
+            applyCryptoPaymentStatus(result.data);
         }
 
         async function submitPaymentClaim() {
@@ -588,14 +1017,53 @@
             });
         }
 
-        function syncInitialActiveOrderState() {
+        if (elements.txidForm) {
+            elements.txidForm.addEventListener('submit', async function (e) {
+                if (e && typeof e.preventDefault === 'function') {
+                    e.preventDefault();
+                }
+                await submitTxidVerification();
+            });
+        }
+
+        if (elements.txidInput) {
+            elements.txidInput.addEventListener('input', function () {
+                setTxidValidationHint('');
+            });
+        }
+
+        if (elements.showManualClaimFallbackBtn) {
+            elements.showManualClaimFallbackBtn.addEventListener('click', function () {
+                if (
+                    elements.showManualClaimFallbackBtn.disabled
+                    || !elements.bep20Checkbox
+                    || !elements.bep20Checkbox.checked
+                ) {
+                    return;
+                }
+                if (elements.txidSection) {
+                    elements.txidSection.classList.add('d-none');
+                }
+                if (elements.claimForm) {
+                    elements.claimForm.classList.remove('d-none');
+                }
+            });
+        }
+
+        if (elements.backToTxidFormBtn) {
+            elements.backToTxidFormBtn.addEventListener('click', function () {
+                if (elements.claimForm) {
+                    elements.claimForm.classList.add('d-none');
+                }
+                if (elements.txidSection) {
+                    elements.txidSection.classList.remove('d-none');
+                }
+            });
+        }
+
+        function syncInitialActiveOrderState(options) {
             const activeOrder = parseActiveOrderData(documentRef);
-            if (!activeOrder) return;
-            if (activeOrder.already_claimed) {
-                renderConfirmedState(activeOrder, DEFAULT_CLAIM_CONFIRMATION_MSG);
-            } else if (elements.amountInput && activeOrder.amount) {
-                elements.amountInput.value = activeOrder.amount;
-            }
+            restoreOrderState(activeOrder, options);
         }
 
         function openTopupOrTermsModal() {
@@ -624,7 +1092,8 @@
             });
         }
 
-        syncInitialActiveOrderState();
+        const autoOpenTopup = hasTopupQueryParam(windowRef);
+        syncInitialActiveOrderState({ startPoll: autoOpenTopup });
 
         modalEl.addEventListener('show.bs.modal', function (e) {
             if (
@@ -644,8 +1113,71 @@
                 }
             }
             setAlert(elements.errorAlert, '');
-            syncInitialActiveOrderState();
+            if (state.openingLateOrder) {
+                state.openingLateOrder = false;
+                return;
+            }
+            syncInitialActiveOrderState({ startPoll: true });
         });
+
+        modalEl.addEventListener('hidden.bs.modal', function () {
+            stopPolling();
+        });
+
+        const lateTriggerButtons =
+            typeof documentRef.querySelectorAll === 'function'
+                ? documentRef.querySelectorAll('.late-txid-trigger-btn')
+                : [];
+        for (let i = 0; i < lateTriggerButtons.length; i++) {
+            const btn = lateTriggerButtons[i];
+            btn.addEventListener('click', function () {
+                const scriptId = btn && btn.dataset ? btn.dataset.orderPayloadId : '';
+                const scriptEl = scriptId ? documentRef.getElementById(scriptId) : null;
+                if (!scriptEl || !scriptEl.textContent) return;
+                let lateOrder = null;
+                try {
+                    lateOrder = JSON.parse(scriptEl.textContent);
+                } catch (_) {
+                    return;
+                }
+                stopPolling();
+                state.openingLateOrder = true;
+                restoreOrderState(lateOrder, { startPoll: true });
+                openTopupOrTermsModal();
+            });
+        }
+
+        if (typeof documentRef.addEventListener === 'function') {
+            documentRef.addEventListener('tutor:topup:updated', async function (event) {
+                const detail = event && event.detail ? event.detail : null;
+                if (!detail || !state.currentOrder) return;
+
+                const matchesPayment =
+                    detail.payment_id
+                    && state.currentOrder.payment_id
+                    && detail.payment_id === state.currentOrder.payment_id;
+                const matchesOrder =
+                    detail.order_id
+                    && state.currentOrder.order_id
+                    && detail.order_id === state.currentOrder.order_id;
+                if (!matchesPayment && !matchesOrder) return;
+
+                if (detail.status && detail.status !== 'PENDING_VERIFICATION') {
+                    stopPolling();
+                }
+
+                const pollUrl =
+                    state.currentOrder.poll_url
+                    || (detail.payment_id
+                        ? `/wallet/topup/payments/${detail.payment_id}/status/`
+                        : '');
+                if (pollUrl && typeof fetch === 'function') {
+                    await pollPaymentStatus(pollUrl, detail.payment_id);
+                    return;
+                }
+                applyCryptoPaymentStatus(detail);
+            });
+        }
 
         if (hasTopupQueryParam(windowRef)) {
             openTopupOrTermsModal();
@@ -657,6 +1189,8 @@
             syncBep20Gate: syncBep20Gate,
             submitInitiateOrder: submitInitiateOrder,
             submitPaymentClaim: submitPaymentClaim,
+            submitTxidVerification: submitTxidVerification,
+            stopPolling: stopPolling,
             submitRefundRequest: refundController ? refundController.submitRefundRequest : null,
             submitPayoutCancelForm: refundController ? refundController.submitPayoutCancelForm : null,
         };
