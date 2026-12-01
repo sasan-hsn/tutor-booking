@@ -9,12 +9,13 @@ from typing import TYPE_CHECKING, Optional
 
 import sentry_sdk
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from payments.exceptions import TopupOrderConflictError
+from payments.exceptions import CryptoReviewConflictError, TopupOrderConflictError
 from payments.models import (
     Order,
     Payment,
@@ -34,6 +35,7 @@ from payments.services import (
     resolve_payment_student,
     schedule_topup_failed_notification,
     schedule_topup_needs_review_notification,
+    schedule_topup_rejected_notification,
     schedule_topup_security_alert,
 )
 from payments.txhash import normalize_and_validate_txhash
@@ -66,6 +68,7 @@ class ReviewReason(str, Enum):
     FIRST_DEPOSIT = "first_deposit"
     AUTO_CREDIT_DISABLED = "auto_credit_disabled"
     RPC_VERIFICATION_PENDING = "rpc_verification_pending"
+    VERIFIED_ON_CHAIN = "verified_on_chain"
 
 
 class FailureReason(str, Enum):
@@ -1460,6 +1463,626 @@ def process_txid_verification(
     return TxidTaskOutcome(
         status_label=(outcome.value if outcome else "pending").lower(),
     )
+
+
+def _sync_payment_fields(target: Payment, source: Payment) -> None:
+    target.status = source.status
+    target.external_id = source.external_id
+    target.log_index = source.log_index
+    target.claimed_by_id = source.claimed_by_id
+    target.claimed_by = source.claimed_by
+    target.gross_amount = source.gross_amount
+    target.fee_amount = source.fee_amount
+    target.net_amount = source.net_amount
+    target.reviewed_by_id = source.reviewed_by_id
+    target.reviewed_by = source.reviewed_by
+    target.reviewed_at = source.reviewed_at
+    target.completed_at = source.completed_at
+    target.raw_metadata = source.raw_metadata
+
+
+def _lock_needs_review_payment(
+    *,
+    tenant: "Tenant",
+    payment: Payment,
+) -> tuple[Optional[Order], Payment, dict]:
+    """
+    Acquire row locks strictly in Order -> Payment order (or Payment only when
+    order is None) and assert the payment belongs to tenant and is NEEDS_REVIEW.
+    """
+    try:
+        locked_order, locked_payment = lock_order_then_payment(
+            payment=payment,
+            initial_order_id=payment.order_id,
+        )
+    except ValidationError as exc:
+        if "Payment order linkage changed concurrently" in str(exc):
+            raise CryptoReviewConflictError(
+                "This deposit was concurrently claimed by a student order. Please refresh and try again."
+            ) from exc
+        raise
+    if (
+        locked_payment.tenant_id != tenant.id
+        or locked_payment.provider != CRYPTO_PROVIDER
+    ):
+        raise CryptoReviewConflictError("Deposit does not belong to this workspace.")
+    if locked_payment.status != Payment.Status.NEEDS_REVIEW:
+        raise CryptoReviewConflictError(
+            f"Deposit #{locked_payment.id} is no longer awaiting review "
+            f"(current status: {locked_payment.get_status_display()})."
+        )
+    meta = dict(locked_payment.raw_metadata or {})
+    return locked_order, locked_payment, meta
+
+
+@dataclass(frozen=True)
+class CryptoReviewCapabilities:
+    review_reason: str
+    is_verified: bool
+    is_wrong_token: bool
+    can_approve_1click: bool
+    can_assign_student: bool
+    can_manual_credit_wrong_token: bool
+    can_reverify: bool
+    can_manual_override: bool
+
+
+def parse_payment_verified_at(payment: Payment) -> Optional[datetime]:
+    """Parse raw_metadata['verified_at'] as a timezone-aware datetime, if present."""
+    meta = payment.raw_metadata if isinstance(payment.raw_metadata, dict) else {}
+    return _parse_iso_datetime(meta.get("verified_at"))
+
+
+def get_crypto_review_capabilities(payment: Payment) -> CryptoReviewCapabilities:
+    """Single source of truth for NEEDS_REVIEW triage capabilities on a crypto Payment."""
+    meta = payment.raw_metadata if isinstance(payment.raw_metadata, dict) else {}
+    review_reason = str(meta.get("review_reason") or "needs_review").strip()
+    is_verified = bool(meta.get("verified_at"))
+    is_wrong_token = review_reason == ReviewReason.WRONG_TOKEN.value
+    has_positive_amount = payment.net_amount > Decimal("0.00")
+    has_student = payment.claimed_by_id is not None
+
+    return CryptoReviewCapabilities(
+        review_reason=review_reason,
+        is_verified=is_verified,
+        is_wrong_token=is_wrong_token,
+        can_approve_1click=(
+            is_verified and not is_wrong_token and has_positive_amount and has_student
+        ),
+        can_assign_student=(
+            is_verified
+            and not is_wrong_token
+            and has_positive_amount
+            and not has_student
+        ),
+        can_manual_credit_wrong_token=is_wrong_token,
+        can_reverify=(not is_verified) and bool(payment.txhash),
+        can_manual_override=not is_verified,
+    )
+
+
+def _validate_active_student(student: Optional["User"]) -> "User":
+    UserModel = get_user_model()
+    if student is None or not getattr(student, "pk", None):
+        raise ValidationError("Please select an active student.")
+    db_student = UserModel.objects.filter(
+        pk=student.pk,
+        role=UserModel.Role.STUDENT,
+        is_active=True,
+    ).first()
+    if db_student is None:
+        raise ValidationError("Selected user must be an active student.")
+    return db_student
+
+
+def _validate_positive_usd_amount(amount: object) -> Decimal:
+    if not isinstance(amount, Decimal) or amount <= Decimal("0.00"):
+        raise ValidationError("Amount must be greater than $0.00.")
+    if amount.quantize(Decimal("0.01")) != amount:
+        raise ValidationError("Amount must have at most two decimal places.")
+    return amount
+
+
+def _validate_required_note(
+    notes: object,
+    *,
+    label: str = "Notes",
+    max_length: int = 500,
+) -> str:
+    clean = str(notes or "").strip()
+    if not clean:
+        raise ValidationError(f"{label} is required.")
+    if len(clean) > max_length:
+        raise ValidationError(f"{label} must be {max_length} characters or fewer.")
+    return clean
+
+
+def _resolve_and_assign_student(
+    *,
+    locked_payment: Payment,
+    student: Optional["User"],
+    meta: dict,
+    now: datetime,
+) -> None:
+    if locked_payment.claimed_by_id is None:
+        validated_student = _validate_active_student(student)
+        locked_payment.claimed_by = validated_student
+        meta["was_unasserted"] = bool(meta.get("unasserted", True))
+        meta["unasserted"] = False
+        meta["assigned_by_teacher_at"] = now.isoformat()
+    elif student is not None and student.id != locked_payment.claimed_by_id:
+        raise CryptoReviewConflictError(
+            "This deposit is already assigned to another student."
+        )
+
+
+def _validate_verified_usdt_preconditions(
+    locked_payment: Payment,
+    *,
+    unverified_msg: str,
+) -> None:
+    caps = get_crypto_review_capabilities(locked_payment)
+    if not caps.is_verified:
+        raise ValidationError(unverified_msg)
+    if caps.is_wrong_token:
+        raise ValidationError(
+            "Wrong-token deposits require an explicit USD credit amount and note."
+        )
+    if locked_payment.net_amount <= Decimal("0.00"):
+        raise ValidationError("Verified deposit amount must be greater than $0.00.")
+
+
+def _finalize_manual_amount_credit(
+    *,
+    tenant: "Tenant",
+    payment: Payment,
+    amount: Decimal,
+    notes: str,
+    note_label: str,
+    admin_user: "User",
+    student: Optional["User"],
+    validate_precondition,
+    build_extra_meta,
+) -> Payment:
+    clean_amount = _validate_positive_usd_amount(amount)
+    clean_notes = _validate_required_note(notes, label=note_label, max_length=500)
+    if student is not None:
+        student = _validate_active_student(student)
+
+    now = timezone.now()
+    with transaction.atomic():
+        _, locked_payment, meta = _lock_needs_review_payment(
+            tenant=tenant,
+            payment=payment,
+        )
+        validate_precondition(locked_payment, meta)
+        _resolve_and_assign_student(
+            locked_payment=locked_payment,
+            student=student,
+            meta=meta,
+            now=now,
+        )
+        meta["notes"] = clean_notes
+        build_extra_meta(meta, clean_notes)
+
+        locked_payment.gross_amount = clean_amount
+        locked_payment.fee_amount = Decimal("0.00")
+        locked_payment.net_amount = clean_amount
+        locked_payment.reviewed_by = admin_user
+        locked_payment.reviewed_at = now
+        locked_payment.raw_metadata = meta
+        locked_payment.save(
+            update_fields=[
+                "claimed_by",
+                "gross_amount",
+                "fee_amount",
+                "net_amount",
+                "reviewed_by",
+                "reviewed_at",
+                "raw_metadata",
+            ]
+        )
+
+        completed = mark_payment_successful(payment=locked_payment)
+        _sync_payment_fields(payment, completed)
+        return completed
+
+
+def approve_crypto_deposit(
+    *,
+    tenant: "Tenant",
+    payment: Payment,
+    admin_user: "User",
+) -> Payment:
+    """
+    1-click approve and credit a verified NEEDS_REVIEW crypto_usdt deposit.
+    Strictly requires verified_at, non-wrong_token reason, positive net_amount,
+    and an assigned student (claimed_by).
+    """
+    with transaction.atomic():
+        _, locked_payment, _meta = _lock_needs_review_payment(
+            tenant=tenant,
+            payment=payment,
+        )
+        _validate_verified_usdt_preconditions(
+            locked_payment,
+            unverified_msg="Cannot 1-click approve a deposit without on-chain verification.",
+        )
+        if locked_payment.claimed_by_id is None:
+            raise ValidationError(
+                "Unassigned deposits require selecting a student before crediting."
+            )
+
+        locked_payment.reviewed_by = admin_user
+        locked_payment.reviewed_at = timezone.now()
+        locked_payment.save(update_fields=["reviewed_by", "reviewed_at"])
+
+        completed = mark_payment_successful(payment=locked_payment)
+        _sync_payment_fields(payment, completed)
+        return completed
+
+
+def assign_and_credit_crypto_deposit(
+    *,
+    tenant: "Tenant",
+    payment: Payment,
+    student: "User",
+    admin_user: "User",
+) -> Payment:
+    """
+    Assign an active student to an unasserted NEEDS_REVIEW crypto deposit under
+    Payment -> Wallet lock order and credit its exact verified net_amount.
+    """
+    validated_student = _validate_active_student(student)
+    now = timezone.now()
+
+    with transaction.atomic():
+        locked_order, locked_payment, meta = _lock_needs_review_payment(
+            tenant=tenant,
+            payment=payment,
+        )
+        if locked_payment.claimed_by_id is not None or locked_order is not None:
+            raise CryptoReviewConflictError(
+                "This deposit has already been assigned or linked to a student order."
+            )
+        _validate_verified_usdt_preconditions(
+            locked_payment,
+            unverified_msg="Cannot assign and credit a deposit without on-chain verification.",
+        )
+        _resolve_and_assign_student(
+            locked_payment=locked_payment,
+            student=validated_student,
+            meta=meta,
+            now=now,
+        )
+        locked_payment.reviewed_by = admin_user
+        locked_payment.reviewed_at = now
+        locked_payment.raw_metadata = meta
+        locked_payment.save(
+            update_fields=[
+                "claimed_by",
+                "reviewed_by",
+                "reviewed_at",
+                "raw_metadata",
+            ]
+        )
+
+        completed = mark_payment_successful(payment=locked_payment)
+        _sync_payment_fields(payment, completed)
+        return completed
+
+
+def manual_credit_wrong_token_deposit(
+    *,
+    tenant: "Tenant",
+    payment: Payment,
+    amount: Decimal,
+    notes: str,
+    admin_user: "User",
+    student: Optional["User"] = None,
+) -> Payment:
+    """
+    Explicitly set USD gross/net amount and mandatory audit note on a wrong_token
+    NEEDS_REVIEW deposit (optionally assigning an active student) and credit wallet.
+    """
+
+    def _validate_wrong_token(_locked_payment: Payment, meta: dict) -> None:
+        if (
+            str(meta.get("review_reason") or "").strip()
+            != ReviewReason.WRONG_TOKEN.value
+        ):
+            raise ValidationError(
+                "Manual USD credit is only available for wrong-token deposits."
+            )
+
+    def _attach_note(meta: dict, clean_notes: str) -> None:
+        meta["manual_credit_note"] = clean_notes
+
+    return _finalize_manual_amount_credit(
+        tenant=tenant,
+        payment=payment,
+        amount=amount,
+        notes=notes,
+        note_label="Audit notes",
+        admin_user=admin_user,
+        student=student,
+        validate_precondition=_validate_wrong_token,
+        build_extra_meta=_attach_note,
+    )
+
+
+def manual_override_crypto_deposit(
+    *,
+    tenant: "Tenant",
+    payment: Payment,
+    amount: Decimal,
+    notes: str,
+    admin_user: "User",
+    student: Optional["User"] = None,
+) -> Payment:
+    """
+    High-friction audited manual override for unverified (verified_at is None)
+    NEEDS_REVIEW deposits during prolonged RPC outages.
+    """
+
+    def _validate_unverified(_locked_payment: Payment, meta: dict) -> None:
+        if meta.get("verified_at"):
+            raise ValidationError(
+                "On-chain verification has already completed; use standard approval instead."
+            )
+
+    def _attach_override(meta: dict, clean_notes: str) -> None:
+        meta["override_reason"] = clean_notes
+        meta["rpc_bypass_override"] = True
+
+    return _finalize_manual_amount_credit(
+        tenant=tenant,
+        payment=payment,
+        amount=amount,
+        notes=notes,
+        note_label="RPC-bypass justification note",
+        admin_user=admin_user,
+        student=student,
+        validate_precondition=_validate_unverified,
+        build_extra_meta=_attach_override,
+    )
+
+
+def _apply_reverified_matched_usdt(
+    *,
+    locked_payment: Payment,
+    locked_order: Optional[Order],
+    result: ReceiptVerificationResult,
+    base_meta: dict,
+    dust_threshold: Decimal,
+) -> Payment:
+    transfer = result.transfers[0]
+    amount_usd = transfer.amount_usd
+    if amount_usd is None or amount_usd < dust_threshold:
+        extra = dict(base_meta)
+        extra.update(transfer.raw_metadata)
+        extra["amount_usd"] = str(amount_usd) if amount_usd is not None else "0.00"
+        return _mark_payment_failed_with_reason(
+            locked_payment=locked_payment,
+            failure_reason=FailureReason.BELOW_DUST_THRESHOLD,
+            extra_meta=extra,
+        )
+
+    if _is_historical_transaction(
+        tenant=locked_payment.tenant,
+        order=locked_order,
+        block_time=result.block_time,
+    ):
+        extra = dict(base_meta)
+        extra.update(transfer.raw_metadata)
+        return _mark_payment_failed_with_reason(
+            locked_payment=locked_payment,
+            failure_reason=FailureReason.HISTORICAL_TRANSACTION,
+            extra_meta=extra,
+        )
+
+    student = (
+        locked_order.student
+        if locked_order is not None
+        else resolve_payment_student(locked_payment)
+    )
+    review_reason = _evaluate_matched_usdt_review_reason(
+        tenant=locked_payment.tenant,
+        student=student,
+        order=locked_order,
+        amount_usd=amount_usd,
+        block_time=result.block_time,
+        to_address=transfer.to_address,
+        exclude_payment_id=locked_payment.id,
+    )
+
+    meta = dict(locked_payment.raw_metadata or {})
+    meta.update(
+        _build_transfer_metadata(
+            tenant=locked_payment.tenant,
+            transfer=transfer,
+            base_meta=base_meta,
+            review_reason=review_reason,
+        )
+    )
+    if review_reason is None:
+        meta["review_reason"] = ReviewReason.VERIFIED_ON_CHAIN.value
+
+    locked_payment.external_id = (
+        f"bsc_usdt:{locked_payment.txhash}:{transfer.log_index}"
+    )
+    locked_payment.log_index = transfer.log_index
+    locked_payment.gross_amount = amount_usd
+    locked_payment.fee_amount = Decimal("0.00")
+    locked_payment.net_amount = amount_usd
+    locked_payment.status = Payment.Status.NEEDS_REVIEW
+    locked_payment.raw_metadata = meta
+    locked_payment.save(
+        update_fields=[
+            "external_id",
+            "log_index",
+            "gross_amount",
+            "fee_amount",
+            "net_amount",
+            "status",
+            "raw_metadata",
+        ]
+    )
+    return locked_payment
+
+
+def reverify_pending_crypto_deposit(
+    *,
+    tenant: "Tenant",
+    payment: Payment,
+    admin_user: "User",
+    verifier: Optional[BscTransferVerifier] = None,
+) -> VerificationRoutingResult:
+    """
+    Run a fresh 2-of-2 BSC RPC check OUTSIDE any database lock for an unverified
+    NEEDS_REVIEW payment, then acquire Order -> Payment lock, re-assert
+    NEEDS_REVIEW & verified_at is None, and update amounts/status accordingly.
+    """
+    current = Payment.objects.select_related("tenant", "order", "claimed_by").get(
+        pk=payment.pk
+    )
+    if current.tenant_id != tenant.id or current.provider != CRYPTO_PROVIDER:
+        raise CryptoReviewConflictError("Deposit does not belong to this workspace.")
+    if current.status != Payment.Status.NEEDS_REVIEW:
+        raise CryptoReviewConflictError(
+            f"Deposit #{current.id} is no longer awaiting review."
+        )
+    if (current.raw_metadata or {}).get("verified_at"):
+        raise CryptoReviewConflictError("Deposit has already been verified on-chain.")
+    if not current.txhash:
+        raise ValidationError("Payment has no transaction hash to verify.")
+
+    recipient_addresses = _collect_tenant_recipient_addresses(
+        tenant=current.tenant,
+        order=current.order,
+    )
+    active_verifier = verifier if verifier is not None else BscTransferVerifier()
+    result = active_verifier.verify_transaction(
+        txhash=current.txhash,
+        recipient_addresses=recipient_addresses,
+    )
+
+    if result.outcome in _TRANSIENT_RECEIPT_OUTCOMES:
+        return VerificationRoutingResult(
+            payment=current,
+            outcome=result.outcome,
+            resolved=False,
+        )
+
+    now = timezone.now()
+    base_meta = _build_receipt_metadata(result, now)
+    dust_threshold = Decimal(str(getattr(settings, "DUST_THRESHOLD", Decimal("1.00"))))
+
+    with transaction.atomic():
+        locked_order, locked_payment, meta = _lock_needs_review_payment(
+            tenant=tenant,
+            payment=current,
+        )
+        if meta.get("verified_at"):
+            raise CryptoReviewConflictError(
+                "Deposit has already been verified on-chain."
+            )
+
+        created_payments: tuple[Payment, ...] = ()
+        if result.outcome in (ReceiptOutcome.REVERTED, ReceiptOutcome.WRONG_RECIPIENT):
+            failure_reason = (
+                FailureReason.REVERTED_ON_CHAIN
+                if result.outcome == ReceiptOutcome.REVERTED
+                else FailureReason.WRONG_RECIPIENT
+            )
+            _mark_payment_failed_with_reason(
+                locked_payment=locked_payment,
+                failure_reason=failure_reason,
+                extra_meta=base_meta,
+            )
+        elif result.outcome in (ReceiptOutcome.NATIVE_BNB, ReceiptOutcome.WRONG_TOKEN):
+            _route_wrong_token_payment(
+                locked_payment=locked_payment,
+                result=result,
+                base_meta=base_meta,
+            )
+        elif result.outcome == ReceiptOutcome.MULTIPLE_USDT_LOGS:
+            locked_payment, created_payments = _route_multiple_usdt_logs(
+                locked_payment=locked_payment,
+                locked_order=locked_order,
+                result=result,
+                base_meta=base_meta,
+                dust_threshold=dust_threshold,
+            )
+        elif result.outcome == ReceiptOutcome.MATCHED_USDT:
+            locked_payment = _apply_reverified_matched_usdt(
+                locked_payment=locked_payment,
+                locked_order=locked_order,
+                result=result,
+                base_meta=base_meta,
+                dust_threshold=dust_threshold,
+            )
+        else:
+            return VerificationRoutingResult(
+                payment=locked_payment,
+                outcome=result.outcome,
+                resolved=False,
+            )
+
+        locked_payment.reviewed_by = admin_user
+        locked_payment.reviewed_at = now
+        locked_payment.save(update_fields=["reviewed_by", "reviewed_at"])
+        _sync_payment_fields(payment, locked_payment)
+
+        return VerificationRoutingResult(
+            payment=locked_payment,
+            outcome=result.outcome,
+            resolved=True,
+            created_payments=created_payments,
+        )
+
+
+def reject_crypto_deposit(
+    *,
+    tenant: "Tenant",
+    payment: Payment,
+    reason: str,
+    admin_user: "User",
+) -> Payment:
+    """
+    Permanently reject a NEEDS_REVIEW crypto_usdt deposit with a mandatory reason
+    (<= 200 chars), preserving anti-replay while keeping any unexpired PENDING
+    Order open for a different TXID, and notify the student on commit.
+    """
+    clean_reason = _validate_required_note(
+        reason,
+        label="Rejection reason",
+        max_length=200,
+    )
+    now = timezone.now()
+
+    with transaction.atomic():
+        _, locked_payment, meta = _lock_needs_review_payment(
+            tenant=tenant,
+            payment=payment,
+        )
+        meta["rejection_reason"] = clean_reason
+        meta["rejected_at"] = now.isoformat()
+
+        locked_payment.status = Payment.Status.REJECTED
+        locked_payment.reviewed_by = admin_user
+        locked_payment.reviewed_at = now
+        locked_payment.raw_metadata = meta
+        locked_payment.save(
+            update_fields=["status", "reviewed_by", "reviewed_at", "raw_metadata"]
+        )
+
+        schedule_topup_rejected_notification(
+            payment=locked_payment,
+            reason=clean_reason,
+        )
+        _sync_payment_fields(payment, locked_payment)
+        return locked_payment
 
 
 def __getattr__(name: str) -> object:

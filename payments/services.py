@@ -920,6 +920,16 @@ def schedule_topup_rejected_notification(
 
     import payments.tasks as payment_tasks
 
+    schedule_payment_topup_status_updated(
+        payment=payment,
+        student_id=student.id,
+        message=(
+            f"Your deposit review was rejected: {resolved_reason}"
+            if resolved_reason
+            else "Your deposit review was rejected."
+        ),
+    )
+
     transaction.on_commit(
         lambda pid=payment.id, r=resolved_reason: payment_tasks.safe_send_topup_rejected_email(
             pid, r
