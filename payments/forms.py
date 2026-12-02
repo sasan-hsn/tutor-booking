@@ -415,3 +415,122 @@ class StudentRefundRequestForm(forms.Form):
 
     def clean_notes(self) -> str:
         return (self.cleaned_data.get("notes") or "").strip()
+
+
+def _active_students_queryset():
+    return User.objects.filter(
+        role=User.Role.STUDENT,
+        is_active=True,
+    ).order_by("first_name", "last_name", "username")
+
+
+class AssignCryptoDepositForm(forms.Form):
+    """Validates selecting an active student for an unasserted crypto deposit."""
+
+    student = StudentChoiceField(
+        queryset=User.objects.none(),
+        empty_label="Select a student...",
+        widget=forms.Select(
+            attrs={
+                "class": "form-select",
+                "id": "assignCryptoStudent",
+                "required": True,
+            }
+        ),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["student"].queryset = _active_students_queryset()
+
+
+class ManualCryptoCreditForm(forms.Form):
+    """
+    Validates explicit USD amount and mandatory audit/override note for
+    wrong_token manual credits and rpc_verification_pending manual overrides.
+    """
+
+    student = StudentChoiceField(
+        queryset=User.objects.none(),
+        empty_label="Select a student...",
+        required=False,
+        widget=forms.Select(
+            attrs={
+                "class": "form-select",
+                "id": "manualCryptoCreditStudent",
+            }
+        ),
+    )
+    amount = forms.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        widget=forms.NumberInput(
+            attrs={
+                "class": "form-control",
+                "id": "manualCryptoCreditAmount",
+                "step": "0.01",
+                "min": "0.01",
+                "placeholder": "0.00",
+                "required": True,
+            }
+        ),
+    )
+    notes = forms.CharField(
+        max_length=500,
+        required=True,
+        label="Audit Notes",
+        widget=forms.Textarea(
+            attrs={
+                "class": "form-control",
+                "id": "manualCryptoCreditNotes",
+                "rows": 3,
+                "maxlength": 500,
+                "placeholder": "Document verification evidence or conversion basis...",
+                "required": True,
+            }
+        ),
+    )
+
+    def __init__(self, *args, require_student: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.require_student = require_student
+        self.fields["student"].queryset = _active_students_queryset()
+        self.fields["student"].required = require_student
+
+    def clean_amount(self) -> Decimal:
+        amount = self.cleaned_data["amount"]
+        if amount <= Decimal("0.00"):
+            raise ValidationError("Amount must be greater than $0.00.")
+        return amount
+
+    def clean_notes(self) -> str:
+        notes = (self.cleaned_data.get("notes") or "").strip()
+        if not notes:
+            raise ValidationError("Audit justification notes are required.")
+        return notes
+
+
+class RejectCryptoDepositForm(forms.Form):
+    """Validates mandatory rejection reason when permanently rejecting a crypto deposit."""
+
+    reason = forms.CharField(
+        max_length=200,
+        required=True,
+        label="Rejection Reason",
+        widget=forms.Textarea(
+            attrs={
+                "class": "form-control",
+                "id": "rejectCryptoReason",
+                "rows": 3,
+                "maxlength": 200,
+                "placeholder": "Explain why this deposit is being rejected...",
+                "required": True,
+            }
+        ),
+    )
+
+    def clean_reason(self) -> str:
+        reason = (self.cleaned_data.get("reason") or "").strip()
+        if not reason:
+            raise ValidationError("Rejection reason is required.")
+        return reason

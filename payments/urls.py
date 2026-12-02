@@ -37,4 +37,34 @@ urlpatterns = [
         views.receiving_address_update,
         name="receiving_address_update",
     ),
+    path(
+        "crypto-review/<int:payment_id>/approve/",
+        views.crypto_review_approve,
+        name="crypto_review_approve",
+    ),
+    path(
+        "crypto-review/<int:payment_id>/assign/",
+        views.crypto_review_assign,
+        name="crypto_review_assign",
+    ),
+    path(
+        "crypto-review/<int:payment_id>/manual-credit/",
+        views.crypto_review_manual_credit,
+        name="crypto_review_manual_credit",
+    ),
+    path(
+        "crypto-review/<int:payment_id>/reverify/",
+        views.crypto_review_reverify,
+        name="crypto_review_reverify",
+    ),
+    path(
+        "crypto-review/<int:payment_id>/override/",
+        views.crypto_review_override,
+        name="crypto_review_override",
+    ),
+    path(
+        "crypto-review/<int:payment_id>/reject/",
+        views.crypto_review_reject,
+        name="crypto_review_reject",
+    ),
 ]

@@ -890,4 +890,133 @@ describe('Notifications Client Module', () => {
 
         client.disconnect();
     });
+
+    test('WebSocket deduplicates toast across wallet_balance_updated and topup_credited notification regardless of order', () => {
+        const navbarWalletAmount = new MockElement('span', 'navbarWalletAmount');
+        navbarWalletAmount.textContent = '$10.00';
+        const walletAvailableBalanceValue = new MockElement('div', 'walletAvailableBalanceValue');
+        walletAvailableBalanceValue.textContent = '$10.00';
+
+        const origGetById = global.document.getElementById.bind(global.document);
+        global.document.getElementById = (id) => {
+            if (id === 'navbarWalletAmount') return navbarWalletAmount;
+            if (id === 'walletAvailableBalanceValue') return walletAvailableBalanceValue;
+            return origGetById(id);
+        };
+
+        // Order A: wallet_balance_updated arrives first, then notification_message (topup_credited)
+        const clientA = notifications.initNotifications({
+            autoConnectWs: true,
+            WebSocketClass: MockWebSocket,
+        });
+        const wsA = MockWebSocket.instances[0];
+        wsA.simulateOpen();
+
+        wsA.simulateMessage({
+            type: 'wallet_balance_updated',
+            entry_type: 'CREDIT',
+            amount: '15.00',
+            currency: 'USD',
+            available_balance: '25.00',
+            reserved_balance: '0.00',
+            settled_balance: '25.00',
+            level: 'success',
+            title: 'Deposit Credited',
+            message: '+$15.00 USD has been credited to your wallet.',
+            action_url: '/wallet/',
+        });
+        wsA.simulateMessage({
+            type: 'notification_message',
+            id: 501,
+            event_type: 'topup_credited',
+            level: 'success',
+            title: 'Wallet Deposit Credited',
+            message: '+$15.00 USD from your BEP-20 USDT deposit has been credited to your wallet.',
+            action_url: '/wallet/',
+            unread_count: 1,
+        });
+
+        assert.strictEqual(navbarWalletAmount.textContent, '$25.00');
+        assert.strictEqual(walletAvailableBalanceValue.textContent, '$25.00');
+        assert.strictEqual(toastContainer.children.length, 1);
+        assert.strictEqual(toastContainer.children[0].innerHTML.includes('Wallet Deposit Credited'), true);
+        clientA.disconnect();
+
+        // Order B: notification_message (topup_credited) arrives first, then wallet_balance_updated
+        toastContainer.children = [];
+        const clientB = notifications.initNotifications({
+            autoConnectWs: true,
+            WebSocketClass: MockWebSocket,
+        });
+        const wsB = MockWebSocket.instances[1];
+        wsB.simulateOpen();
+
+        wsB.simulateMessage({
+            type: 'notification_message',
+            id: 502,
+            event_type: 'topup_credited',
+            level: 'success',
+            title: 'Wallet Deposit Credited',
+            message: '+$15.00 USD from your BEP-20 USDT deposit has been credited to your wallet.',
+            action_url: '/wallet/',
+            unread_count: 2,
+        });
+        wsB.simulateMessage({
+            type: 'wallet_balance_updated',
+            entry_type: 'CREDIT',
+            amount: '15.00',
+            currency: 'USD',
+            available_balance: '40.00',
+            reserved_balance: '0.00',
+            settled_balance: '40.00',
+            level: 'success',
+            title: 'Deposit Credited',
+            message: '+$15.00 USD has been credited to your wallet.',
+            action_url: '/wallet/',
+        });
+
+        assert.strictEqual(navbarWalletAmount.textContent, '$40.00');
+        assert.strictEqual(walletAvailableBalanceValue.textContent, '$40.00');
+        assert.strictEqual(toastContainer.children.length, 1);
+        assert.strictEqual(toastContainer.children[0].innerHTML.includes('Wallet Deposit Credited'), true);
+        clientB.disconnect();
+    });
+
+    test('WebSocket shows single toast for topup_rejected notification paired with topup_status_updated', () => {
+        let dispatchedTopupEvent = null;
+        global.document.addEventListener('tutor:topup:updated', (e) => {
+            dispatchedTopupEvent = e;
+        });
+
+        const client = notifications.initNotifications({
+            autoConnectWs: true,
+            WebSocketClass: MockWebSocket,
+        });
+        const ws = MockWebSocket.instances[0];
+        ws.simulateOpen();
+
+        ws.simulateMessage({
+            type: 'notification_message',
+            id: 601,
+            event_type: 'topup_rejected',
+            level: 'warning',
+            title: 'Deposit Review Rejected',
+            message: 'Your BEP-20 USDT deposit review could not be approved. Reason: Refunded off-platform',
+            action_url: '/wallet/',
+            unread_count: 1,
+        });
+        ws.simulateMessage({
+            type: 'topup_status_updated',
+            payment_id: 22,
+            order_id: 12,
+            status: 'REJECTED',
+            message: 'Your deposit review was rejected: Refunded off-platform',
+        });
+
+        assert.strictEqual(toastContainer.children.length, 1);
+        assert.strictEqual(toastContainer.children[0].innerHTML.includes('Deposit Review Rejected'), true);
+        assert.notStrictEqual(dispatchedTopupEvent, null);
+        assert.strictEqual(dispatchedTopupEvent.detail.status, 'REJECTED');
+        client.disconnect();
+    });
 });

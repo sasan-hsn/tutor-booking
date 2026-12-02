@@ -24,6 +24,15 @@ class MockClassList {
     contains(name) {
         return this.classes.has(name);
     }
+    toggle(name, force) {
+        const shouldAdd = typeof force === 'boolean' ? force : !this.classes.has(name);
+        if (shouldAdd) {
+            this.classes.add(name);
+        } else {
+            this.classes.delete(name);
+        }
+        return shouldAdd;
+    }
 }
 
 class MockEl {
@@ -744,5 +753,178 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(elements.manualTopupAmount.value, '55.00');
         assert.strictEqual(elements.manualTopupReference.value, '0xverifiedclaimtx');
         assert.strictEqual(elements.manualTopupNotes.value, 'Top-up claim for Order #99');
+    });
+
+    test('clicking Approve & Credit or Re-verify On-Chain posts and updates crypto review DOM', async () => {
+        elements.financeCryptoReviewContainer = new MockEl('DIV', 'financeCryptoReviewContainer');
+        const approveBtn = new MockEl('BUTTON');
+        approveBtn.dataset = {
+            actionUrl: '/dashboard/finance/crypto-review/12/approve/',
+            paymentId: '12',
+        };
+        const reverifyBtn = new MockEl('BUTTON');
+        reverifyBtn.dataset = {
+            actionUrl: '/dashboard/finance/crypto-review/13/reverify/',
+            paymentId: '13',
+        };
+
+        const calls = [];
+        global.fetch = async (url) => {
+            calls.push(url);
+            if (url.includes('/approve/')) {
+                return {
+                    ok: true,
+                    json: async () => ({
+                        success: true,
+                        message: 'Approved and credited $20.00 USD.',
+                        overview_html: '<div>Updated Overview</div>',
+                        crypto_review_html: '<div>Updated Crypto Queue</div>',
+                        ledger_html: '<div>Updated Ledger</div>',
+                    }),
+                };
+            }
+            return {
+                ok: false,
+                json: async () => ({
+                    success: false,
+                    error: 'BSC RPC nodes could not complete 2-of-2 verification yet.',
+                }),
+            };
+        };
+
+        initTeacherFinance(mockDoc);
+
+        await elements.financeCryptoReviewContainer.listeners.click[0]({
+            target: {
+                closest: (sel) => (sel === '.btn-crypto-approve' ? approveBtn : null),
+            },
+        });
+
+        assert.deepStrictEqual(calls, ['/dashboard/finance/crypto-review/12/approve/']);
+        assert.strictEqual(elements.financeOverviewContainer.innerHTML, '<div>Updated Overview</div>');
+        assert.strictEqual(elements.financeCryptoReviewContainer.innerHTML, '<div>Updated Crypto Queue</div>');
+        assert.strictEqual(elements.financeLedgerContainer.innerHTML, '<div>Updated Ledger</div>');
+        assert.strictEqual(elements.notificationToastContainer.children.length, 1);
+
+        await elements.financeCryptoReviewContainer.listeners.click[0]({
+            target: {
+                closest: (sel) => (sel === '.btn-crypto-reverify' ? reverifyBtn : null),
+            },
+        });
+        assert.strictEqual(calls.length, 2);
+        assert.strictEqual(elements.notificationToastContainer.children.length, 2);
+    });
+
+    test('Assign Student, Manual Credit / Override, and Reject modals configure and submit cleanly', async () => {
+        elements.financeCryptoReviewContainer = new MockEl('DIV', 'financeCryptoReviewContainer');
+        elements.assignCryptoModal = new MockEl('DIV', 'assignCryptoModal');
+        elements.assignCryptoForm = new MockEl('FORM', 'assignCryptoForm');
+        elements.assignCryptoSummary = new MockEl('P', 'assignCryptoSummary');
+        elements.assignCryptoStudent = new MockEl('SELECT', 'assignCryptoStudent');
+        elements.assignCryptoErrorAlert = new MockEl('DIV', 'assignCryptoErrorAlert');
+        elements.assignCryptoErrorAlert.classList.add('d-none');
+        elements.assignCryptoSubmitBtn = new MockEl('BUTTON', 'assignCryptoSubmitBtn');
+
+        elements.manualCryptoCreditModal = new MockEl('DIV', 'manualCryptoCreditModal');
+        elements.manualCryptoCreditModalLabel = new MockEl('H5', 'manualCryptoCreditModalLabel');
+        elements.manualCryptoCreditForm = new MockEl('FORM', 'manualCryptoCreditForm');
+        elements.manualCryptoCreditSummary = new MockEl('P', 'manualCryptoCreditSummary');
+        elements.manualCryptoCreditWarning = new MockEl('DIV', 'manualCryptoCreditWarning');
+        elements.manualCryptoCreditWarning.classList.add('d-none');
+        elements.manualCryptoCreditStudentGroup = new MockEl('DIV', 'manualCryptoCreditStudentGroup');
+        elements.manualCryptoCreditStudent = new MockEl('SELECT', 'manualCryptoCreditStudent');
+        elements.manualCryptoCreditAmount = new MockEl('INPUT', 'manualCryptoCreditAmount');
+        elements.manualCryptoCreditNotes = new MockEl('TEXTAREA', 'manualCryptoCreditNotes');
+        elements.manualCryptoCreditNotesLabel = new MockEl('LABEL', 'manualCryptoCreditNotesLabel');
+        elements.manualCryptoCreditErrorAlert = new MockEl('DIV', 'manualCryptoCreditErrorAlert');
+        elements.manualCryptoCreditErrorAlert.classList.add('d-none');
+        elements.manualCryptoCreditSubmitBtn = new MockEl('BUTTON', 'manualCryptoCreditSubmitBtn');
+
+        elements.rejectCryptoModal = new MockEl('DIV', 'rejectCryptoModal');
+        elements.rejectCryptoForm = new MockEl('FORM', 'rejectCryptoForm');
+        elements.rejectCryptoSummary = new MockEl('P', 'rejectCryptoSummary');
+        elements.rejectCryptoReason = new MockEl('TEXTAREA', 'rejectCryptoReason');
+        elements.rejectCryptoErrorAlert = new MockEl('DIV', 'rejectCryptoErrorAlert');
+        elements.rejectCryptoErrorAlert.classList.add('d-none');
+        elements.rejectCryptoSubmitBtn = new MockEl('BUTTON', 'rejectCryptoSubmitBtn');
+
+        global.FormData = function () { return {}; };
+        global.fetch = async (url) => {
+            if (url.includes('/reject/')) {
+                return {
+                    ok: false,
+                    json: async () => ({ success: false, error: 'Rejection reason is required.' }),
+                };
+            }
+            return {
+                ok: true,
+                json: async () => ({
+                    success: true,
+                    message: 'Credited successfully.',
+                    crypto_review_html: '<div>Empty Queue</div>',
+                    overview_html: '<div>New Overview</div>',
+                    ledger_html: '<div>New Ledger</div>',
+                }),
+            };
+        };
+
+        initTeacherFinance(mockDoc);
+
+        // 1. Assign Student modal
+        const assignBtn = new MockEl('BUTTON');
+        assignBtn.dataset = {
+            actionUrl: '/dashboard/finance/crypto-review/21/assign/',
+            paymentId: '21',
+            amount: '30.00',
+        };
+        elements.financeCryptoReviewContainer.dispatchEvent({
+            type: 'click',
+            target: { closest: (sel) => (sel === '.btn-crypto-assign' ? assignBtn : null) },
+        });
+        assert.strictEqual(modalShown, true);
+        assert.strictEqual(elements.assignCryptoForm.action, '/dashboard/finance/crypto-review/21/assign/');
+        await elements.assignCryptoForm.listeners.submit[0]({ preventDefault: () => {} });
+        assert.strictEqual(modalHidden, true);
+        assert.strictEqual(elements.financeCryptoReviewContainer.innerHTML, '<div>Empty Queue</div>');
+
+        // 2. Manual Override modal (unassigned + warning shown)
+        modalShown = false;
+        modalHidden = false;
+        const overrideBtn = new MockEl('BUTTON');
+        overrideBtn.dataset = {
+            actionUrl: '/dashboard/finance/crypto-review/22/override/',
+            paymentId: '22',
+            studentName: 'Unassigned / Unasserted',
+            hasStudent: 'false',
+        };
+        elements.financeCryptoReviewContainer.dispatchEvent({
+            type: 'click',
+            target: { closest: (sel) => (sel === '.btn-crypto-override' ? overrideBtn : null) },
+        });
+        assert.strictEqual(modalShown, true);
+        assert.strictEqual(elements.manualCryptoCreditWarning.classList.contains('d-none'), false);
+        assert.strictEqual(elements.manualCryptoCreditStudentGroup.classList.contains('d-none'), false);
+        assert.strictEqual(elements.manualCryptoCreditStudent.required, true);
+        await elements.manualCryptoCreditForm.listeners.submit[0]({ preventDefault: () => {} });
+        assert.strictEqual(modalHidden, true);
+
+        // 3. Reject modal displays inline error on 400 without closing
+        modalShown = false;
+        modalHidden = false;
+        const rejectBtn = new MockEl('BUTTON');
+        rejectBtn.dataset = {
+            actionUrl: '/dashboard/finance/crypto-review/23/reject/',
+            paymentId: '23',
+            studentName: 'Alice Crypto',
+        };
+        elements.financeCryptoReviewContainer.dispatchEvent({
+            type: 'click',
+            target: { closest: (sel) => (sel === '.btn-crypto-reject' ? rejectBtn : null) },
+        });
+        assert.strictEqual(modalShown, true);
+        await elements.rejectCryptoForm.listeners.submit[0]({ preventDefault: () => {} });
+        assert.strictEqual(modalHidden, false);
+        assert.strictEqual(elements.rejectCryptoErrorAlert.textContent, 'Rejection reason is required.');
+        assert.strictEqual(elements.rejectCryptoErrorAlert.classList.contains('d-none'), false);
     });
 });

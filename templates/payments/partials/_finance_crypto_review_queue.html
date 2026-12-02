@@ -1,0 +1,170 @@
+{% if rpc_outage_advisory %}
+<div class="alert alert-warning d-flex align-items-start gap-2 mb-3" id="cryptoRpcOutageBanner" role="alert">
+    <i class="bi bi-exclamation-triangle-fill fs-5 mt-1"></i>
+    <div>
+        <div class="fw-semibold">BSC RPC Outage / Sync Lag Advisory</div>
+        <div class="small mb-0">
+            {% if rpc_outage_advisory.is_failing %}
+            Block sweeper has recorded {{ rpc_outage_advisory.consecutive_failures }} consecutive RPC failures.
+            {% endif %}
+            {% if rpc_outage_advisory.is_lagging %}
+            Last finalized block scanned was {{ rpc_outage_advisory.lag_minutes }} minute{{ rpc_outage_advisory.lag_minutes|pluralize }} ago.
+            {% endif %}
+            Automated verification may be delayed; use <strong>Re-verify On-Chain</strong> once nodes recover or audited <strong>Manual Override &amp; Credit</strong> if urgently confirmed on BscScan.
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% if crypto_review_queue or crypto_ingestion_enabled or rpc_outage_advisory %}
+<div id="financeCryptoReviewSection">
+    <div class="d-flex align-items-center justify-content-between mb-3">
+        <div class="d-flex align-items-center gap-2">
+            <h4 class="mb-0">Crypto Deposit Review Queue</h4>
+            <span class="badge bg-secondary-subtle text-dark">{{ crypto_review_queue_count }}</span>
+        </div>
+    </div>
+
+    {% if crypto_review_queue %}
+    <div class="table-responsive">
+        <table class="student-roster-table">
+            <thead>
+                <tr>
+                    <th>Student &amp; Order</th>
+                    <th>Verified Amount</th>
+                    <th>Review Reason &amp; Status</th>
+                    <th>Transaction (BscScan)</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in crypto_review_queue %}
+                <tr class="finance-crypto-review-row" data-crypto-payment-id="{{ item.id }}">
+                    <td>
+                        <div class="fw-semibold">{{ item.student_display_name }}</div>
+                        {% if item.student_email %}
+                        <div class="small text-muted">{{ item.student_email }}</div>
+                        {% endif %}
+                        <div class="small text-muted">{{ item.order_reference }}</div>
+                    </td>
+                    <td class="text-nowrap">
+                        {% if item.is_wrong_token %}
+                        <div class="fw-semibold text-warning-emphasis">
+                            {{ item.token_symbol|default:"Non-USDT Token" }}
+                        </div>
+                        {% if item.raw_amount_display %}
+                        <div class="small text-muted font-monospace" title="{{ item.raw_amount_display }}">
+                            Raw: {{ item.raw_amount_display|truncatechars:18 }}
+                        </div>
+                        {% endif %}
+                        {% else %}
+                        <div class="fw-semibold">${{ item.net_amount|floatformat:2 }} {{ item.currency }}</div>
+                        {% endif %}
+                        {% if item.local_created_at %}
+                        <div class="small text-muted">{{ item.local_created_at|date:"M d, Y H:i" }}</div>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <div class="d-flex flex-column align-items-start gap-1">
+                            <span class="badge finance-crypto-reason-badge">{{ item.review_reason_label }}</span>
+                            {% if item.is_verified %}
+                            <span class="badge finance-crypto-verified-badge">
+                                <i class="bi bi-shield-check me-1"></i>{% if item.local_verified_at %}Verified {{ item.local_verified_at|date:"M d, Y H:i" }}{% else %}Verified On-Chain{% endif %}
+                            </span>
+                            {% else %}
+                            <span class="badge finance-crypto-unverified-badge">
+                                <i class="bi bi-hourglass-split me-1"></i>Verification Pending
+                            </span>
+                            {% endif %}
+                        </div>
+                    </td>
+                    <td>
+                        {% if item.txhash %}
+                        <div class="d-inline-flex align-items-center gap-1">
+                            <a href="{{ item.bscscan_url }}"
+                                target="_blank" rel="noopener noreferrer"
+                                class="small font-monospace text-decoration-none finance-ledger-ref d-inline-block text-truncate"
+                                title="{{ item.txhash }}">
+                                {{ item.txhash }}
+                                <i class="bi bi-box-arrow-up-right ms-1"></i>
+                            </a>
+                            <button type="button"
+                                class="btn btn-link btn-sm p-0 text-muted finance-copy-btn"
+                                data-copy-text="{{ item.txhash }}"
+                                title="Copy transaction hash"
+                                aria-label="Copy transaction hash {{ item.txhash }}">
+                                <i class="bi bi-clipboard"></i>
+                            </button>
+                        </div>
+                        {% else %}
+                        <span class="text-muted">—</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <div class="finance-payout-actions">
+                            {% if item.can_approve_1click %}
+                            <button type="button"
+                                class="btn finance-payout-action-btn finance-payout-btn-complete btn-crypto-approve"
+                                data-action-url="{% url 'payments:crypto_review_approve' item.id %}"
+                                data-payment-id="{{ item.id }}">
+                                <i class="bi bi-check2-circle"></i>Approve &amp; Credit
+                            </button>
+                            {% elif item.can_assign_student %}
+                            <button type="button"
+                                class="btn finance-payout-action-btn finance-payout-btn-complete btn-crypto-assign"
+                                data-action-url="{% url 'payments:crypto_review_assign' item.id %}"
+                                data-payment-id="{{ item.id }}"
+                                data-amount="{{ item.net_amount|floatformat:2 }}">
+                                <i class="bi bi-person-check"></i>Assign Student &amp; Credit
+                            </button>
+                            {% elif item.can_manual_credit_wrong_token %}
+                            <button type="button"
+                                class="btn finance-payout-action-btn finance-payout-btn-complete btn-crypto-manual-credit"
+                                data-action-url="{% url 'payments:crypto_review_manual_credit' item.id %}"
+                                data-payment-id="{{ item.id }}"
+                                data-student-name="{{ item.student_display_name }}"
+                                data-has-student="{% if item.has_assigned_student %}true{% else %}false{% endif %}"
+                                data-token-symbol="{{ item.token_symbol|default:'Non-USDT' }}">
+                                <i class="bi bi-currency-dollar"></i>Manual USD Credit
+                            </button>
+                            {% else %}
+                            {% if item.can_reverify %}
+                            <button type="button"
+                                class="btn finance-payout-action-btn finance-payout-btn-process btn-crypto-reverify"
+                                data-action-url="{% url 'payments:crypto_review_reverify' item.id %}"
+                                data-payment-id="{{ item.id }}">
+                                <i class="bi bi-arrow-repeat"></i>Re-verify On-Chain
+                            </button>
+                            {% endif %}
+                            {% if item.can_manual_override %}
+                            <button type="button"
+                                class="btn finance-payout-action-btn finance-crypto-btn-override btn-crypto-override"
+                                data-action-url="{% url 'payments:crypto_review_override' item.id %}"
+                                data-payment-id="{{ item.id }}"
+                                data-student-name="{{ item.student_display_name }}"
+                                data-has-student="{% if item.has_assigned_student %}true{% else %}false{% endif %}">
+                                <i class="bi bi-shield-exclamation"></i>Manual Override &amp; Credit
+                            </button>
+                            {% endif %}
+                            {% endif %}
+                            <button type="button"
+                                class="btn finance-payout-action-btn finance-payout-btn-reject btn-crypto-reject"
+                                data-action-url="{% url 'payments:crypto_review_reject' item.id %}"
+                                data-payment-id="{{ item.id }}"
+                                data-student-name="{{ item.student_display_name }}">
+                                <i class="bi bi-x-circle"></i>Reject
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p class="mb-0">No crypto deposits awaiting review.</p>
+    </div>
+    {% endif %}
+</div>
+{% endif %}

@@ -33,3 +33,9 @@ class TopupOrderConflictError(ValidationError):
     """Raised when a top-up order cannot be claimed in its current state (HTTP 409)."""
 
     status_code: int = 409
+
+
+class CryptoReviewConflictError(ValidationError):
+    """Raised when a crypto deposit review action conflicts with current payment state (HTTP 409)."""
+
+    status_code: int = 409

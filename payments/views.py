@@ -25,22 +25,43 @@ from accounts.models import Tenant
 from booking.models import Booking
 from booking.services import DisputeConflictError, resolve_dispute
 from payments.exceptions import (
+    CryptoReviewConflictError,
     PayoutConflictError,
     PayoutInsufficientBalanceError,
     TopupOrderConflictError,
 )
 from payments.forms import (
     DUPLICATE_REFERENCE_ERROR,
+    AssignCryptoDepositForm,
     CompletePayoutForm,
+    ManualCryptoCreditForm,
     ManualTopUpForm,
     ReceivingAddressForm,
+    RejectCryptoDepositForm,
     RejectPayoutForm,
     ResolveDisputeForm,
     StudentRefundRequestForm,
     StudentTopUpClaimForm,
     StudentTopUpInitiateForm,
 )
-from payments.models import Order, Payment, PaymentAddress, Payout
+from payments.models import (
+    BlockchainScanState,
+    Order,
+    Payment,
+    PaymentAddress,
+    Payout,
+)
+from payments.providers.crypto_usdt import (
+    ReviewReason,
+    approve_crypto_deposit,
+    assign_and_credit_crypto_deposit,
+    get_crypto_review_capabilities,
+    manual_credit_wrong_token_deposit,
+    manual_override_crypto_deposit,
+    parse_payment_verified_at,
+    reject_crypto_deposit,
+    reverify_pending_crypto_deposit,
+)
 from payments.services import (
     DEFAULT_RECEIVING_ADDRESS_PROVIDER,
     DUPLICATE_PAYOUT_EXTERNAL_REF_ERROR,
@@ -65,6 +86,7 @@ from payments.services import (
     mark_payout_processing,
     process_manual_topup,
     release_payout,
+    resolve_payment_student,
     settle_payout,
     submit_topup_claim,
     to_viewer_local,
@@ -169,6 +191,91 @@ def _attach_receiving_address_display_fields(
     return active_addr, pending_addr
 
 
+_CRYPTO_REVIEW_REASON_LABELS: dict[str, str] = {
+    ReviewReason.RPC_VERIFICATION_PENDING.value: "RPC Verification Pending",
+}
+
+
+def _attach_crypto_review_display_fields(
+    payments_list: list[Payment],
+    viewer_tz: ZoneInfo,
+) -> None:
+    for item in payments_list:
+        meta = item.raw_metadata if isinstance(item.raw_metadata, dict) else {}
+        caps = get_crypto_review_capabilities(item)
+        student = resolve_payment_student(item)
+        item.student_display_name = (
+            get_user_display_name(student)
+            if student is not None
+            else "Unassigned / Unasserted"
+        )
+        item.student_email = student.email if student is not None else ""
+        item.has_assigned_student = item.claimed_by_id is not None
+        item.order_reference = (
+            f"Order #{item.order_id} (${item.order.amount:.2f})"
+            if item.order_id is not None and item.order is not None
+            else "Unlinked"
+        )
+        item.review_reason = caps.review_reason
+        item.review_reason_label = _CRYPTO_REVIEW_REASON_LABELS.get(
+            caps.review_reason,
+            caps.review_reason.replace("_", " ").title(),
+        )
+        item.is_wrong_token = caps.is_wrong_token
+        item.is_verified = caps.is_verified
+        verified_dt = parse_payment_verified_at(item)
+        item.local_verified_at = (
+            to_viewer_local(verified_dt, viewer_tz) if verified_dt is not None else None
+        )
+        item.token_symbol = str(
+            meta.get("token_symbol")
+            or ("ERC-20" if meta.get("wrong_token_type") == "erc20" else "")
+        ).strip()
+        item.raw_amount_display = str(meta.get("raw_amount") or "").strip()
+        item.bscscan_url = (
+            f"https://bscscan.com/tx/{item.txhash}" if item.txhash else ""
+        )
+        item.can_approve_1click = caps.can_approve_1click
+        item.can_assign_student = caps.can_assign_student
+        item.can_manual_credit_wrong_token = caps.can_manual_credit_wrong_token
+        item.can_reverify = caps.can_reverify
+        item.can_manual_override = caps.can_manual_override
+        item.local_created_at = to_viewer_local(item.created_at, viewer_tz)
+
+
+def _build_rpc_outage_advisory(viewer_tz: ZoneInfo) -> dict | None:
+    scan_state = BlockchainScanState.objects.filter(
+        provider=DEFAULT_RECEIVING_ADDRESS_PROVIDER
+    ).first()
+    if scan_state is None:
+        return None
+
+    now = timezone.now()
+    lag_minutes_threshold = int(getattr(settings, "BSC_SCAN_LAG_ALERT_MINUTES", 15))
+    is_failing = scan_state.consecutive_failures >= 3
+    lag_minutes = None
+    is_lagging = False
+    if scan_state.last_scanned_block_time is not None:
+        lag_delta = now - scan_state.last_scanned_block_time
+        is_lagging = lag_delta > timedelta(minutes=lag_minutes_threshold)
+        if is_lagging:
+            lag_minutes = max(1, int(lag_delta.total_seconds() // 60))
+
+    if not is_failing and not is_lagging:
+        return None
+
+    return {
+        "consecutive_failures": scan_state.consecutive_failures,
+        "is_failing": is_failing,
+        "is_lagging": is_lagging,
+        "lag_minutes": lag_minutes,
+        "last_error": (scan_state.last_error or "").strip(),
+        "local_last_scanned_block_time": to_viewer_local(
+            scan_state.last_scanned_block_time, viewer_tz
+        ),
+    }
+
+
 def _build_finance_context(tenant: Tenant, teacher, viewer_tz: ZoneInfo) -> dict:
     wallet_aggs = Wallet.objects.filter(
         tenant=tenant,
@@ -248,6 +355,17 @@ def _build_finance_context(tenant: Tenant, teacher, viewer_tz: ZoneInfo) -> dict
         _attach_receiving_address_display_fields(tenant, viewer_tz)
     )
 
+    crypto_review_queue = list(
+        Payment.objects.filter(
+            tenant=tenant,
+            provider=DEFAULT_RECEIVING_ADDRESS_PROVIDER,
+            status=Payment.Status.NEEDS_REVIEW,
+        )
+        .select_related("order", "claimed_by", "order__student")
+        .order_by("-created_at", "-id")
+    )
+    _attach_crypto_review_display_fields(crypto_review_queue, viewer_tz)
+
     return {
         "teacher": teacher,
         "tenant": tenant,
@@ -259,6 +377,10 @@ def _build_finance_context(tenant: Tenant, teacher, viewer_tz: ZoneInfo) -> dict
         "recent_ledger_entries": recent_ledger_entries,
         "claims_queue": claims_queue,
         "claims_count": len(claims_queue),
+        "crypto_review_queue": crypto_review_queue,
+        "crypto_review_queue_count": len(crypto_review_queue),
+        "crypto_ingestion_enabled": is_crypto_ingestion_enabled(tenant),
+        "rpc_outage_advisory": _build_rpc_outage_advisory(viewer_tz),
         "payouts_queue": payouts_queue,
         "payouts_queue_count": len(payouts_queue),
         "payouts_history": payouts_history,
@@ -289,6 +411,9 @@ def teacher_finance_dashboard(request):
     context["reject_payout_form"] = RejectPayoutForm()
     context["resolve_dispute_form"] = ResolveDisputeForm()
     context["receiving_address_form"] = ReceivingAddressForm()
+    context["assign_crypto_form"] = AssignCryptoDepositForm()
+    context["manual_crypto_credit_form"] = ManualCryptoCreditForm()
+    context["reject_crypto_form"] = RejectCryptoDepositForm()
     return render(request, "payments/teacher_finance.html", context)
 
 
@@ -726,6 +851,255 @@ def receiving_address_update(request):
                 request=request,
             ),
         }
+    )
+
+
+def _get_tenant_crypto_payment_or_404(tenant: Tenant, payment_id: int) -> Payment:
+    return get_object_or_404(
+        Payment.objects.select_related("tenant", "order", "claimed_by"),
+        pk=payment_id,
+        tenant=tenant,
+        provider=DEFAULT_RECEIVING_ADDRESS_PROVIDER,
+    )
+
+
+def _crypto_review_action_response(
+    request,
+    tenant: Tenant,
+    teacher,
+    payment: Payment,
+    message: str,
+) -> JsonResponse:
+    viewer_tz = ZoneInfo(request.user.timezone)
+    context = _build_finance_context(tenant, teacher, viewer_tz)
+    return JsonResponse(
+        {
+            "success": True,
+            "message": message,
+            "payment_id": payment.id,
+            "payment_status": payment.status,
+            "overview_html": render_to_string(
+                "payments/partials/_finance_overview.html", context, request=request
+            ),
+            "crypto_review_html": render_to_string(
+                "payments/partials/_finance_crypto_review_queue.html",
+                context,
+                request=request,
+            ),
+            "claims_html": render_to_string(
+                "payments/partials/_finance_claims_queue.html", context, request=request
+            ),
+            "ledger_html": render_to_string(
+                "payments/partials/_finance_ledger_table.html", context, request=request
+            ),
+        }
+    )
+
+
+def _run_crypto_review_action(
+    request,
+    payment_id: int,
+    *,
+    form_class=None,
+    form_kwargs_fn=None,
+    action_fn,
+    success_message_fn,
+) -> JsonResponse:
+    teacher = request.user.teacher_profile
+    tenant = _get_tenant_for_teacher(teacher)
+    payment = _get_tenant_crypto_payment_or_404(tenant, payment_id)
+
+    cleaned_data = {}
+    if form_class is not None:
+        kwargs = form_kwargs_fn(payment) if form_kwargs_fn else {}
+        form = form_class(request.POST, **kwargs)
+        if not form.is_valid():
+            return JsonResponse(
+                {
+                    "success": False,
+                    "error": _first_form_error(form),
+                    "errors": form.errors,
+                },
+                status=400,
+            )
+        cleaned_data = form.cleaned_data
+
+    try:
+        outcome = action_fn(tenant, payment, cleaned_data)
+    except (CryptoReviewConflictError, TopupOrderConflictError) as exc:
+        return JsonResponse({"success": False, "error": str(exc)}, status=409)
+    except ValidationError as exc:
+        msg = _validation_error_message(exc)
+        return JsonResponse(
+            {"success": False, "error": msg, "errors": {"__all__": [msg]}},
+            status=400,
+        )
+
+    if isinstance(outcome, JsonResponse):
+        return outcome
+
+    return _crypto_review_action_response(
+        request,
+        tenant,
+        teacher,
+        outcome,
+        success_message_fn(tenant, outcome),
+    )
+
+
+@teacher_required
+@require_POST
+def crypto_review_approve(request, payment_id: int):
+    return _run_crypto_review_action(
+        request,
+        payment_id,
+        action_fn=lambda tenant, payment, _: approve_crypto_deposit(
+            tenant=tenant,
+            payment=payment,
+            admin_user=request.user,
+        ),
+        success_message_fn=lambda tenant, payment: (
+            f"Approved and credited ${payment.net_amount:.2f} {tenant.default_currency} "
+            f"to {get_user_display_name(resolve_payment_student(payment))}."
+        ),
+    )
+
+
+@teacher_required
+@require_POST
+def crypto_review_assign(request, payment_id: int):
+    return _run_crypto_review_action(
+        request,
+        payment_id,
+        form_class=AssignCryptoDepositForm,
+        action_fn=lambda tenant, payment, data: assign_and_credit_crypto_deposit(
+            tenant=tenant,
+            payment=payment,
+            student=data["student"],
+            admin_user=request.user,
+        ),
+        success_message_fn=lambda tenant, payment: (
+            f"Assigned and credited ${payment.net_amount:.2f} {tenant.default_currency} "
+            f"to {get_user_display_name(resolve_payment_student(payment))}."
+        ),
+    )
+
+
+@teacher_required
+@require_POST
+def crypto_review_manual_credit(request, payment_id: int):
+    return _run_crypto_review_action(
+        request,
+        payment_id,
+        form_class=ManualCryptoCreditForm,
+        form_kwargs_fn=lambda payment: {
+            "require_student": payment.claimed_by_id is None
+        },
+        action_fn=lambda tenant, payment, data: manual_credit_wrong_token_deposit(
+            tenant=tenant,
+            payment=payment,
+            amount=data["amount"],
+            notes=data["notes"],
+            admin_user=request.user,
+            student=data.get("student"),
+        ),
+        success_message_fn=lambda tenant, payment: (
+            f"Manually credited ${payment.net_amount:.2f} {tenant.default_currency} "
+            f"to {get_user_display_name(resolve_payment_student(payment))}."
+        ),
+    )
+
+
+@teacher_required
+@require_POST
+def crypto_review_reverify(request, payment_id: int):
+    def _run_reverify(tenant: Tenant, payment: Payment, _data: dict):
+        result = reverify_pending_crypto_deposit(
+            tenant=tenant,
+            payment=payment,
+            admin_user=request.user,
+        )
+        if not result.resolved:
+            return JsonResponse(
+                {
+                    "success": False,
+                    "resolved": False,
+                    "outcome": result.outcome.value if result.outcome else "",
+                    "error": (
+                        "BSC RPC nodes could not complete 2-of-2 verification yet. "
+                        "Please retry shortly or use Manual Override & Credit."
+                    ),
+                },
+                status=503,
+            )
+        return result.payment
+
+    def _reverify_message(tenant: Tenant, updated: Payment) -> str:
+        if updated.status == Payment.Status.FAILED:
+            return f"Re-verified deposit #{updated.id}: marked Failed on-chain."
+        if (updated.raw_metadata or {}).get(
+            "review_reason"
+        ) == ReviewReason.WRONG_TOKEN.value:
+            return f"Re-verified deposit #{updated.id}: detected non-USDT transfer (Manual USD Credit enabled)."
+        next_step = (
+            "Ready for 1-click approval."
+            if updated.claimed_by_id is not None
+            else "Ready to assign student & credit."
+        )
+        return (
+            f"Re-verified deposit #{updated.id} on-chain "
+            f"(${updated.net_amount:.2f} {tenant.default_currency}). {next_step}"
+        )
+
+    return _run_crypto_review_action(
+        request,
+        payment_id,
+        action_fn=_run_reverify,
+        success_message_fn=_reverify_message,
+    )
+
+
+@teacher_required
+@require_POST
+def crypto_review_override(request, payment_id: int):
+    return _run_crypto_review_action(
+        request,
+        payment_id,
+        form_class=ManualCryptoCreditForm,
+        form_kwargs_fn=lambda payment: {
+            "require_student": payment.claimed_by_id is None
+        },
+        action_fn=lambda tenant, payment, data: manual_override_crypto_deposit(
+            tenant=tenant,
+            payment=payment,
+            amount=data["amount"],
+            notes=data["notes"],
+            admin_user=request.user,
+            student=data.get("student"),
+        ),
+        success_message_fn=lambda tenant, payment: (
+            f"Manual override credited ${payment.net_amount:.2f} {tenant.default_currency} "
+            f"to {get_user_display_name(resolve_payment_student(payment))}."
+        ),
+    )
+
+
+@teacher_required
+@require_POST
+def crypto_review_reject(request, payment_id: int):
+    return _run_crypto_review_action(
+        request,
+        payment_id,
+        form_class=RejectCryptoDepositForm,
+        action_fn=lambda tenant, payment, data: reject_crypto_deposit(
+            tenant=tenant,
+            payment=payment,
+            reason=data["reason"],
+            admin_user=request.user,
+        ),
+        success_message_fn=lambda _tenant, payment: (
+            f"Rejected crypto deposit #{payment.id}."
+        ),
     )
 
 

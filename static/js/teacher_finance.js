@@ -221,6 +221,9 @@
         if (elements.financeOverviewContainer && typeof data.overview_html === 'string') {
             elements.financeOverviewContainer.innerHTML = data.overview_html;
         }
+        if (elements.financeCryptoReviewContainer && typeof data.crypto_review_html === 'string') {
+            elements.financeCryptoReviewContainer.innerHTML = data.crypto_review_html;
+        }
         if (elements.financeClaimsContainer && typeof data.claims_html === 'string') {
             elements.financeClaimsContainer.innerHTML = data.claims_html;
         }
@@ -355,6 +358,116 @@
         toggleModal(modal, 'show');
     }
 
+    function openCryptoSimpleActionModal(options) {
+        const {
+            triggerBtn,
+            form,
+            summaryEl,
+            inputEl,
+            errorAlert,
+            modal,
+            summaryText,
+        } = options;
+        if (!triggerBtn || !form) return;
+
+        form.action = triggerBtn.dataset.actionUrl || '';
+        if (summaryEl) {
+            summaryEl.textContent = summaryText;
+        }
+        if (inputEl) {
+            inputEl.value = '';
+        }
+        clearErrorAlert(errorAlert);
+        toggleModal(modal, 'show');
+    }
+
+    function openCryptoManualCreditModal(triggerBtn, elements, isOverride) {
+        if (!triggerBtn || !elements.manualCryptoCreditForm) return;
+        const paymentId = triggerBtn.dataset.paymentId || '';
+        const studentName = triggerBtn.dataset.studentName || 'Student';
+        const hasStudent = triggerBtn.dataset.hasStudent === 'true';
+        const tokenSymbol = triggerBtn.dataset.tokenSymbol || 'Non-USDT';
+
+        elements.manualCryptoCreditForm.action = triggerBtn.dataset.actionUrl || '';
+        if (elements.manualCryptoCreditModalLabel) {
+            elements.manualCryptoCreditModalLabel.textContent = isOverride
+                ? 'Manual Override & Credit (RPC Pending)'
+                : 'Manual USD Credit (Wrong Token)';
+        }
+        if (elements.manualCryptoCreditSummary) {
+            elements.manualCryptoCreditSummary.textContent = isOverride
+                ? `Override on-chain verification and credit deposit #${paymentId} (${studentName}).`
+                : `Enter agreed USD value for ${tokenSymbol} deposit #${paymentId} (${studentName}).`;
+        }
+        if (elements.manualCryptoCreditWarning) {
+            elements.manualCryptoCreditWarning.classList.toggle('d-none', !isOverride);
+        }
+        if (elements.manualCryptoCreditStudentGroup) {
+            elements.manualCryptoCreditStudentGroup.classList.toggle('d-none', hasStudent);
+        }
+        if (elements.manualCryptoCreditStudent) {
+            elements.manualCryptoCreditStudent.value = '';
+            elements.manualCryptoCreditStudent.required = !hasStudent;
+        }
+        if (elements.manualCryptoCreditAmount) {
+            elements.manualCryptoCreditAmount.value = '';
+        }
+        if (elements.manualCryptoCreditNotes) {
+            elements.manualCryptoCreditNotes.value = '';
+        }
+        if (elements.manualCryptoCreditNotesLabel) {
+            elements.manualCryptoCreditNotesLabel.textContent = isOverride
+                ? 'RPC-Bypass Justification'
+                : 'Audit Notes';
+        }
+        clearErrorAlert(elements.manualCryptoCreditErrorAlert);
+        toggleModal(elements.manualCryptoCreditModal, 'show');
+    }
+
+    async function handleDirectFinanceAction(triggerBtn, options) {
+        const actionUrl = triggerBtn && triggerBtn.dataset ? triggerBtn.dataset.actionUrl : '';
+        if (!actionUrl) return;
+
+        const {
+            elements,
+            documentRef,
+            defaultSuccessMessage,
+            fallbackError,
+        } = options;
+
+        triggerBtn.disabled = true;
+        try {
+            const result = await postFinanceRequest(actionUrl, documentRef);
+            if (result.ok) {
+                applyFinanceHtmlUpdates(elements, result.data);
+                showFinanceToast(
+                    result.data.message || defaultSuccessMessage,
+                    elements.notificationToastContainer,
+                    documentRef
+                );
+            } else {
+                const errMsg = (result.data && result.data.error)
+                    ? result.data.error
+                    : fallbackError;
+                showFinanceToast(
+                    errMsg,
+                    elements.notificationToastContainer,
+                    documentRef,
+                    { isError: true }
+                );
+            }
+        } catch (_) {
+            showFinanceToast(
+                'Network error. Please try again.',
+                elements.notificationToastContainer,
+                documentRef,
+                { isError: true }
+            );
+        } finally {
+            triggerBtn.disabled = false;
+        }
+    }
+
     function prefillClaimByIdFromQuery(elements, win) {
         const windowRef = win || (typeof window !== 'undefined' ? window : null);
         const search = (windowRef && windowRef.location && windowRef.location.search) || '';
@@ -417,11 +530,36 @@
             resolveDisputeErrorAlert: documentRef.getElementById('resolveDisputeErrorAlert'),
             resolveDisputeSubmitBtn: documentRef.getElementById('resolveDisputeSubmitBtn'),
             financeOverviewContainer: documentRef.getElementById('financeOverviewContainer'),
+            financeCryptoReviewContainer: documentRef.getElementById('financeCryptoReviewContainer'),
             financeClaimsContainer: documentRef.getElementById('financeClaimsContainer'),
             financePayoutsContainer: documentRef.getElementById('financePayoutsContainer'),
             financeDisputesContainer: documentRef.getElementById('financeDisputesContainer'),
             financeLedgerContainer: documentRef.getElementById('financeLedgerContainer'),
             financeReceivingAddressContainer: documentRef.getElementById('financeReceivingAddressContainer'),
+            assignCryptoModal: documentRef.getElementById('assignCryptoModal'),
+            assignCryptoForm: documentRef.getElementById('assignCryptoForm'),
+            assignCryptoSummary: documentRef.getElementById('assignCryptoSummary'),
+            assignCryptoStudent: documentRef.getElementById('assignCryptoStudent'),
+            assignCryptoErrorAlert: documentRef.getElementById('assignCryptoErrorAlert'),
+            assignCryptoSubmitBtn: documentRef.getElementById('assignCryptoSubmitBtn'),
+            manualCryptoCreditModal: documentRef.getElementById('manualCryptoCreditModal'),
+            manualCryptoCreditModalLabel: documentRef.getElementById('manualCryptoCreditModalLabel'),
+            manualCryptoCreditForm: documentRef.getElementById('manualCryptoCreditForm'),
+            manualCryptoCreditSummary: documentRef.getElementById('manualCryptoCreditSummary'),
+            manualCryptoCreditWarning: documentRef.getElementById('manualCryptoCreditWarning'),
+            manualCryptoCreditStudentGroup: documentRef.getElementById('manualCryptoCreditStudentGroup'),
+            manualCryptoCreditStudent: documentRef.getElementById('manualCryptoCreditStudent'),
+            manualCryptoCreditAmount: documentRef.getElementById('manualCryptoCreditAmount'),
+            manualCryptoCreditNotes: documentRef.getElementById('manualCryptoCreditNotes'),
+            manualCryptoCreditNotesLabel: documentRef.getElementById('manualCryptoCreditNotesLabel'),
+            manualCryptoCreditErrorAlert: documentRef.getElementById('manualCryptoCreditErrorAlert'),
+            manualCryptoCreditSubmitBtn: documentRef.getElementById('manualCryptoCreditSubmitBtn'),
+            rejectCryptoModal: documentRef.getElementById('rejectCryptoModal'),
+            rejectCryptoForm: documentRef.getElementById('rejectCryptoForm'),
+            rejectCryptoSummary: documentRef.getElementById('rejectCryptoSummary'),
+            rejectCryptoReason: documentRef.getElementById('rejectCryptoReason'),
+            rejectCryptoErrorAlert: documentRef.getElementById('rejectCryptoErrorAlert'),
+            rejectCryptoSubmitBtn: documentRef.getElementById('rejectCryptoSubmitBtn'),
             receivingAddressForm: documentRef.getElementById('receivingAddressForm'),
             receivingAddressInput: documentRef.getElementById('receivingAddressInput'),
             receivingAddressPassword: documentRef.getElementById('receivingAddressPassword'),
@@ -485,40 +623,12 @@
 
                 const processingBtn = target.closest('.btn-mark-payout-processing');
                 if (processingBtn) {
-                    const actionUrl = processingBtn.dataset ? processingBtn.dataset.actionUrl : '';
-                    if (!actionUrl) return;
-
-                    processingBtn.disabled = true;
-                    try {
-                        const result = await postFinanceRequest(actionUrl, documentRef);
-                        if (result.ok) {
-                            applyFinanceHtmlUpdates(elements, result.data);
-                            showFinanceToast(
-                                result.data.message || 'Payout marked as processing.',
-                                elements.notificationToastContainer,
-                                documentRef
-                            );
-                        } else {
-                            const errMsg = (result.data && result.data.error)
-                                ? result.data.error
-                                : 'Unable to mark payout as processing.';
-                            showFinanceToast(
-                                errMsg,
-                                elements.notificationToastContainer,
-                                documentRef,
-                                { isError: true }
-                            );
-                        }
-                    } catch (_) {
-                        showFinanceToast(
-                            'Network error. Please try again.',
-                            elements.notificationToastContainer,
-                            documentRef,
-                            { isError: true }
-                        );
-                    } finally {
-                        processingBtn.disabled = false;
-                    }
+                    await handleDirectFinanceAction(processingBtn, {
+                        elements: elements,
+                        documentRef: documentRef,
+                        defaultSuccessMessage: 'Payout marked as processing.',
+                        fallbackError: 'Unable to mark payout as processing.',
+                    });
                     return;
                 }
 
@@ -546,6 +656,78 @@
                         errorAlert: elements.rejectPayoutErrorAlert,
                         modal: elements.rejectPayoutModal,
                         verb: 'Reject',
+                    });
+                }
+            });
+        }
+
+        if (elements.financeCryptoReviewContainer) {
+            elements.financeCryptoReviewContainer.addEventListener('click', async function (e) {
+                const target = e.target && typeof e.target.closest === 'function' ? e.target : null;
+                if (!target) return;
+
+                const approveBtn = target.closest('.btn-crypto-approve');
+                if (approveBtn) {
+                    await handleDirectFinanceAction(approveBtn, {
+                        elements: elements,
+                        documentRef: documentRef,
+                        defaultSuccessMessage: 'Crypto deposit approved and credited.',
+                        fallbackError: 'Unable to approve crypto deposit.',
+                    });
+                    return;
+                }
+
+                const reverifyBtn = target.closest('.btn-crypto-reverify');
+                if (reverifyBtn) {
+                    await handleDirectFinanceAction(reverifyBtn, {
+                        elements: elements,
+                        documentRef: documentRef,
+                        defaultSuccessMessage: 'Deposit re-verified on-chain.',
+                        fallbackError: 'Unable to complete on-chain re-verification.',
+                    });
+                    return;
+                }
+
+                const assignBtn = target.closest('.btn-crypto-assign');
+                if (assignBtn) {
+                    const paymentId = assignBtn.dataset.paymentId || '';
+                    const amount = assignBtn.dataset.amount || '0.00';
+                    openCryptoSimpleActionModal({
+                        triggerBtn: assignBtn,
+                        form: elements.assignCryptoForm,
+                        summaryEl: elements.assignCryptoSummary,
+                        inputEl: elements.assignCryptoStudent,
+                        errorAlert: elements.assignCryptoErrorAlert,
+                        modal: elements.assignCryptoModal,
+                        summaryText: `Assign an active student to unasserted deposit #${paymentId} ($${amount}) and credit their wallet.`,
+                    });
+                    return;
+                }
+
+                const manualCreditBtn = target.closest('.btn-crypto-manual-credit');
+                if (manualCreditBtn) {
+                    openCryptoManualCreditModal(manualCreditBtn, elements, false);
+                    return;
+                }
+
+                const overrideBtn = target.closest('.btn-crypto-override');
+                if (overrideBtn) {
+                    openCryptoManualCreditModal(overrideBtn, elements, true);
+                    return;
+                }
+
+                const rejectBtn = target.closest('.btn-crypto-reject');
+                if (rejectBtn) {
+                    const paymentId = rejectBtn.dataset.paymentId || '';
+                    const studentName = rejectBtn.dataset.studentName || 'Student';
+                    openCryptoSimpleActionModal({
+                        triggerBtn: rejectBtn,
+                        form: elements.rejectCryptoForm,
+                        summaryEl: elements.rejectCryptoSummary,
+                        inputEl: elements.rejectCryptoReason,
+                        errorAlert: elements.rejectCryptoErrorAlert,
+                        modal: elements.rejectCryptoModal,
+                        summaryText: `Permanently reject crypto deposit #${paymentId} (${studentName}).`,
                     });
                 }
             });
@@ -681,6 +863,53 @@
             },
             onError: function () {
                 if (elements.receivingAddressPassword) elements.receivingAddressPassword.value = '';
+            },
+        });
+
+        bindFinanceFormSubmit({
+            form: elements.assignCryptoForm,
+            modal: elements.assignCryptoModal,
+            errorAlert: elements.assignCryptoErrorAlert,
+            submitBtn: elements.assignCryptoSubmitBtn,
+            defaultLabel: 'Assign & Credit Wallet',
+            fallbackError: 'Unable to assign student and credit deposit.',
+            defaultSuccessMessage: 'Deposit assigned and credited.',
+            elements: elements,
+            documentRef: documentRef,
+            onSuccess: function () {
+                if (elements.assignCryptoStudent) elements.assignCryptoStudent.value = '';
+            },
+        });
+
+        bindFinanceFormSubmit({
+            form: elements.manualCryptoCreditForm,
+            modal: elements.manualCryptoCreditModal,
+            errorAlert: elements.manualCryptoCreditErrorAlert,
+            submitBtn: elements.manualCryptoCreditSubmitBtn,
+            defaultLabel: 'Credit Student Wallet',
+            fallbackError: 'Unable to credit deposit. Please check your inputs.',
+            defaultSuccessMessage: 'Deposit credited.',
+            elements: elements,
+            documentRef: documentRef,
+            onSuccess: function () {
+                if (elements.manualCryptoCreditStudent) elements.manualCryptoCreditStudent.value = '';
+                if (elements.manualCryptoCreditAmount) elements.manualCryptoCreditAmount.value = '';
+                if (elements.manualCryptoCreditNotes) elements.manualCryptoCreditNotes.value = '';
+            },
+        });
+
+        bindFinanceFormSubmit({
+            form: elements.rejectCryptoForm,
+            modal: elements.rejectCryptoModal,
+            errorAlert: elements.rejectCryptoErrorAlert,
+            submitBtn: elements.rejectCryptoSubmitBtn,
+            defaultLabel: 'Reject Deposit',
+            fallbackError: 'Unable to reject deposit. Please provide a rejection reason.',
+            defaultSuccessMessage: 'Crypto deposit rejected.',
+            elements: elements,
+            documentRef: documentRef,
+            onSuccess: function () {
+                if (elements.rejectCryptoReason) elements.rejectCryptoReason.value = '';
             },
         });
     }

@@ -2934,6 +2934,46 @@ h1, h2, h3, h4, h5, h6,
     border-radius: 999px;
 }
 
+.finance-crypto-reason-badge {
+    background-color: #e0e7ff;
+    color: #3730a3;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.3em 0.65em;
+    border-radius: 999px;
+}
+
+.finance-crypto-verified-badge {
+    background-color: #dcfce7;
+    color: #166534;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.3em 0.65em;
+    border-radius: 999px;
+}
+
+.finance-crypto-unverified-badge {
+    background-color: #fef3c7;
+    color: #92400e;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.3em 0.65em;
+    border-radius: 999px;
+}
+
+.finance-crypto-btn-override {
+    background-color: #fef3c7;
+    color: #92400e;
+    border-color: #fcd34d;
+}
+
+.finance-crypto-btn-override:hover,
+.finance-crypto-btn-override:focus-visible {
+    background-color: #fde68a;
+    color: #78350f;
+    border-color: #f59e0b;
+}
+
 /* Terms of Service Modal Scrollable Body */
 .terms-scroll-body {
     max-height: 50vh;
