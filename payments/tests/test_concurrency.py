@@ -1,24 +1,37 @@
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
-from django.db import connections
+from django.db import IntegrityError, connection, connections
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import Tenant, User
-from payments.exceptions import CryptoReviewConflictError, PayoutConflictError
-from payments.models import Payment, PaymentAddress, Payout, TenantPaymentAccount
+from payments.exceptions import (
+    CryptoReviewConflictError,
+    PayoutConflictError,
+    TopupOrderConflictError,
+)
+from payments.models import Order, Payment, PaymentAddress, Payout, TenantPaymentAccount
 from payments.providers.crypto_usdt import (
     NEUTRAL_TXID_REPLAY_ERROR,
+    TRANSFER_TOPIC0,
+    BscRpcClient,
+    BscTransferVerifier,
     approve_crypto_deposit,
     assign_and_credit_crypto_deposit,
+    process_txid_verification,
     reject_crypto_deposit,
+    scan_finalized_blocks,
     submit_txid_for_order,
 )
+from payments.providers.crypto_usdt.rpc import pad_topic_address
 from payments.services import (
     cancel_payout_request,
+    cancel_pending_topup_order,
     create_payout_request,
     create_topup_order,
     mark_payout_processing,
@@ -29,7 +42,9 @@ from wallet.services import (
     compute_expected_balances,
     credit_wallet,
     get_or_create_wallet,
+    reserve_funds,
 )
+from wallet.tasks import reconcile_wallet_balances_task
 
 
 class ConcurrentPayoutCancelVsProcessingTests(TransactionTestCase):
@@ -439,3 +454,543 @@ class ConcurrentCryptoTriageTests(TransactionTestCase):
         else:
             self.assertEqual(payment.status, Payment.Status.REJECTED)
             self.assertEqual(LedgerEntry.objects.count(), 0)
+
+    def test_concurrent_duplicate_txid_submissions_on_different_orders_and_students(
+        self,
+    ):
+        """
+        Thread A (student_a on order_a) and Thread B (student_b on order_b) submit
+        the exact same TXID concurrently behind a threading.Barrier.
+        PostgreSQL partial unique constraint `unique_payment_active_txhash_pending`
+        must permit exactly 1 active Payment row and reject the other cleanly with
+        NEUTRAL_TXID_REPLAY_ERROR.
+        """
+        txhash = "0x" + "9c" * 32
+        order_a = create_topup_order(
+            tenant=self.tenant,
+            student=self.student_a,
+            amount=Decimal("25.00"),
+        )
+        order_b = create_topup_order(
+            tenant=self.tenant,
+            student=self.student_b,
+            amount=Decimal("25.00"),
+        )
+
+        barrier = threading.Barrier(2)
+        successes = []
+        rejections = []
+        unexpected_errors = []
+        lock = threading.Lock()
+
+        def _submit(student, order):
+            try:
+                barrier.wait(timeout=10.0)
+                fresh_order = Order.objects.get(pk=order.pk)
+                res = submit_txid_for_order(
+                    tenant=self.tenant,
+                    student=student,
+                    order=fresh_order,
+                    raw_txhash=txhash,
+                )
+                with lock:
+                    successes.append((student.id, res.payment.id))
+            except ValidationError as exc:
+                with lock:
+                    rejections.append((student.id, exc))
+            except Exception as exc:  # pragma: no cover - assertion catches
+                with lock:
+                    unexpected_errors.append(exc)
+            finally:
+                connection.close()
+
+        with patch("payments.tasks.safe_enqueue_txid_verification", return_value=False):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = [
+                    executor.submit(_submit, self.student_a, order_a),
+                    executor.submit(_submit, self.student_b, order_b),
+                ]
+                for future in as_completed(futures):
+                    future.result()
+
+        self.assertEqual(unexpected_errors, [])
+        self.assertEqual(len(successes), 1)
+        self.assertEqual(len(rejections), 1)
+        self.assertEqual(rejections[0][1].message, NEUTRAL_TXID_REPLAY_ERROR)
+
+        active_payments = Payment.objects.filter(
+            provider="crypto_usdt", txhash=txhash
+        ).exclude(status=Payment.Status.FAILED)
+        self.assertEqual(active_payments.count(), 1)
+        winner_student_id, winner_payment_id = successes[0]
+        winner = active_payments.get()
+        self.assertEqual(winner.id, winner_payment_id)
+        self.assertEqual(winner.claimed_by_id, winner_student_id)
+        self.assertEqual(winner.status, Payment.Status.PENDING_VERIFICATION)
+
+        order_a.refresh_from_db()
+        order_b.refresh_from_db()
+        self.assertEqual(order_a.txid_attempt_count, 1)
+        self.assertEqual(order_b.txid_attempt_count, 1)
+
+        # Verify DB partial unique constraint allows another row ONLY after FAILED
+        with self.assertRaises(IntegrityError):
+            Payment.objects.create(
+                tenant=self.tenant,
+                order=order_a,
+                claimed_by=self.student_a,
+                provider="crypto_usdt",
+                external_id=f"bsc_usdt:{txhash}:pending:raw-dup",
+                txhash=txhash,
+                log_index=None,
+                gross_amount=Decimal("0.00"),
+                fee_amount=Decimal("0.00"),
+                net_amount=Decimal("0.00"),
+                currency="USD",
+                status=Payment.Status.PENDING_VERIFICATION,
+            )
+
+        winner.status = Payment.Status.FAILED
+        winner.save(update_fields=["status"])
+        retry_row = Payment.objects.create(
+            tenant=self.tenant,
+            order=order_a,
+            claimed_by=self.student_a,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{txhash}:pending:after-fail",
+            txhash=txhash,
+            log_index=None,
+            gross_amount=Decimal("0.00"),
+            fee_amount=Decimal("0.00"),
+            net_amount=Decimal("0.00"),
+            currency="USD",
+            status=Payment.Status.PENDING_VERIFICATION,
+        )
+        self.assertEqual(retry_row.status, Payment.Status.PENDING_VERIFICATION)
+
+
+class ConcurrentCryptoBatchAndDeadlockTests(TransactionTestCase):
+    """
+    Multi-threaded PostgreSQL tests verifying:
+    1. Concurrent batch multi-transfer splitting between verification and sweeper.
+    2. Order -> Payment -> Wallet deadlock freedom under simultaneous auto-credit,
+       order cancellation, and wallet reserve operations.
+    3. Immutable LedgerEntry trigger & wallet_settled_gte_reserved invariants.
+    """
+
+    VALID_ADDRESS = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
+    SENDER_ADDRESS = "0x1111111111111111111111111111111111111111"
+    USDT_CONTRACT = "0x55d398326f99059fF775485246999027B3197955"
+    PRIMARY_URL = "https://primary.bsc.local"
+    SECONDARY_URL = "https://secondary.bsc.local"
+
+    def setUp(self):
+        self.teacher = User.objects.create_user(
+            username="teacher_batch_conc",
+            password="testpassword",
+            role=User.Role.TEACHER,
+            email="teacher_batch_conc@example.com",
+            is_email_verified=True,
+        )
+        self.tenant = Tenant.objects.get(teacher_profile=self.teacher.teacher_profile)
+        self.tenant.payments_enabled = True
+        self.tenant.save(update_fields=["payments_enabled"])
+
+        self.student_a = User.objects.create_user(
+            username="student_a_batch_conc",
+            password="testpassword",
+            role=User.Role.STUDENT,
+            email="student_a_batch@example.com",
+            first_name="Alice",
+        )
+        self.student_b = User.objects.create_user(
+            username="student_b_batch_conc",
+            password="testpassword",
+            role=User.Role.STUDENT,
+            email="student_b_batch@example.com",
+            first_name="Bob",
+        )
+        PaymentAddress.objects.create(
+            tenant=self.tenant,
+            provider="crypto_usdt",
+            address=self.VALID_ADDRESS,
+            status=PaymentAddress.Status.ACTIVE,
+        )
+        TenantPaymentAccount.objects.create(
+            tenant=self.tenant,
+            provider="crypto_usdt",
+            ingestion_enabled=True,
+        )
+
+    def _build_verifier_and_client(
+        self,
+        *,
+        txhash: str,
+        logs: list[dict],
+        tx_block: int = 50_000_000,
+        safe_block: int = 50_000_010,
+        block_time=None,
+    ) -> tuple[BscRpcClient, BscTransferVerifier]:
+        ts = int((block_time or timezone.now()).timestamp())
+        block_hash = "0x" + "cd" * 32
+
+        def transport(url, payload, timeout):
+            method = payload["method"]
+            params = payload["params"]
+            if method == "eth_chainId":
+                return {"jsonrpc": "2.0", "id": payload["id"], "result": "0x38"}
+            if method == "eth_getBlockByNumber":
+                tag = params[0]
+                if tag == "finalized":
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": payload["id"],
+                        "result": {"number": hex(safe_block)},
+                    }
+                if tag == "latest":
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": payload["id"],
+                        "result": {"number": hex(safe_block + 20)},
+                    }
+                if tag == hex(tx_block) or tag == hex(tx_block - 1):
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": payload["id"],
+                        "result": {
+                            "number": tag,
+                            "hash": block_hash,
+                            "timestamp": hex(ts),
+                        },
+                    }
+                return {"jsonrpc": "2.0", "id": payload["id"], "result": None}
+            if method == "eth_getLogs":
+                enriched = []
+                for entry in logs:
+                    item = dict(entry)
+                    item.setdefault("transactionHash", txhash)
+                    item.setdefault("blockNumber", hex(tx_block))
+                    enriched.append(item)
+                return {"jsonrpc": "2.0", "id": payload["id"], "result": enriched}
+            if method == "eth_getTransactionReceipt":
+                return {
+                    "jsonrpc": "2.0",
+                    "id": payload["id"],
+                    "result": {
+                        "blockNumber": hex(tx_block),
+                        "blockHash": block_hash,
+                        "status": "0x1",
+                        "logs": logs,
+                    },
+                }
+            raise AssertionError(f"Unexpected RPC method: {method}")
+
+        client = BscRpcClient(
+            primary_url=self.PRIMARY_URL,
+            secondary_url=self.SECONDARY_URL,
+            transport=transport,
+        )
+        return client, BscTransferVerifier(client=client)
+
+    def _make_usdt_log(self, *, log_index: int, usd_amount: str) -> dict:
+        raw_val = int(Decimal(usd_amount) * (Decimal(10) ** 18))
+        return {
+            "logIndex": hex(log_index),
+            "address": self.USDT_CONTRACT,
+            "topics": [
+                TRANSFER_TOPIC0,
+                pad_topic_address(self.SENDER_ADDRESS),
+                pad_topic_address(self.VALID_ADDRESS),
+            ],
+            "data": "0x" + f"{raw_val:064x}",
+            "removed": False,
+        }
+
+    @override_settings(AUTO_CREDIT_ENABLED=False, BSC_INITIAL_LOOKBACK_BLOCKS=10)
+    def test_concurrent_batch_multi_transfer_splitting_and_triage_invariants(self):
+        """
+        Thread A verifies a student-submitted batch TXID containing 2 USDT Transfer logs
+        ($20.00 at log_index=0 and $30.00 at log_index=1) while Thread B simultaneously
+        runs scan_finalized_blocks over the same block range behind a Barrier.
+        Must split into exactly 2 NEEDS_REVIEW rows (log_index 0 and 1) with zero
+        duplicates or IntegrityError crashes, then concurrent teacher triage + wallet
+        reserve operations must preserve LedgerEntry immutability and
+        wallet_settled_gte_reserved invariants.
+        """
+        txhash = "0x" + "9d" * 32
+        order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student_a,
+            amount=Decimal("20.00"),
+        )
+        pending_payment = Payment.objects.create(
+            tenant=self.tenant,
+            order=order,
+            claimed_by=self.student_a,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{txhash}:pending:batch",
+            txhash=txhash,
+            log_index=None,
+            gross_amount=Decimal("0.00"),
+            fee_amount=Decimal("0.00"),
+            net_amount=Decimal("0.00"),
+            currency="USD",
+            status=Payment.Status.PENDING_VERIFICATION,
+        )
+        logs = [
+            self._make_usdt_log(log_index=0, usd_amount="20.00"),
+            self._make_usdt_log(log_index=1, usd_amount="30.00"),
+        ]
+        client, verifier = self._build_verifier_and_client(
+            txhash=txhash,
+            logs=logs,
+        )
+
+        barrier = threading.Barrier(2)
+        errors = []
+        lock = threading.Lock()
+
+        def _verify_worker():
+            try:
+                barrier.wait(timeout=10.0)
+                process_txid_verification(
+                    payment_id=pending_payment.id, verifier=verifier
+                )
+            except Exception as exc:  # pragma: no cover
+                with lock:
+                    errors.append(exc)
+            finally:
+                connection.close()
+
+        def _sweeper_worker():
+            try:
+                barrier.wait(timeout=10.0)
+                scan_finalized_blocks(client=client, verifier=verifier)
+            except Exception as exc:  # pragma: no cover
+                with lock:
+                    errors.append(exc)
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(_verify_worker),
+                executor.submit(_sweeper_worker),
+            ]
+            for future in as_completed(futures):
+                future.result()
+
+        self.assertEqual(errors, [])
+        split_rows = list(
+            Payment.objects.filter(provider="crypto_usdt", txhash=txhash).order_by(
+                "log_index"
+            )
+        )
+        self.assertEqual(len(split_rows), 2)
+        self.assertEqual([r.log_index for r in split_rows], [0, 1])
+        self.assertEqual(
+            [r.net_amount for r in split_rows], [Decimal("20.00"), Decimal("30.00")]
+        )
+        self.assertEqual(
+            [r.status for r in split_rows],
+            [Payment.Status.NEEDS_REVIEW, Payment.Status.NEEDS_REVIEW],
+        )
+        self.assertEqual(
+            [r.external_id for r in split_rows],
+            [f"bsc_usdt:{txhash}:0", f"bsc_usdt:{txhash}:1"],
+        )
+
+        # Now concurrently triage both split rows (approve for student_a, assign for student_b)
+        triage_barrier = threading.Barrier(2)
+        triage_errors = []
+
+        def _approve_first():
+            try:
+                triage_barrier.wait(timeout=10.0)
+                approve_crypto_deposit(
+                    tenant=self.tenant,
+                    payment=Payment.objects.get(pk=split_rows[0].pk),
+                    admin_user=self.teacher,
+                )
+            except Exception as exc:  # pragma: no cover
+                with lock:
+                    triage_errors.append(exc)
+            finally:
+                connection.close()
+
+        def _assign_second():
+            try:
+                triage_barrier.wait(timeout=10.0)
+                assign_and_credit_crypto_deposit(
+                    tenant=self.tenant,
+                    payment=Payment.objects.get(pk=split_rows[1].pk),
+                    student=self.student_b,
+                    admin_user=self.teacher,
+                )
+            except Exception as exc:  # pragma: no cover
+                with lock:
+                    triage_errors.append(exc)
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            for future in as_completed(
+                [executor.submit(_approve_first), executor.submit(_assign_second)]
+            ):
+                future.result()
+
+        self.assertEqual(triage_errors, [])
+        wallet_a = Wallet.objects.get(tenant=self.tenant, user=self.student_a)
+        wallet_b = Wallet.objects.get(tenant=self.tenant, user=self.student_b)
+        self.assertEqual(wallet_a.settled_balance, Decimal("20.00"))
+        self.assertEqual(wallet_b.settled_balance, Decimal("30.00"))
+        self.assertEqual(reconcile_wallet_balances_task(), 0)
+
+        # Verify LedgerEntry immutability trigger & wallet_settled_gte_reserved constraint
+        entry = LedgerEntry.objects.filter(wallet=wallet_a).first()
+        self.assertIsNotNone(entry)
+        with self.assertRaises(Exception):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE wallet_ledgerentry SET amount = 999.00 WHERE id = %s",
+                    [entry.id],
+                )
+        with self.assertRaises(IntegrityError):
+            Wallet.objects.filter(pk=wallet_a.pk).update(
+                reserved_balance=Decimal("25.00")
+            )
+
+    @override_settings(AUTO_CREDIT_ENABLED=True)
+    def test_order_payment_wallet_lock_order_deadlock_freedom(self):
+        """
+        Verify Order -> Payment -> Wallet lock hierarchy produces zero deadlocks when
+        auto-credit verification, order cancellation, and wallet reserve_funds run
+        concurrently across threads behind a Barrier.
+        """
+        txhash = "0x" + "9e" * 32
+        # Prior completed deposit so student_a passes first-deposit gate
+        Payment.objects.create(
+            tenant=self.tenant,
+            order=None,
+            claimed_by=self.student_a,
+            provider="crypto_usdt",
+            external_id="bsc_usdt:prior:0",
+            txhash="0x" + "1f" * 32,
+            log_index=0,
+            gross_amount=Decimal("20.00"),
+            fee_amount=Decimal("0.00"),
+            net_amount=Decimal("20.00"),
+            currency="USD",
+            status=Payment.Status.COMPLETED,
+            completed_at=timezone.now(),
+        )
+        wallet_a = get_or_create_wallet(self.tenant, self.student_a)
+        credit_wallet(
+            tenant=self.tenant,
+            wallet=wallet_a,
+            amount=Decimal("20.00"),
+            idempotency_key="prior-credit-deadlock-test",
+            reference_id="prior-ref",
+            description="Prior deposit",
+        )
+
+        order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student_a,
+            amount=Decimal("25.00"),
+        )
+        pending_payment = Payment.objects.create(
+            tenant=self.tenant,
+            order=order,
+            claimed_by=self.student_a,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{txhash}:pending:locktest",
+            txhash=txhash,
+            log_index=None,
+            gross_amount=Decimal("0.00"),
+            fee_amount=Decimal("0.00"),
+            net_amount=Decimal("0.00"),
+            currency="USD",
+            status=Payment.Status.PENDING_VERIFICATION,
+        )
+        _, verifier = self._build_verifier_and_client(
+            txhash=txhash,
+            logs=[self._make_usdt_log(log_index=0, usd_amount="25.00")],
+            block_time=order.created_at + timedelta(seconds=5),
+        )
+
+        barrier = threading.Barrier(3)
+        unexpected_errors = []
+        cancel_outcomes = []
+        lock = threading.Lock()
+
+        def _verify_auto_credit():
+            try:
+                barrier.wait(timeout=10.0)
+                process_txid_verification(
+                    payment_id=pending_payment.id, verifier=verifier
+                )
+            except Exception as exc:  # pragma: no cover
+                with lock:
+                    unexpected_errors.append(exc)
+            finally:
+                connection.close()
+
+        def _cancel_order():
+            try:
+                barrier.wait(timeout=10.0)
+                cancel_pending_topup_order(
+                    tenant=self.tenant,
+                    student=self.student_a,
+                    order=Order.objects.get(pk=order.pk),
+                )
+                with lock:
+                    cancel_outcomes.append("cancelled")
+            except TopupOrderConflictError:
+                with lock:
+                    cancel_outcomes.append("conflict_409")
+            except Exception as exc:  # pragma: no cover
+                with lock:
+                    unexpected_errors.append(exc)
+            finally:
+                connection.close()
+
+        def _reserve_wallet():
+            try:
+                barrier.wait(timeout=10.0)
+                reserve_funds(
+                    tenant=self.tenant,
+                    wallet=Wallet.objects.get(pk=wallet_a.pk),
+                    amount=Decimal("10.00"),
+                    idempotency_key="deadlock-test-reserve-10",
+                    reference_id="booking_deadlock_1",
+                    description="Concurrent booking hold",
+                )
+            except Exception as exc:  # pragma: no cover
+                with lock:
+                    unexpected_errors.append(exc)
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            futures = [
+                executor.submit(_verify_auto_credit),
+                executor.submit(_cancel_order),
+                executor.submit(_reserve_wallet),
+            ]
+            for future in as_completed(futures):
+                future.result()
+
+        self.assertEqual(unexpected_errors, [])
+        # Active PENDING_VERIFICATION/COMPLETED payment blocks cancellation cleanly
+        self.assertEqual(cancel_outcomes, ["conflict_409"])
+
+        pending_payment.refresh_from_db()
+        order.refresh_from_db()
+        wallet_a.refresh_from_db()
+        self.assertEqual(pending_payment.status, Payment.Status.COMPLETED)
+        self.assertEqual(order.status, Order.Status.COMPLETED)
+        self.assertEqual(wallet_a.settled_balance, Decimal("45.00"))
+        self.assertEqual(wallet_a.reserved_balance, Decimal("10.00"))
+        self.assertGreaterEqual(wallet_a.settled_balance, wallet_a.reserved_balance)
+        self.assertEqual(reconcile_wallet_balances_task(), 0)

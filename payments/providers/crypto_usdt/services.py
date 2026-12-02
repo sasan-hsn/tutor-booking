@@ -17,10 +17,16 @@ from django.utils import timezone
 
 from payments.exceptions import CryptoReviewConflictError, TopupOrderConflictError
 from payments.models import (
+    BlockchainScanState,
     Order,
     Payment,
     PaymentAddress,
     TenantPaymentAccount,
+)
+from payments.providers.crypto_usdt.rpc import (
+    BscRpcClient,
+    BscRpcError,
+    NodeHealth,
 )
 from payments.providers.crypto_usdt.verifier import (
     BscTransferVerifier,
@@ -2083,6 +2089,207 @@ def reject_crypto_deposit(
         )
         _sync_payment_fields(payment, locked_payment)
         return locked_payment
+
+
+def _validate_crypto_ingestion_prerequisites(
+    *,
+    tenant: "Tenant",
+    primary_url: str,
+    secondary_url: str,
+) -> tuple[PaymentAddress, list[str]]:
+    errors: list[str] = []
+    if not tenant.payments_enabled:
+        errors.append(
+            f"Tenant {tenant.id} has payments_enabled=False; enable Phase 1 payments first."
+        )
+
+    active_address = (
+        PaymentAddress.objects.filter(
+            tenant=tenant,
+            provider=CRYPTO_PROVIDER,
+            status=PaymentAddress.Status.ACTIVE,
+        )
+        .order_by("id")
+        .first()
+    )
+    if active_address is None:
+        errors.append(
+            f"Tenant {tenant.id} has no ACTIVE '{CRYPTO_PROVIDER}' PaymentAddress."
+        )
+
+    if not primary_url or not secondary_url:
+        errors.append(
+            "Both BSC_RPC_PRIMARY_URL and BSC_RPC_SECONDARY_URL must be configured."
+        )
+    elif primary_url.rstrip("/") == secondary_url.rstrip("/"):
+        errors.append(
+            "BSC_RPC_PRIMARY_URL and BSC_RPC_SECONDARY_URL must be distinct endpoints."
+        )
+
+    return active_address, errors
+
+
+def _probe_dual_bsc_nodes(
+    *,
+    client: BscRpcClient,
+    primary_url: str,
+    secondary_url: str,
+) -> tuple[NodeHealth, NodeHealth]:
+    try:
+        primary_health = client.probe_node(primary_url)
+        secondary_health = client.probe_node(secondary_url)
+    except BscRpcError as exc:
+        raise ValidationError(f"BSC RPC probe failed: {exc}") from exc
+
+    for label, health in (
+        ("Primary", primary_health),
+        ("Secondary", secondary_health),
+    ):
+        if health.latest_block <= 0 or health.safe_block < 0:
+            raise ValidationError(
+                f"{label} RPC node returned invalid block height "
+                f"(latest={health.latest_block}, safe={health.safe_block})."
+            )
+    return primary_health, secondary_health
+
+
+def enable_crypto_ingestion(
+    *,
+    tenant_id: int,
+    confirm: bool = False,
+    client: Optional[BscRpcClient] = None,
+) -> dict:
+    """
+    Validate prerequisites and probe both Primary and Secondary BSC RPC nodes for
+    automated crypto_usdt ingestion. In `--confirm` mode, atomically initializes
+    BlockchainScanState (when last_scanned_block == 0) and enables
+    TenantPaymentAccount(provider='crypto_usdt', ingestion_enabled=True).
+    """
+    from accounts.models import Tenant
+
+    active_client = client if client is not None else BscRpcClient()
+    primary_url = active_client.primary_url
+    secondary_url = active_client.secondary_url
+
+    tenant = Tenant.objects.get(pk=tenant_id)
+    active_address, errors = _validate_crypto_ingestion_prerequisites(
+        tenant=tenant,
+        primary_url=primary_url,
+        secondary_url=secondary_url,
+    )
+    if errors:
+        raise ValidationError(errors)
+
+    primary_health, secondary_health = _probe_dual_bsc_nodes(
+        client=active_client,
+        primary_url=primary_url,
+        secondary_url=secondary_url,
+    )
+    agreed_safe_block = min(primary_health.safe_block, secondary_health.safe_block)
+    lookback_blocks = int(getattr(settings, "BSC_INITIAL_LOOKBACK_BLOCKS", 200))
+    initial_scan_block = max(0, agreed_safe_block - lookback_blocks)
+
+    existing_scan_state = BlockchainScanState.objects.filter(
+        provider=CRYPTO_PROVIDER
+    ).first()
+    existing_account = TenantPaymentAccount.objects.filter(
+        tenant=tenant,
+        provider=CRYPTO_PROVIDER,
+    ).first()
+
+    if not confirm:
+        current_scan_block = (
+            existing_scan_state.last_scanned_block if existing_scan_state else 0
+        )
+        return {
+            "tenant_id": tenant.id,
+            "tenant_name": tenant.name,
+            "active_address": active_address.address,
+            "chain_id": primary_health.chain_id,
+            "primary_safe_block": primary_health.safe_block,
+            "secondary_safe_block": secondary_health.safe_block,
+            "agreed_safe_block": agreed_safe_block,
+            "initial_scan_block": initial_scan_block,
+            "scan_state_block": (
+                current_scan_block if current_scan_block > 0 else initial_scan_block
+            ),
+            "scan_state_initialized": bool(
+                existing_scan_state and existing_scan_state.last_scanned_block > 0
+            ),
+            "already_enabled": bool(
+                existing_account and existing_account.ingestion_enabled
+            ),
+            "ingestion_enabled": bool(
+                existing_account and existing_account.ingestion_enabled
+            ),
+            "ingestion_enabled_at": (
+                (existing_account.config or {}).get("ingestion_enabled_at")
+                if existing_account
+                else None
+            ),
+            "committed": False,
+        }
+
+    now = timezone.now()
+    with transaction.atomic():
+        locked_tenant = Tenant.objects.select_for_update().get(pk=tenant_id)
+        locked_address, locked_errors = _validate_crypto_ingestion_prerequisites(
+            tenant=locked_tenant,
+            primary_url=primary_url,
+            secondary_url=secondary_url,
+        )
+        if locked_errors:
+            raise ValidationError(locked_errors)
+
+        (
+            scan_state,
+            scan_created,
+        ) = BlockchainScanState.objects.select_for_update().get_or_create(
+            provider=CRYPTO_PROVIDER,
+            defaults={"last_scanned_block": initial_scan_block},
+        )
+        scan_state_initialized = scan_created
+        if not scan_created and scan_state.last_scanned_block == 0:
+            scan_state.last_scanned_block = initial_scan_block
+            scan_state.save(update_fields=["last_scanned_block"])
+            scan_state_initialized = True
+
+        (
+            account,
+            account_created,
+        ) = TenantPaymentAccount.objects.select_for_update().get_or_create(
+            tenant=locked_tenant,
+            provider=CRYPTO_PROVIDER,
+            defaults={
+                "ingestion_enabled": True,
+                "config": {"ingestion_enabled_at": now.isoformat()},
+            },
+        )
+        already_enabled = (not account_created) and bool(account.ingestion_enabled)
+        config = dict(account.config or {})
+        if not config.get("ingestion_enabled_at"):
+            config["ingestion_enabled_at"] = now.isoformat()
+        if not account_created:
+            account.ingestion_enabled = True
+            account.config = config
+            account.save(update_fields=["ingestion_enabled", "config", "updated_at"])
+
+        return {
+            "tenant_id": locked_tenant.id,
+            "tenant_name": locked_tenant.name,
+            "active_address": locked_address.address,
+            "chain_id": primary_health.chain_id,
+            "primary_safe_block": primary_health.safe_block,
+            "secondary_safe_block": secondary_health.safe_block,
+            "agreed_safe_block": agreed_safe_block,
+            "initial_scan_block": initial_scan_block,
+            "scan_state_block": scan_state.last_scanned_block,
+            "scan_state_initialized": scan_state_initialized,
+            "already_enabled": already_enabled,
+            "ingestion_enabled": account.ingestion_enabled,
+            "ingestion_enabled_at": config["ingestion_enabled_at"],
+            "committed": True,
+        }
 
 
 def __getattr__(name: str) -> object:
