@@ -2091,12 +2091,16 @@ def reject_crypto_deposit(
         return locked_payment
 
 
+_BSC_MAINNET_CHAIN_ID = 56
+
+
 def _validate_crypto_ingestion_prerequisites(
     *,
     tenant: "Tenant",
     primary_url: str,
     secondary_url: str,
-) -> tuple[PaymentAddress, list[str]]:
+    chain_id: int,
+) -> tuple[Optional[PaymentAddress], list[str]]:
     errors: list[str] = []
     if not tenant.payments_enabled:
         errors.append(
@@ -2115,6 +2119,11 @@ def _validate_crypto_ingestion_prerequisites(
     if active_address is None:
         errors.append(
             f"Tenant {tenant.id} has no ACTIVE '{CRYPTO_PROVIDER}' PaymentAddress."
+        )
+
+    if chain_id != _BSC_MAINNET_CHAIN_ID:
+        errors.append(
+            f"BSC_CHAIN_ID must be {_BSC_MAINNET_CHAIN_ID} for mainnet ingestion, got {chain_id}."
         )
 
     if not primary_url or not secondary_url:
@@ -2145,12 +2154,49 @@ def _probe_dual_bsc_nodes(
         ("Primary", primary_health),
         ("Secondary", secondary_health),
     ):
+        if health.chain_id != _BSC_MAINNET_CHAIN_ID:
+            raise ValidationError(
+                f"{label} RPC node reported chainId {health.chain_id}, expected {_BSC_MAINNET_CHAIN_ID}."
+            )
         if health.latest_block <= 0 or health.safe_block < 0:
             raise ValidationError(
                 f"{label} RPC node returned invalid block height "
                 f"(latest={health.latest_block}, safe={health.safe_block})."
             )
     return primary_health, secondary_health
+
+
+def _build_enable_crypto_ingestion_result(
+    *,
+    tenant: "Tenant",
+    active_address: PaymentAddress,
+    primary_health: NodeHealth,
+    secondary_health: NodeHealth,
+    agreed_safe_block: int,
+    initial_scan_block: int,
+    scan_state_block: int,
+    scan_state_initialized: bool,
+    already_enabled: bool,
+    ingestion_enabled: bool,
+    ingestion_enabled_at: Optional[str],
+    committed: bool,
+) -> dict:
+    return {
+        "tenant_id": tenant.id,
+        "tenant_name": tenant.name,
+        "active_address": active_address.address,
+        "chain_id": primary_health.chain_id,
+        "primary_safe_block": primary_health.safe_block,
+        "secondary_safe_block": secondary_health.safe_block,
+        "agreed_safe_block": agreed_safe_block,
+        "initial_scan_block": initial_scan_block,
+        "scan_state_block": scan_state_block,
+        "scan_state_initialized": scan_state_initialized,
+        "already_enabled": already_enabled,
+        "ingestion_enabled": ingestion_enabled,
+        "ingestion_enabled_at": ingestion_enabled_at,
+        "committed": committed,
+    }
 
 
 def enable_crypto_ingestion(
@@ -2176,6 +2222,7 @@ def enable_crypto_ingestion(
         tenant=tenant,
         primary_url=primary_url,
         secondary_url=secondary_url,
+        chain_id=active_client.chain_id,
     )
     if errors:
         raise ValidationError(errors)
@@ -2201,34 +2248,32 @@ def enable_crypto_ingestion(
         current_scan_block = (
             existing_scan_state.last_scanned_block if existing_scan_state else 0
         )
-        return {
-            "tenant_id": tenant.id,
-            "tenant_name": tenant.name,
-            "active_address": active_address.address,
-            "chain_id": primary_health.chain_id,
-            "primary_safe_block": primary_health.safe_block,
-            "secondary_safe_block": secondary_health.safe_block,
-            "agreed_safe_block": agreed_safe_block,
-            "initial_scan_block": initial_scan_block,
-            "scan_state_block": (
+        return _build_enable_crypto_ingestion_result(
+            tenant=tenant,
+            active_address=active_address,
+            primary_health=primary_health,
+            secondary_health=secondary_health,
+            agreed_safe_block=agreed_safe_block,
+            initial_scan_block=initial_scan_block,
+            scan_state_block=(
                 current_scan_block if current_scan_block > 0 else initial_scan_block
             ),
-            "scan_state_initialized": bool(
+            scan_state_initialized=bool(
                 existing_scan_state and existing_scan_state.last_scanned_block > 0
             ),
-            "already_enabled": bool(
+            already_enabled=bool(
                 existing_account and existing_account.ingestion_enabled
             ),
-            "ingestion_enabled": bool(
+            ingestion_enabled=bool(
                 existing_account and existing_account.ingestion_enabled
             ),
-            "ingestion_enabled_at": (
+            ingestion_enabled_at=(
                 (existing_account.config or {}).get("ingestion_enabled_at")
                 if existing_account
                 else None
             ),
-            "committed": False,
-        }
+            committed=False,
+        )
 
     now = timezone.now()
     with transaction.atomic():
@@ -2237,6 +2282,7 @@ def enable_crypto_ingestion(
             tenant=locked_tenant,
             primary_url=primary_url,
             secondary_url=secondary_url,
+            chain_id=active_client.chain_id,
         )
         if locked_errors:
             raise ValidationError(locked_errors)
@@ -2274,22 +2320,20 @@ def enable_crypto_ingestion(
             account.config = config
             account.save(update_fields=["ingestion_enabled", "config", "updated_at"])
 
-        return {
-            "tenant_id": locked_tenant.id,
-            "tenant_name": locked_tenant.name,
-            "active_address": locked_address.address,
-            "chain_id": primary_health.chain_id,
-            "primary_safe_block": primary_health.safe_block,
-            "secondary_safe_block": secondary_health.safe_block,
-            "agreed_safe_block": agreed_safe_block,
-            "initial_scan_block": initial_scan_block,
-            "scan_state_block": scan_state.last_scanned_block,
-            "scan_state_initialized": scan_state_initialized,
-            "already_enabled": already_enabled,
-            "ingestion_enabled": account.ingestion_enabled,
-            "ingestion_enabled_at": config["ingestion_enabled_at"],
-            "committed": True,
-        }
+        return _build_enable_crypto_ingestion_result(
+            tenant=locked_tenant,
+            active_address=locked_address,
+            primary_health=primary_health,
+            secondary_health=secondary_health,
+            agreed_safe_block=agreed_safe_block,
+            initial_scan_block=initial_scan_block,
+            scan_state_block=scan_state.last_scanned_block,
+            scan_state_initialized=scan_state_initialized,
+            already_enabled=already_enabled,
+            ingestion_enabled=account.ingestion_enabled,
+            ingestion_enabled_at=config["ingestion_enabled_at"],
+            committed=True,
+        )
 
 
 def __getattr__(name: str) -> object:

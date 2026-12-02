@@ -568,6 +568,140 @@ class ConcurrentCryptoTriageTests(TransactionTestCase):
         )
         self.assertEqual(retry_row.status, Payment.Status.PENDING_VERIFICATION)
 
+    @override_settings(AUTO_CREDIT_ENABLED=True)
+    def test_concurrent_student_unasserted_claim_vs_teacher_assign_auto_credit_yields_single_credit(
+        self,
+    ):
+        """
+        With AUTO_CREDIT_ENABLED=True and a prior completed deposit, simultaneous
+        student unasserted TXID claim and teacher Assign Student & Credit race
+        under select_for_update() must yield exactly 1 credit and zero double-credits.
+        """
+        txhash = "0x" + "9f" * 32
+        now = timezone.now()
+        Payment.objects.create(
+            tenant=self.tenant,
+            order=None,
+            claimed_by=self.student_a,
+            provider="crypto_usdt",
+            external_id="bsc_usdt:prior-race:0",
+            txhash="0x" + "1e" * 32,
+            log_index=0,
+            gross_amount=Decimal("20.00"),
+            fee_amount=Decimal("0.00"),
+            net_amount=Decimal("20.00"),
+            currency="USD",
+            status=Payment.Status.COMPLETED,
+            completed_at=now - timedelta(days=1),
+        )
+        order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student_a,
+            amount=Decimal("30.00"),
+        )
+        unasserted = Payment.objects.create(
+            tenant=self.tenant,
+            order=None,
+            claimed_by=None,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:{txhash}:0",
+            txhash=txhash,
+            log_index=0,
+            gross_amount=Decimal("30.00"),
+            fee_amount=Decimal("0.00"),
+            net_amount=Decimal("30.00"),
+            currency="USD",
+            status=Payment.Status.NEEDS_REVIEW,
+            raw_metadata={
+                "review_reason": "unasserted",
+                "unasserted": True,
+                "verified_at": now.isoformat(),
+                "block_time": (order.created_at + timedelta(seconds=5)).isoformat(),
+                "to_address": self.VALID_ADDRESS,
+            },
+        )
+
+        barrier = threading.Barrier(2)
+        student_results = []
+        teacher_results = []
+        student_exceptions = []
+        teacher_exceptions = []
+        lock = threading.Lock()
+
+        def _student_claim():
+            try:
+                barrier.wait(timeout=10.0)
+                res = submit_txid_for_order(
+                    tenant=self.tenant,
+                    student=self.student_a,
+                    order=Order.objects.get(pk=order.pk),
+                    raw_txhash=txhash,
+                )
+                with lock:
+                    student_results.append(res)
+            except Exception as exc:
+                with lock:
+                    student_exceptions.append(exc)
+            finally:
+                connection.close()
+
+        def _teacher_assign():
+            try:
+                barrier.wait(timeout=10.0)
+                res = assign_and_credit_crypto_deposit(
+                    tenant=self.tenant,
+                    payment=Payment.objects.get(pk=unasserted.pk),
+                    student=self.student_b,
+                    admin_user=self.teacher,
+                )
+                with lock:
+                    teacher_results.append(res)
+            except Exception as exc:
+                with lock:
+                    teacher_exceptions.append(exc)
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            for future in as_completed(
+                [executor.submit(_student_claim), executor.submit(_teacher_assign)]
+            ):
+                future.result()
+
+        self.assertEqual(len(student_results) + len(teacher_results), 1)
+        self.assertEqual(len(student_exceptions) + len(teacher_exceptions), 1)
+        unasserted.refresh_from_db()
+        self.assertEqual(unasserted.status, Payment.Status.COMPLETED)
+        self.assertEqual(LedgerEntry.objects.count(), 1)
+        total_credited = sum(
+            w.settled_balance for w in Wallet.objects.filter(tenant=self.tenant)
+        )
+        self.assertEqual(total_credited, Decimal("30.00"))
+        self.assertEqual(reconcile_wallet_balances_task(), 0)
+
+
+def _run_barrier_workers(worker_fns):
+    barrier = threading.Barrier(len(worker_fns))
+    unexpected_errors = []
+    lock = threading.Lock()
+
+    def _wrapped(fn):
+        try:
+            barrier.wait(timeout=10.0)
+            fn()
+        except Exception as exc:  # pragma: no cover
+            with lock:
+                unexpected_errors.append(exc)
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=len(worker_fns)) as executor:
+        for future in as_completed(
+            [executor.submit(_wrapped, fn) for fn in worker_fns]
+        ):
+            future.result()
+    return unexpected_errors
+
 
 class ConcurrentCryptoBatchAndDeadlockTests(TransactionTestCase):
     """
@@ -746,39 +880,14 @@ class ConcurrentCryptoBatchAndDeadlockTests(TransactionTestCase):
             logs=logs,
         )
 
-        barrier = threading.Barrier(2)
-        errors = []
-        lock = threading.Lock()
-
-        def _verify_worker():
-            try:
-                barrier.wait(timeout=10.0)
-                process_txid_verification(
+        errors = _run_barrier_workers(
+            [
+                lambda: process_txid_verification(
                     payment_id=pending_payment.id, verifier=verifier
-                )
-            except Exception as exc:  # pragma: no cover
-                with lock:
-                    errors.append(exc)
-            finally:
-                connection.close()
-
-        def _sweeper_worker():
-            try:
-                barrier.wait(timeout=10.0)
-                scan_finalized_blocks(client=client, verifier=verifier)
-            except Exception as exc:  # pragma: no cover
-                with lock:
-                    errors.append(exc)
-            finally:
-                connection.close()
-
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            futures = [
-                executor.submit(_verify_worker),
-                executor.submit(_sweeper_worker),
+                ),
+                lambda: scan_finalized_blocks(client=client, verifier=verifier),
             ]
-            for future in as_completed(futures):
-                future.result()
+        )
 
         self.assertEqual(errors, [])
         split_rows = list(
@@ -801,43 +910,21 @@ class ConcurrentCryptoBatchAndDeadlockTests(TransactionTestCase):
         )
 
         # Now concurrently triage both split rows (approve for student_a, assign for student_b)
-        triage_barrier = threading.Barrier(2)
-        triage_errors = []
-
-        def _approve_first():
-            try:
-                triage_barrier.wait(timeout=10.0)
-                approve_crypto_deposit(
+        triage_errors = _run_barrier_workers(
+            [
+                lambda: approve_crypto_deposit(
                     tenant=self.tenant,
                     payment=Payment.objects.get(pk=split_rows[0].pk),
                     admin_user=self.teacher,
-                )
-            except Exception as exc:  # pragma: no cover
-                with lock:
-                    triage_errors.append(exc)
-            finally:
-                connection.close()
-
-        def _assign_second():
-            try:
-                triage_barrier.wait(timeout=10.0)
-                assign_and_credit_crypto_deposit(
+                ),
+                lambda: assign_and_credit_crypto_deposit(
                     tenant=self.tenant,
                     payment=Payment.objects.get(pk=split_rows[1].pk),
                     student=self.student_b,
                     admin_user=self.teacher,
-                )
-            except Exception as exc:  # pragma: no cover
-                with lock:
-                    triage_errors.append(exc)
-            finally:
-                connection.close()
-
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            for future in as_completed(
-                [executor.submit(_approve_first), executor.submit(_assign_second)]
-            ):
-                future.result()
+                ),
+            ]
+        )
 
         self.assertEqual(triage_errors, [])
         wallet_a = Wallet.objects.get(tenant=self.tenant, user=self.student_a)
@@ -919,26 +1006,11 @@ class ConcurrentCryptoBatchAndDeadlockTests(TransactionTestCase):
             block_time=order.created_at + timedelta(seconds=5),
         )
 
-        barrier = threading.Barrier(3)
-        unexpected_errors = []
         cancel_outcomes = []
         lock = threading.Lock()
 
-        def _verify_auto_credit():
-            try:
-                barrier.wait(timeout=10.0)
-                process_txid_verification(
-                    payment_id=pending_payment.id, verifier=verifier
-                )
-            except Exception as exc:  # pragma: no cover
-                with lock:
-                    unexpected_errors.append(exc)
-            finally:
-                connection.close()
-
         def _cancel_order():
             try:
-                barrier.wait(timeout=10.0)
                 cancel_pending_topup_order(
                     tenant=self.tenant,
                     student=self.student_a,
@@ -949,37 +1021,23 @@ class ConcurrentCryptoBatchAndDeadlockTests(TransactionTestCase):
             except TopupOrderConflictError:
                 with lock:
                     cancel_outcomes.append("conflict_409")
-            except Exception as exc:  # pragma: no cover
-                with lock:
-                    unexpected_errors.append(exc)
-            finally:
-                connection.close()
 
-        def _reserve_wallet():
-            try:
-                barrier.wait(timeout=10.0)
-                reserve_funds(
+        unexpected_errors = _run_barrier_workers(
+            [
+                lambda: process_txid_verification(
+                    payment_id=pending_payment.id, verifier=verifier
+                ),
+                _cancel_order,
+                lambda: reserve_funds(
                     tenant=self.tenant,
                     wallet=Wallet.objects.get(pk=wallet_a.pk),
                     amount=Decimal("10.00"),
                     idempotency_key="deadlock-test-reserve-10",
                     reference_id="booking_deadlock_1",
                     description="Concurrent booking hold",
-                )
-            except Exception as exc:  # pragma: no cover
-                with lock:
-                    unexpected_errors.append(exc)
-            finally:
-                connection.close()
-
-        with ThreadPoolExecutor(max_workers=3) as executor:
-            futures = [
-                executor.submit(_verify_auto_credit),
-                executor.submit(_cancel_order),
-                executor.submit(_reserve_wallet),
+                ),
             ]
-            for future in as_completed(futures):
-                future.result()
+        )
 
         self.assertEqual(unexpected_errors, [])
         # Active PENDING_VERIFICATION/COMPLETED payment blocks cancellation cleanly

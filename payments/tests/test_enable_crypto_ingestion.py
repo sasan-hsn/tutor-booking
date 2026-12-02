@@ -309,6 +309,24 @@ class EnableCryptoIngestionCommandTests(TestCase):
         self.assertIn("connection refused", str(ctx.exception))
         self.assertFalse(BlockchainScanState.objects.exists())
 
+    @override_settings(BSC_CHAIN_ID=97)
+    def test_fails_when_bsc_chain_id_setting_is_not_56(self):
+        fake_call, calls = _make_probe_transport(
+            primary_chain_id=97, secondary_chain_id=97
+        )
+
+        with patch.object(RequestsJsonRpcTransport, "__call__", fake_call):
+            with self.assertRaises(CommandError) as ctx:
+                call_command(
+                    "enable_crypto_ingestion",
+                    tenant_id=self.tenant.id,
+                    confirm=True,
+                    stdout=io.StringIO(),
+                )
+        self.assertIn("56", str(ctx.exception))
+        self.assertEqual(calls, [])
+        self.assertFalse(BlockchainScanState.objects.exists())
+
     def test_fails_when_tenant_missing(self):
         with self.assertRaises(CommandError):
             call_command(
