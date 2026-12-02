@@ -191,6 +191,11 @@ def _attach_receiving_address_display_fields(
     return active_addr, pending_addr
 
 
+_CRYPTO_REVIEW_REASON_LABELS: dict[str, str] = {
+    ReviewReason.RPC_VERIFICATION_PENDING.value: "RPC Verification Pending",
+}
+
+
 def _attach_crypto_review_display_fields(
     payments_list: list[Payment],
     viewer_tz: ZoneInfo,
@@ -212,7 +217,10 @@ def _attach_crypto_review_display_fields(
             else "Unlinked"
         )
         item.review_reason = caps.review_reason
-        item.review_reason_label = caps.review_reason.replace("_", " ").title()
+        item.review_reason_label = _CRYPTO_REVIEW_REASON_LABELS.get(
+            caps.review_reason,
+            caps.review_reason.replace("_", " ").title(),
+        )
         item.is_wrong_token = caps.is_wrong_token
         item.is_verified = caps.is_verified
         verified_dt = parse_payment_verified_at(item)

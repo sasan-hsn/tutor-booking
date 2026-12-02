@@ -434,6 +434,28 @@
         let reconnectTimer = null;
         let socket = null;
         let isExplicitlyClosed = false;
+        let recentTopupNotificationAt = 0;
+        let recentWalletCreditToast = null;
+        const toastedNotificationIds = new Set();
+        const TOPUP_TOAST_DEDUP_WINDOW_MS = 5000;
+
+        function dismissToastElement(toastEl) {
+            if (!toastEl) return;
+            if (
+                typeof window !== 'undefined'
+                && window.bootstrap
+                && window.bootstrap.Toast
+                && typeof window.bootstrap.Toast.getInstance === 'function'
+            ) {
+                const instance = window.bootstrap.Toast.getInstance(toastEl);
+                if (instance && typeof instance.dispose === 'function') {
+                    instance.dispose();
+                }
+            }
+            if (typeof toastEl.remove === 'function') {
+                toastEl.remove();
+            }
+        }
 
         function connect() {
             if (isExplicitlyClosed) return;
@@ -470,7 +492,33 @@
                             prependNotificationItem(data, listEl);
                         }
                         if (toastContainerEl) {
-                            showNotificationToast(data, toastContainerEl, { elements });
+                            const isTopupOutcome = (
+                                data.event_type === 'topup_credited'
+                                || data.event_type === 'topup_rejected'
+                            );
+                            const alreadyToasted = (
+                                typeof data.id !== 'undefined'
+                                && data.id !== null
+                                && toastedNotificationIds.has(data.id)
+                            );
+                            if (isTopupOutcome) {
+                                const now = Date.now();
+                                recentTopupNotificationAt = now;
+                                if (
+                                    data.event_type === 'topup_credited'
+                                    && recentWalletCreditToast
+                                    && (now - recentWalletCreditToast.timestamp) < TOPUP_TOAST_DEDUP_WINDOW_MS
+                                ) {
+                                    dismissToastElement(recentWalletCreditToast.toastEl);
+                                    recentWalletCreditToast = null;
+                                }
+                            }
+                            if (!alreadyToasted) {
+                                if (typeof data.id !== 'undefined' && data.id !== null) {
+                                    toastedNotificationIds.add(data.id);
+                                }
+                                showNotificationToast(data, toastContainerEl, { elements });
+                            }
                         }
 
                         dispatchNotificationEvent('tutor:notification', data);
@@ -486,7 +534,19 @@
                     } else if (data && data.type === 'wallet_balance_updated') {
                         handleWalletBalanceUpdated(data);
                         if (toastContainerEl) {
-                            showNotificationToast(data, toastContainerEl, { elements });
+                            const now = Date.now();
+                            const isCreditEvent = !data.entry_type || data.entry_type === 'CREDIT';
+                            const suppressedByTopupNotification = (
+                                isCreditEvent
+                                && recentTopupNotificationAt > 0
+                                && (now - recentTopupNotificationAt) < TOPUP_TOAST_DEDUP_WINDOW_MS
+                            );
+                            if (!suppressedByTopupNotification) {
+                                const toastEl = showNotificationToast(data, toastContainerEl, { elements });
+                                if (isCreditEvent && toastEl) {
+                                    recentWalletCreditToast = { toastEl, timestamp: now };
+                                }
+                            }
                         }
                         dispatchNotificationEvent('tutor:wallet:updated', data);
                     } else if (data && data.type === 'topup_status_updated') {

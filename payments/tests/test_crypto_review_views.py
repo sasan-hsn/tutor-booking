@@ -202,6 +202,22 @@ class TeacherCryptoReviewQueueViewTests(RoleTestCase):
         self.assertIn("btn-crypto-manual-credit", html)
         self.assertIn("btn-crypto-reject", html)
 
+    def test_rpc_verification_pending_badge_uses_uppercase_rpc_acronym(self):
+        self._make_review_payment(
+            order=None,
+            claimed_by=self.student_user,
+            amount=Decimal("0.00"),
+            review_reason="rpc_verification_pending",
+            verified_at=None,
+            txhash="0x" + "c4" * 32,
+            log_index=None,
+        )
+        resp = self.teacher_client.get(reverse("payments:teacher_finance"))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+        self.assertIn("RPC Verification Pending", html)
+        self.assertNotIn("Rpc Verification Pending", html)
+
     @override_settings(BSC_SCAN_LAG_ALERT_MINUTES=15)
     def test_amber_rpc_outage_banner_displayed_on_failures_or_lag(self):
         # Healthy state -> no banner
