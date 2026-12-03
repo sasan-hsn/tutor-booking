@@ -542,7 +542,7 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(formatDisputeCountdown(pastDeadline, nowMs), 'Auto-expiring');
     });
 
-    test('Resolve Dispute modal opens for student/teacher favor, submits POST, and updates DOM', async () => {
+    test('Resolve Dispute modal opens for student/teacher favor, suppresses duplicate WS toast, and updates DOM', async () => {
         elements.financeDisputesContainer = new MockEl('DIV', 'financeDisputesContainer');
         elements.resolveDisputeModal = new MockEl('DIV', 'resolveDisputeModal');
         elements.resolveDisputeForm = new MockEl('FORM', 'resolveDisputeForm');
@@ -552,10 +552,19 @@ describe('Teacher Finance JS Controller', () => {
         elements.resolveDisputeErrorAlert.classList.add('d-none');
         elements.resolveDisputeSubmitBtn = new MockEl('BUTTON', 'resolveDisputeSubmitBtn');
 
+        const suppressEvents = [];
+        mockDoc.addEventListener('tutor:suppress-notification-toast', (e) => {
+            suppressEvents.push(e.detail);
+        });
+
         let fetchedUrl = null;
+        let sawPreSubmitSuppression = false;
         global.FormData = function (form) { return { _form: form }; };
         global.fetch = async (url) => {
             fetchedUrl = url;
+            sawPreSubmitSuppression = suppressEvents.some(
+                (d) => d && d.eventType === 'dispute_resolved' && d.durationMs > 0
+            );
             return {
                 ok: true,
                 json: async () => ({
@@ -596,13 +605,15 @@ describe('Teacher Finance JS Controller', () => {
         await submitHandler({ preventDefault: () => {} });
 
         assert.strictEqual(fetchedUrl, '/dashboard/finance/disputes/42/resolve/');
+        assert.strictEqual(sawPreSubmitSuppression, true);
         assert.strictEqual(modalHidden, true);
         assert.strictEqual(elements.financeDisputesContainer.innerHTML, '<div id="dq">Empty</div>');
         assert.strictEqual(elements.financeOverviewContainer.innerHTML, '<div id="ov">Released</div>');
         assert.strictEqual(elements.financeLedgerContainer.innerHTML, '<div id="lg">RELEASE</div>');
+        assert.strictEqual(elements.notificationToastContainer.children.length, 1);
     });
 
-    test('Resolve Dispute modal displays inline error on 409 without closing', async () => {
+    test('Resolve Dispute modal displays inline error on 409 without closing and clears toast suppression', async () => {
         elements.financeDisputesContainer = new MockEl('DIV', 'financeDisputesContainer');
         elements.resolveDisputeModal = new MockEl('DIV', 'resolveDisputeModal');
         elements.resolveDisputeForm = new MockEl('FORM', 'resolveDisputeForm');
@@ -611,6 +622,11 @@ describe('Teacher Finance JS Controller', () => {
         elements.resolveDisputeErrorAlert = new MockEl('DIV', 'resolveDisputeErrorAlert');
         elements.resolveDisputeErrorAlert.classList.add('d-none');
         elements.resolveDisputeSubmitBtn = new MockEl('BUTTON', 'resolveDisputeSubmitBtn');
+
+        const suppressEvents = [];
+        mockDoc.addEventListener('tutor:suppress-notification-toast', (e) => {
+            suppressEvents.push(e.detail);
+        });
 
         global.FormData = function () { return {}; };
         global.fetch = async () => ({
@@ -650,6 +666,10 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(
             elements.resolveDisputeErrorAlert.classList.contains('d-none'),
             false
+        );
+        assert.deepStrictEqual(
+            suppressEvents[suppressEvents.length - 1],
+            { eventType: 'dispute_resolved', active: false }
         );
     });
 

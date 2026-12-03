@@ -3644,3 +3644,10 @@ details.technical-disclosure > summary:focus-visible {
     color: var(--text-muted);
 }
 
+details.finance-history-disclosure > summary {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-main);
+    font-variant-numeric: tabular-nums;
+}
+

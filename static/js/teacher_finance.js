@@ -90,6 +90,18 @@
         callBootstrapMethod(tabEl, 'Tab', 'show');
     }
 
+    function setNotificationToastSuppression(documentRef, eventType, options) {
+        if (
+            !documentRef
+            || typeof documentRef.dispatchEvent !== 'function'
+            || typeof CustomEvent !== 'function'
+        ) {
+            return;
+        }
+        const detail = Object.assign({ eventType: eventType }, options || {});
+        documentRef.dispatchEvent(new CustomEvent('tutor:suppress-notification-toast', { detail: detail }));
+    }
+
     function showFinanceToast(message, containerEl, doc, options) {
         const documentRef = doc || (typeof document !== 'undefined' ? document : null);
         if (!containerEl || !documentRef) return null;
@@ -375,6 +387,9 @@
                 );
             } catch (_) {
                 showErrorAlert(errorAlert, 'Network error. Please try again.');
+                if (typeof onError === 'function') {
+                    onError(null);
+                }
             } finally {
                 if (submitBtn) {
                     submitBtn.disabled = false;
@@ -902,6 +917,21 @@
             defaultSuccessMessage: 'Dispute resolved successfully.',
             elements: elements,
             documentRef: documentRef,
+            beforeSubmit: function () {
+                setNotificationToastSuppression(documentRef, 'dispute_resolved', {
+                    durationMs: 10000,
+                });
+            },
+            onSuccess: function () {
+                setNotificationToastSuppression(documentRef, 'dispute_resolved', {
+                    durationMs: 5000,
+                });
+            },
+            onError: function () {
+                setNotificationToastSuppression(documentRef, 'dispute_resolved', {
+                    active: false,
+                });
+            },
         });
 
         bindFinanceFormSubmit({

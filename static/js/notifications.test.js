@@ -1066,4 +1066,52 @@ describe('Notifications Client Module', () => {
         assert.strictEqual(dispatchedTopupEvent.detail.status, 'REJECTED');
         client.disconnect();
     });
+
+    test('WebSocket skips toast when event_type is suppressed by active AJAX flow, while still updating bell & list', () => {
+        const client = notifications.initNotifications({
+            autoConnectWs: true,
+            WebSocketClass: MockWebSocket,
+        });
+        const ws = MockWebSocket.instances[0];
+        ws.simulateOpen();
+
+        global.document.dispatchEvent(new CustomEvent('tutor:suppress-notification-toast', {
+            detail: { eventType: 'dispute_resolved', durationMs: 5000 },
+        }));
+
+        ws.simulateMessage({
+            type: 'notification_message',
+            id: 701,
+            event_type: 'dispute_resolved',
+            level: 'info',
+            title: 'Lesson Dispute Resolved',
+            message: 'Dispute for Booking #42 with Alice was resolved in teacher favor.',
+            action_url: '/dashboard/finance/',
+            unread_count: 1,
+        });
+
+        assert.strictEqual(badgeCount.textContent, '1');
+        assert.strictEqual(list.querySelectorAll('.notification-item').length, 1);
+        assert.strictEqual(toastContainer.children.length, 0);
+
+        // Clearing suppression restores normal toast behavior for subsequent events
+        global.document.dispatchEvent(new CustomEvent('tutor:suppress-notification-toast', {
+            detail: { eventType: 'dispute_resolved', active: false },
+        }));
+
+        ws.simulateMessage({
+            type: 'notification_message',
+            id: 702,
+            event_type: 'dispute_resolved',
+            level: 'info',
+            title: 'Lesson Dispute Resolved',
+            message: 'Dispute for Booking #43 auto-expired.',
+            action_url: '/dashboard/finance/',
+            unread_count: 2,
+        });
+
+        assert.strictEqual(badgeCount.textContent, '2');
+        assert.strictEqual(toastContainer.children.length, 1);
+        client.disconnect();
+    });
 });

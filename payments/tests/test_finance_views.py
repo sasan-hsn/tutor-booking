@@ -875,7 +875,15 @@ class TeacherPayoutReviewQueueTests(RoleTestCase):
         self.assertNotIn(f'data-payout-id="{completed_payout.id}"', html)
         self.assertNotIn(f'data-payout-id="{rejected_payout.id}"', html)
         history_split = html.split('id="financeHistoryPane"', 1)[1]
-        self.assertIn("Past Refund Requests", history_split)
+        self.assertIn("Past Refund Requests (2)", history_split)
+        self.assertRegex(
+            history_split,
+            r"<details(?![^>]*\bopen\b)[^>]*>\s*<summary>Past Refund Requests \(2\)</summary>",
+        )
+        self.assertLess(
+            history_split.index("Activity History"),
+            history_split.index("Past Refund Requests (2)"),
+        )
         self.assertIn(f'data-history-payout-id="{completed_payout.id}"', history_split)
 
         # Unconfirmed and other-tenant payouts must be absent
@@ -1383,7 +1391,11 @@ class TeacherLedgerCsvExportTests(RoleTestCase):
         self.assertEqual(student_resp.status_code, 403)
 
         finance_resp = self.teacher_client.get(reverse("payments:teacher_finance"))
-        self.assertContains(finance_resp, "Export Ledger CSV")
+        self.assertNotContains(finance_resp, 'id="exportLedgerCsvBtn"')
+        self.assertNotContains(finance_resp, "Export Ledger CSV")
+        self.assertContains(finance_resp, 'id="openManualTopupBtn"')
+        self.assertContains(finance_resp, 'id="historyExportLedgerCsvBtn"')
+        self.assertContains(finance_resp, "Export CSV")
         self.assertContains(finance_resp, f'href="{export_url}"')
 
     def test_csv_export_includes_tenant_ledger_entries_and_sanitizes_formula_injection(
