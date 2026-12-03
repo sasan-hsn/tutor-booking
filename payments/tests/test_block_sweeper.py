@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from django.conf import settings
 from django.core import mail
@@ -954,7 +954,28 @@ class SweeperCandidateProcessingTests(TestCase):
         self.assertEqual(Wallet.objects.count(), 0)
         self.assertEqual(LedgerEntry.objects.count(), 0)
 
-        # Teacher notified via in-platform Notification and email
+        # Teacher is NOT immediately notified while inside the grace period
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.teacher,
+                event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+            ).count(),
+            0,
+        )
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Once the grace period elapses, teacher is notified once
+        idle_transport, _ = _build_sweeper_rpc_transport(safe_block=50_000_020)
+        with (
+            self.captureOnCommitCallbacks(execute=True),
+            patch(
+                "payments.providers.crypto_usdt.rpc.RequestsJsonRpcTransport.__call__",
+                autospec=True,
+                side_effect=idle_transport,
+            ),
+        ):
+            scan_finalized_blocks(now=timezone.now() + timedelta(minutes=11))
+
         self.assertEqual(
             Notification.objects.filter(
                 recipient=self.teacher,
@@ -2068,3 +2089,399 @@ class SweeperStuckRecoveryAndAlertsTests(TestCase):
             resolved,
             datetime.fromtimestamp(fallback_ts, tz=dt_timezone.utc),
         )
+
+
+@override_settings(
+    BSC_RPC_PRIMARY_URL=PRIMARY_URL,
+    BSC_RPC_SECONDARY_URL=SECONDARY_URL,
+    AUTO_CREDIT_ENABLED=True,
+    UNASSERTED_DEPOSIT_ALERT_GRACE_MINUTES=10,
+)
+class UnassertedDepositGracePeriodAndNotificationResolutionTests(TestCase):
+    def setUp(self):
+        self.teacher = User.objects.create_user(
+            username="grace_teacher",
+            password="testpassword",
+            role=User.Role.TEACHER,
+            email="grace_teacher@example.com",
+        )
+        self.tenant = Tenant.objects.get(teacher_profile=self.teacher.teacher_profile)
+        TenantPaymentAccount.objects.create(
+            tenant=self.tenant,
+            provider="crypto_usdt",
+            ingestion_enabled=True,
+        )
+        PaymentAddress.objects.create(
+            tenant=self.tenant,
+            provider="crypto_usdt",
+            address=ACTIVE_ADDR,
+            status=PaymentAddress.Status.ACTIVE,
+        )
+        self.student = User.objects.create_user(
+            username="grace_student",
+            password="testpassword",
+            role=User.Role.STUDENT,
+            email="grace_student@example.com",
+        )
+        # Prior completed crypto deposit so student passes first-deposit auto-credit gate
+        Payment.objects.create(
+            tenant=self.tenant,
+            claimed_by=self.student,
+            provider="crypto_usdt",
+            external_id="bsc_usdt:0x" + "09" * 32 + ":0",
+            txhash="0x" + "09" * 32,
+            log_index=0,
+            gross_amount=Decimal("20.00"),
+            net_amount=Decimal("20.00"),
+            status=Payment.Status.COMPLETED,
+        )
+        BlockchainScanState.objects.create(
+            provider="crypto_usdt",
+            last_scanned_block=50_000_000,
+            last_scanned_block_time=timezone.now() - timedelta(minutes=1),
+        )
+
+    def _sweep_unasserted_deposit(
+        self,
+        *,
+        txhash: str,
+        amount_str: str = "25.00",
+        block_time: datetime | None = None,
+        sweep_now: datetime | None = None,
+    ) -> Payment:
+        from payments.providers.crypto_usdt.services import scan_finalized_blocks
+
+        resolved_block_time = block_time or (timezone.now() + timedelta(seconds=5))
+        log = _make_usdt_log(
+            txhash=txhash,
+            block_number=50_000_010,
+            log_index=0,
+            amount_str=amount_str,
+        )
+        receipts = {
+            txhash: {
+                "blockNumber": hex(50_000_010),
+                "blockHash": BLOCK_HASH,
+                "status": "0x1",
+                "logs": [log],
+            }
+        }
+        transport, _ = _build_sweeper_rpc_transport(
+            safe_block=50_000_020,
+            block_timestamps={
+                50_000_010: int(resolved_block_time.timestamp()),
+                50_000_020: int(resolved_block_time.timestamp()),
+            },
+            logs_handler=lambda url, f: [log],
+            receipts=receipts,
+        )
+        with (
+            self.captureOnCommitCallbacks(execute=True),
+            patch(
+                "payments.providers.crypto_usdt.rpc.RequestsJsonRpcTransport.__call__",
+                autospec=True,
+                side_effect=transport,
+            ),
+        ):
+            scan_finalized_blocks(now=sweep_now)
+        return Payment.objects.get(txhash=txhash, log_index=0)
+
+    def _run_sweeper_at(self, run_now: datetime) -> int:
+        from payments.providers.crypto_usdt.services import scan_finalized_blocks
+
+        transport, _ = _build_sweeper_rpc_transport(safe_block=50_000_020)
+        with (
+            self.captureOnCommitCallbacks(execute=True),
+            patch(
+                "payments.providers.crypto_usdt.rpc.RequestsJsonRpcTransport.__call__",
+                autospec=True,
+                side_effect=transport,
+            ),
+        ):
+            return scan_finalized_blocks(now=run_now)
+
+    def test_sweeper_ingests_unasserted_deposit_with_no_immediate_teacher_alert(self):
+        order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student,
+            amount=Decimal("25.00"),
+        )
+        txhash = "0x" + "a1" * 32
+        mail.outbox.clear()
+
+        payment = self._sweep_unasserted_deposit(
+            txhash=txhash,
+            block_time=order.created_at + timedelta(seconds=10),
+        )
+
+        self.assertEqual(payment.status, Payment.Status.NEEDS_REVIEW)
+        self.assertTrue(payment.raw_metadata.get("unasserted"))
+        self.assertIsNone(payment.raw_metadata.get("unasserted_alert_sent_at"))
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.teacher,
+                event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+            ).count(),
+            0,
+        )
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_student_submits_txid_within_grace_period_auto_credits_with_zero_teacher_warnings(
+        self,
+    ):
+        from payments.providers.crypto_usdt.services import submit_txid_for_order
+
+        order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student,
+            amount=Decimal("25.00"),
+        )
+        txhash = "0x" + "a2" * 32
+        mail.outbox.clear()
+
+        payment = self._sweep_unasserted_deposit(
+            txhash=txhash,
+            block_time=order.created_at + timedelta(seconds=10),
+        )
+
+        # Still within grace period at +5 minutes: no teacher alert
+        self._run_sweeper_at(payment.created_at + timedelta(minutes=5))
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.teacher,
+                event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+            ).count(),
+            0,
+        )
+
+        # Student submits TXID within grace period -> binds & auto-credits
+        with self.captureOnCommitCallbacks(execute=True):
+            res = submit_txid_for_order(
+                tenant=self.tenant,
+                student=self.student,
+                order=order,
+                raw_txhash=txhash,
+            )
+
+        self.assertTrue(res.bound_unasserted)
+        self.assertEqual(res.payment.status, Payment.Status.COMPLETED)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.COMPLETED)
+
+        # Subsequent sweeper runs well past 10 minutes must never fire a warning alert
+        self._run_sweeper_at(payment.created_at + timedelta(minutes=20))
+
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.teacher,
+                event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+            ).count(),
+            0,
+        )
+        # Only student credited email was sent; zero teacher Needs Review emails
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.student.email])
+
+    def test_unasserted_deposit_past_grace_period_alerts_teacher_once_idempotently(
+        self,
+    ):
+        txhash = "0x" + "a3" * 32
+        mail.outbox.clear()
+
+        payment = self._sweep_unasserted_deposit(txhash=txhash)
+
+        # Before grace period (9m59s): zero alerts
+        alerted_early = self._run_sweeper_at(
+            payment.created_at + timedelta(minutes=9, seconds=59)
+        )
+        self.assertEqual(alerted_early, 0)
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.teacher,
+                event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+            ).count(),
+            0,
+        )
+        self.assertEqual(len(mail.outbox), 0)
+
+        # After grace period (10m01s): fires exactly once
+        alerted_due = self._run_sweeper_at(
+            payment.created_at + timedelta(minutes=10, seconds=1)
+        )
+        self.assertEqual(alerted_due, 1)
+        payment.refresh_from_db()
+        self.assertIsNotNone(payment.raw_metadata.get("unasserted_alert_sent_at"))
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.teacher,
+                event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+            ).count(),
+            1,
+        )
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.teacher.email])
+
+        # Subsequent sweeps stay idempotent (0 additional notifications or emails)
+        alerted_repeat = self._run_sweeper_at(
+            payment.created_at + timedelta(minutes=15)
+        )
+        self.assertEqual(alerted_repeat, 0)
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.teacher,
+                event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+            ).count(),
+            1,
+        )
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_alerted_unasserted_deposit_claimed_and_credited_marks_stale_notification_read(
+        self,
+    ):
+        from payments.providers.crypto_usdt.services import submit_txid_for_order
+
+        order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student,
+            amount=Decimal("25.00"),
+        )
+        txhash = "0x" + "a4" * 32
+        mail.outbox.clear()
+
+        payment = self._sweep_unasserted_deposit(
+            txhash=txhash,
+            block_time=order.created_at + timedelta(seconds=10),
+        )
+
+        # Grace period elapses -> teacher receives unread warning notification
+        self._run_sweeper_at(payment.created_at + timedelta(minutes=11))
+        stale_notif = Notification.objects.get(
+            recipient=self.teacher,
+            event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+            metadata__payment_id=payment.id,
+        )
+        self.assertFalse(stale_notif.is_read)
+        self.assertIsNone(stale_notif.read_at)
+
+        # Student later submits TXID -> deposit binds & auto-credits -> notification marked read
+        with patch("notifications.services.get_channel_layer") as mock_get_layer:
+            mock_layer = mock_get_layer.return_value
+            mock_layer.group_send = AsyncMock()
+            with self.captureOnCommitCallbacks(execute=True):
+                res = submit_txid_for_order(
+                    tenant=self.tenant,
+                    student=self.student,
+                    order=order,
+                    raw_txhash=txhash,
+                )
+
+        self.assertEqual(res.payment.status, Payment.Status.COMPLETED)
+        stale_notif.refresh_from_db()
+        self.assertTrue(stale_notif.is_read)
+        self.assertIsNotNone(stale_notif.read_at)
+        ws_payloads = [call.args[1] for call in mock_layer.group_send.call_args_list]
+        self.assertTrue(
+            any(
+                p.get("type") == "notification_read"
+                and stale_notif.id in p.get("notification_ids", [])
+                for p in ws_payloads
+            ),
+            f"Expected notification_read WS payload for notif #{stale_notif.id}, got {ws_payloads}",
+        )
+
+    def test_unasserted_deposit_claimed_within_grace_that_still_needs_review_notifies_teacher(
+        self,
+    ):
+        from payments.providers.crypto_usdt.services import submit_txid_for_order
+
+        order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student,
+            amount=Decimal("30.00"),
+        )
+        txhash = "0x" + "a5" * 32
+        mail.outbox.clear()
+
+        # Student underpaid ($25.00 vs $30.00 order) -> cannot auto-credit
+        payment = self._sweep_unasserted_deposit(
+            txhash=txhash,
+            amount_str="25.00",
+            block_time=order.created_at + timedelta(seconds=10),
+        )
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.teacher,
+                event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+            ).count(),
+            0,
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            res = submit_txid_for_order(
+                tenant=self.tenant,
+                student=self.student,
+                order=order,
+                raw_txhash=txhash,
+            )
+
+        self.assertEqual(res.payment.status, Payment.Status.NEEDS_REVIEW)
+        self.assertEqual(res.payment.raw_metadata.get("review_reason"), "underpayment")
+        notif = Notification.objects.get(
+            recipient=self.teacher,
+            event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+            metadata__payment_id=payment.id,
+        )
+        self.assertFalse(notif.is_read)
+        self.assertIn("underpayment", notif.message)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.teacher.email])
+
+    @override_settings(UNASSERTED_DEPOSIT_ALERT_GRACE_MINUTES=0)
+    def test_zero_grace_minutes_alerts_immediately_and_stays_idempotent(self):
+        txhash = "0x" + "a6" * 32
+        mail.outbox.clear()
+
+        payment = self._sweep_unasserted_deposit(txhash=txhash)
+
+        self.assertIsNotNone(payment.raw_metadata.get("unasserted_alert_sent_at"))
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.teacher,
+                event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+                metadata__payment_id=payment.id,
+            ).count(),
+            1,
+        )
+        self.assertEqual(len(mail.outbox), 1)
+
+        # Follow-up sweep does not duplicate
+        self.assertEqual(self._run_sweeper_at(timezone.now() + timedelta(minutes=5)), 0)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_teacher_assign_and_credit_marks_stale_needs_review_notification_read(self):
+        from payments.providers.crypto_usdt.services import (
+            assign_and_credit_crypto_deposit,
+        )
+
+        txhash = "0x" + "a7" * 32
+        payment = self._sweep_unasserted_deposit(txhash=txhash)
+        self._run_sweeper_at(payment.created_at + timedelta(minutes=11))
+
+        stale_notif = Notification.objects.get(
+            recipient=self.teacher,
+            event_type=Notification.EventType.TOPUP_NEEDS_REVIEW,
+            metadata__payment_id=payment.id,
+        )
+        self.assertFalse(stale_notif.is_read)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            assign_and_credit_crypto_deposit(
+                tenant=self.tenant,
+                payment=payment,
+                student=self.student,
+                admin_user=self.teacher,
+            )
+
+        stale_notif.refresh_from_db()
+        self.assertTrue(stale_notif.is_read)
+        self.assertIsNotNone(stale_notif.read_at)

@@ -59,17 +59,17 @@ def create_and_send_notification(
     return notification
 
 
-def mark_booking_notifications_as_read(recipient, booking_id, event_types=None):
+def _mark_metadata_notifications_as_read(
+    recipient, *, event_types=None, **metadata_filters
+):
     """
-    Mark unread notifications for `recipient` associated with `booking_id` as read.
-    Optionally filter by specific `event_types`.
-    Schedules a 'notification_read' broadcast to user's Channel group on commit.
-    Returns: tuple of (marked_ids: list[int], unread_count: int)
+    Mark unread notifications for `recipient` matching `metadata_filters`
+    (and optional `event_types`) as read and broadcast a 'notification_read' event.
     """
     qs = Notification.objects.filter(
         recipient=recipient,
         is_read=False,
-        metadata__booking_id=booking_id,
+        **metadata_filters,
     )
     if event_types:
         qs = qs.filter(event_type__in=event_types)
@@ -105,6 +105,34 @@ def mark_booking_notifications_as_read(recipient, booking_id, event_types=None):
 
     transaction.on_commit(broadcast)
     return marked_ids, unread_count
+
+
+def mark_booking_notifications_as_read(recipient, booking_id, event_types=None):
+    """
+    Mark unread notifications for `recipient` associated with `booking_id` as read.
+    Optionally filter by specific `event_types`.
+    Schedules a 'notification_read' broadcast to user's Channel group on commit.
+    Returns: tuple of (marked_ids: list[int], unread_count: int)
+    """
+    return _mark_metadata_notifications_as_read(
+        recipient,
+        event_types=event_types,
+        metadata__booking_id=booking_id,
+    )
+
+
+def mark_payment_notifications_as_read(recipient, payment_id, event_types=None):
+    """
+    Mark unread notifications for `recipient` associated with `payment_id` as read.
+    Optionally filter by specific `event_types`.
+    Schedules a 'notification_read' broadcast to user's Channel group on commit.
+    Returns: tuple of (marked_ids: list[int], unread_count: int)
+    """
+    return _mark_metadata_notifications_as_read(
+        recipient,
+        event_types=event_types,
+        metadata__payment_id=payment_id,
+    )
 
 
 class WalletToastSpec(NamedTuple):

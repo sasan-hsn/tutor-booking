@@ -605,6 +605,7 @@ def _bind_unasserted_payment(
         locked_payment.raw_metadata = meta
         locked_payment.save(update_fields=["raw_metadata"])
 
+    schedule_topup_needs_review_notification(payment=locked_payment)
     return locked_payment
 
 
@@ -963,8 +964,16 @@ def create_needs_review_crypto_payment(
     amount_usd: Decimal,
     raw_metadata: dict,
     currency: Optional[str] = None,
+    notify: bool = True,
 ) -> Payment:
-    """Create an unasserted NEEDS_REVIEW crypto_usdt Payment and schedule notification."""
+    """
+    Create an unasserted NEEDS_REVIEW crypto_usdt Payment and optionally
+    schedule the teacher NEEDS_REVIEW notification.
+    """
+    meta = dict(raw_metadata)
+    if notify and meta.get("unasserted") and not meta.get("unasserted_alert_sent_at"):
+        meta["unasserted_alert_sent_at"] = timezone.now().isoformat()
+
     created_payment = Payment.objects.create(
         tenant=tenant,
         order=None,
@@ -978,9 +987,10 @@ def create_needs_review_crypto_payment(
         net_amount=amount_usd,
         currency=currency or tenant.default_currency,
         status=Payment.Status.NEEDS_REVIEW,
-        raw_metadata=raw_metadata,
+        raw_metadata=meta,
     )
-    schedule_topup_needs_review_notification(payment=created_payment)
+    if notify:
+        schedule_topup_needs_review_notification(payment=created_payment)
     return created_payment
 
 

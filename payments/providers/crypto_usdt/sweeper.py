@@ -45,6 +45,7 @@ from payments.providers.crypto_usdt.verifier import (
     ReceiptVerificationResult,
     parse_removed_flag,
 )
+from payments.services import schedule_topup_needs_review_notification
 
 if TYPE_CHECKING:
     from accounts.models import Tenant
@@ -460,6 +461,7 @@ def _capture_unasserted_transfers(
                     log_index=transfer.log_index,
                     amount_usd=transfer.amount_usd,
                     raw_metadata=meta,
+                    notify=(_get_unasserted_alert_grace_minutes() <= 0),
                 )
                 created_count += 1
         except IntegrityError:
@@ -612,6 +614,93 @@ def _emit_sweeper_sentry_alerts(
                     "threshold_minutes": lag_minutes,
                 },
             )
+
+
+def _get_unasserted_alert_grace_minutes() -> int:
+    return max(
+        0,
+        int(getattr(settings, "UNASSERTED_DEPOSIT_ALERT_GRACE_MINUTES", 10)),
+    )
+
+
+def _pending_unasserted_alert_queryset(*, cutoff: datetime):
+    return (
+        Payment.objects.filter(
+            provider=CRYPTO_PROVIDER,
+            status=Payment.Status.NEEDS_REVIEW,
+            order__isnull=True,
+            claimed_by__isnull=True,
+            created_at__lte=cutoff,
+        )
+        .filter(
+            Q(raw_metadata__unasserted=True)
+            | Q(raw_metadata__review_reason=ReviewReason.UNASSERTED.value)
+        )
+        .filter(
+            ~Q(raw_metadata__has_key="unasserted_alert_sent_at")
+            | Q(raw_metadata__unasserted_alert_sent_at__isnull=True)
+        )
+    )
+
+
+def _is_eligible_for_delayed_unasserted_alert(
+    payment: Payment, *, cutoff: datetime
+) -> bool:
+    meta = payment.raw_metadata if isinstance(payment.raw_metadata, dict) else {}
+    return bool(
+        payment.provider == CRYPTO_PROVIDER
+        and payment.status == Payment.Status.NEEDS_REVIEW
+        and payment.order_id is None
+        and payment.claimed_by_id is None
+        and payment.created_at <= cutoff
+        and (
+            meta.get("unasserted") is True
+            or meta.get("review_reason") == ReviewReason.UNASSERTED.value
+        )
+        and not meta.get("unasserted_alert_sent_at")
+    )
+
+
+def _dispatch_unasserted_deposit_alerts(*, now: datetime) -> int:
+    """
+    Dispatch teacher NEEDS_REVIEW notifications and emails for unasserted crypto
+    deposits that remain unclaimed after UNASSERTED_DEPOSIT_ALERT_GRACE_MINUTES.
+    Idempotent under row-level locking via raw_metadata['unasserted_alert_sent_at'].
+    """
+    grace_minutes = _get_unasserted_alert_grace_minutes()
+    cutoff = now - timedelta(minutes=grace_minutes)
+    candidate_ids = list(
+        _pending_unasserted_alert_queryset(cutoff=cutoff)
+        .order_by("created_at", "id")
+        .values_list("id", flat=True)
+    )
+    alerted = 0
+    for payment_id in candidate_ids:
+        try:
+            with transaction.atomic():
+                locked_payment = (
+                    Payment.objects.select_for_update().filter(pk=payment_id).first()
+                )
+                if (
+                    locked_payment is None
+                    or not _is_eligible_for_delayed_unasserted_alert(
+                        locked_payment, cutoff=cutoff
+                    )
+                ):
+                    continue
+
+                meta = dict(locked_payment.raw_metadata or {})
+                meta["unasserted_alert_sent_at"] = now.isoformat()
+                locked_payment.raw_metadata = meta
+                locked_payment.save(update_fields=["raw_metadata"])
+                schedule_topup_needs_review_notification(payment=locked_payment)
+                alerted += 1
+        except Exception:
+            logger.exception(
+                "Delayed unasserted alert dispatch failed for Payment #%s.",
+                payment_id,
+            )
+    return alerted
 
 
 def _recover_stuck_pending_payments(
@@ -791,7 +880,15 @@ def scan_finalized_blocks(
         created_at__lte=current_time
         - timedelta(seconds=_STUCK_PAYMENT_RECOVERY_AGE_SECONDS),
     ).exists()
-    if not has_enabled_tenant and not has_stuck_payments:
+    grace_minutes = _get_unasserted_alert_grace_minutes()
+    has_pending_unasserted_alerts = _pending_unasserted_alert_queryset(
+        cutoff=current_time - timedelta(minutes=grace_minutes)
+    ).exists()
+    if (
+        not has_enabled_tenant
+        and not has_stuck_payments
+        and not has_pending_unasserted_alerts
+    ):
         return 0
 
     lease = _acquire_sweeper_lease(now=current_time)
@@ -841,6 +938,8 @@ def scan_finalized_blocks(
             verifier=active_verifier,
             now=current_time,
         )
+        alert_now = now if now is not None else timezone.now()
+        processed_count += _dispatch_unasserted_deposit_alerts(now=alert_now)
         return processed_count
     finally:
         _release_sweeper_lease(lease_until=lease_until)
