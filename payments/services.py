@@ -24,6 +24,7 @@ from booking.models import Booking
 from notifications.models import Notification
 from notifications.services import (
     create_and_send_notification,
+    mark_payment_notifications_as_read,
     schedule_user_ws_event,
 )
 from payments.eip55 import validate_bep20_address
@@ -637,6 +638,7 @@ def mark_payment_successful(
         import payments.tasks as payment_tasks
 
         if locked_payment.provider == DEFAULT_RECEIVING_ADDRESS_PROVIDER:
+            resolve_topup_needs_review_notifications(payment=locked_payment)
             schedule_topup_credited_notification(
                 payment=locked_payment,
                 student=student,
@@ -733,6 +735,25 @@ def schedule_payment_topup_status_updated(
             "failure_reason": meta.get("failure_reason") or "",
             "message": message,
         },
+    )
+
+
+def resolve_topup_needs_review_notifications(
+    *, payment: Payment
+) -> tuple[list[int], int]:
+    """
+    Mark any unread TOPUP_NEEDS_REVIEW notification for `payment` as read and
+    emit a notification_read WebSocket event to the teacher on commit.
+    """
+    teacher_profile = getattr(payment.tenant, "teacher_profile", None)
+    teacher_user = getattr(teacher_profile, "user", None) if teacher_profile else None
+    if teacher_user is None:
+        return [], 0
+
+    return mark_payment_notifications_as_read(
+        recipient=teacher_user,
+        payment_id=payment.id,
+        event_types=[Notification.EventType.TOPUP_NEEDS_REVIEW],
     )
 
 
