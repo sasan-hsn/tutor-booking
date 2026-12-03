@@ -1,5 +1,6 @@
 from datetime import timedelta
 from decimal import Decimal
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
@@ -93,6 +94,7 @@ from payments.services import (
     update_receiving_address,
     verify_and_reserve_payout,
 )
+from payments.txhash import format_short_txhash
 from wallet.exceptions import WalletFrozenError
 from wallet.models import LedgerEntry, Wallet
 from wallet.services import get_student_wallet_snapshot
@@ -192,7 +194,21 @@ def _attach_receiving_address_display_fields(
 
 
 _CRYPTO_REVIEW_REASON_LABELS: dict[str, str] = {
-    ReviewReason.RPC_VERIFICATION_PENDING.value: "RPC Verification Pending",
+    ReviewReason.UNASSERTED.value: "Unclaimed Deposit",
+    ReviewReason.WRONG_TOKEN.value: "Wrong Token",
+    ReviewReason.MULTIPLE_TRANSFERS.value: "Multiple Transfers",
+    ReviewReason.RETIRED_ADDRESS.value: "Previous Deposit Address",
+    ReviewReason.PRE_ORDER_DEPOSIT.value: "Early Deposit",
+    ReviewReason.EXPIRED_ORDER.value: "Expired Top-Up Order",
+    ReviewReason.LATE_DEPOSIT.value: "Late Deposit",
+    ReviewReason.UNDERPAYMENT.value: "Underpayment",
+    ReviewReason.OVERPAYMENT.value: "Overpayment",
+    ReviewReason.BELOW_MINIMUM.value: "Below Minimum",
+    ReviewReason.ABOVE_CEILING.value: "Above Auto-Credit Limit",
+    ReviewReason.FIRST_DEPOSIT.value: "First Deposit",
+    ReviewReason.AUTO_CREDIT_DISABLED.value: "Manual Approval Required",
+    ReviewReason.RPC_VERIFICATION_PENDING.value: "Waiting on Network Check",
+    ReviewReason.VERIFIED_ON_CHAIN.value: "Verified On-Chain",
 }
 
 
@@ -207,14 +223,14 @@ def _attach_crypto_review_display_fields(
         item.student_display_name = (
             get_user_display_name(student)
             if student is not None
-            else "Unassigned / Unasserted"
+            else "Unclaimed Deposit"
         )
         item.student_email = student.email if student is not None else ""
         item.has_assigned_student = item.claimed_by_id is not None
         item.order_reference = (
             f"Order #{item.order_id} (${item.order.amount:.2f})"
             if item.order_id is not None and item.order is not None
-            else "Unlinked"
+            else "No matching top-up order"
         )
         item.review_reason = caps.review_reason
         item.review_reason_label = _CRYPTO_REVIEW_REASON_LABELS.get(
@@ -276,6 +292,109 @@ def _build_rpc_outage_advisory(viewer_tz: ZoneInfo) -> dict | None:
     }
 
 
+class TeacherActivitySpec(NamedTuple):
+    label: str
+    sign: str
+    amount_css_class: str
+
+
+_TEACHER_ACTIVITY_SPECS: dict[str, TeacherActivitySpec] = {
+    LedgerEntry.EntryType.CREDIT: TeacherActivitySpec(
+        "Wallet Top-Up", "+", "finance-amount-credit"
+    ),
+    LedgerEntry.EntryType.WAIVER: TeacherActivitySpec(
+        "Penalty Waiver", "+", "finance-amount-credit"
+    ),
+    LedgerEntry.EntryType.ADJUSTMENT_CREDIT: TeacherActivitySpec(
+        "Balance Credit", "+", "finance-amount-credit"
+    ),
+    LedgerEntry.EntryType.RESERVE: TeacherActivitySpec(
+        "Lesson Hold", "", "finance-amount-debit"
+    ),
+    LedgerEntry.EntryType.RELEASE: TeacherActivitySpec(
+        "Hold Released", "", "finance-amount-neutral"
+    ),
+    LedgerEntry.EntryType.CONSUME: TeacherActivitySpec(
+        "Lesson Payment", "-", "finance-amount-debit"
+    ),
+    LedgerEntry.EntryType.PAYOUT_HOLD: TeacherActivitySpec(
+        "Refund Hold", "", "finance-amount-debit"
+    ),
+    LedgerEntry.EntryType.PAYOUT_SETTLE: TeacherActivitySpec(
+        "Refund Sent", "-", "finance-amount-debit"
+    ),
+    LedgerEntry.EntryType.PAYOUT_RELEASE: TeacherActivitySpec(
+        "Refund Returned", "", "finance-amount-neutral"
+    ),
+    LedgerEntry.EntryType.ADJUSTMENT_DEBIT: TeacherActivitySpec(
+        "Balance Debit", "-", "finance-amount-debit"
+    ),
+}
+
+
+def _format_short_reference(reference: str) -> str:
+    if not reference:
+        return ""
+    if reference.lower().startswith("0x") and len(reference) >= 22:
+        return format_short_txhash(reference)
+    if len(reference) > 20:
+        return f"{reference[:17]}..."
+    return reference
+
+
+def _attach_teacher_activity_display_fields(entries: list[LedgerEntry]) -> None:
+    for entry in entries:
+        spec = _TEACHER_ACTIVITY_SPECS.get(
+            entry.entry_type,
+            TeacherActivitySpec(
+                entry.get_entry_type_display(), "", "finance-amount-debit"
+            ),
+        )
+        entry.activity_label = spec.label
+        entry.formatted_amount = f"{spec.sign}${entry.amount:.2f}"
+        entry.amount_css_class = spec.amount_css_class
+        entry.short_reference = _format_short_reference(
+            getattr(entry, "display_reference", "") or ""
+        )
+
+
+_FINANCE_PARTIAL_TEMPLATES: dict[str, str] = {
+    "overview_html": "payments/partials/_finance_overview.html",
+    "crypto_review_html": "payments/partials/_finance_crypto_review_queue.html",
+    "claims_html": "payments/partials/_finance_claims_queue.html",
+    "payouts_html": "payments/partials/_finance_payouts_queue.html",
+    "payout_history_html": "payments/partials/_finance_payout_history.html",
+    "disputes_html": "payments/partials/_finance_disputes_queue.html",
+    "ledger_html": "payments/partials/_finance_ledger_table.html",
+}
+
+
+def _build_finance_action_response(
+    request,
+    tenant: Tenant,
+    teacher,
+    *,
+    message: str,
+    partial_keys: tuple[str, ...],
+    extra: dict | None = None,
+) -> JsonResponse:
+    """Build a synchronized Teacher Finance AJAX response with updated partials and Needs Action count."""
+    viewer_tz = ZoneInfo(request.user.timezone)
+    context = _build_finance_context(tenant, teacher, viewer_tz)
+    payload: dict[str, object] = {
+        "success": True,
+        "message": message,
+        "needs_action_count": context["needs_action_count"],
+    }
+    if extra:
+        payload.update(extra)
+    for key in partial_keys:
+        payload[key] = render_to_string(
+            _FINANCE_PARTIAL_TEMPLATES[key], context, request=request
+        )
+    return JsonResponse(payload)
+
+
 def _build_finance_context(tenant: Tenant, teacher, viewer_tz: ZoneInfo) -> dict:
     wallet_aggs = Wallet.objects.filter(
         tenant=tenant,
@@ -304,6 +423,7 @@ def _build_finance_context(tenant: Tenant, teacher, viewer_tz: ZoneInfo) -> dict
         .order_by("-created_at", "-id")[:25]
     )
     attach_ledger_display_fields(recent_ledger_entries, tenant, viewer_tz)
+    _attach_teacher_activity_display_fields(recent_ledger_entries)
 
     claims_queue = list(
         Order.objects.filter(
@@ -366,6 +486,29 @@ def _build_finance_context(tenant: Tenant, teacher, viewer_tz: ZoneInfo) -> dict
     )
     _attach_crypto_review_display_fields(crypto_review_queue, viewer_tz)
 
+    crypto_review_queue_count = len(crypto_review_queue)
+    claims_count = len(claims_queue)
+    payouts_queue_count = len(payouts_queue)
+    disputes_queue_count = len(disputes_queue)
+    needs_action_count = (
+        crypto_review_queue_count
+        + claims_count
+        + payouts_queue_count
+        + disputes_queue_count
+    )
+    attention_parts = []
+    for count, singular, plural in (
+        (crypto_review_queue_count, "deposit", "deposits"),
+        (claims_count, "claim", "claims"),
+        (payouts_queue_count, "refund", "refunds"),
+        (disputes_queue_count, "dispute", "disputes"),
+    ):
+        if count > 0:
+            attention_parts.append(f"{count} {singular if count == 1 else plural}")
+    needs_action_subline = (
+        " · ".join(attention_parts) if attention_parts else "All caught up"
+    )
+
     return {
         "teacher": teacher,
         "tenant": tenant,
@@ -376,16 +519,18 @@ def _build_finance_context(tenant: Tenant, teacher, viewer_tz: ZoneInfo) -> dict
         "active_holds_count": active_holds_count,
         "recent_ledger_entries": recent_ledger_entries,
         "claims_queue": claims_queue,
-        "claims_count": len(claims_queue),
+        "claims_count": claims_count,
         "crypto_review_queue": crypto_review_queue,
-        "crypto_review_queue_count": len(crypto_review_queue),
+        "crypto_review_queue_count": crypto_review_queue_count,
         "crypto_ingestion_enabled": is_crypto_ingestion_enabled(tenant),
         "rpc_outage_advisory": _build_rpc_outage_advisory(viewer_tz),
         "payouts_queue": payouts_queue,
-        "payouts_queue_count": len(payouts_queue),
+        "payouts_queue_count": payouts_queue_count,
         "payouts_history": payouts_history,
         "disputes_queue": disputes_queue,
-        "disputes_queue_count": len(disputes_queue),
+        "disputes_queue_count": disputes_queue_count,
+        "needs_action_count": needs_action_count,
+        "needs_action_subline": needs_action_subline,
         "active_receiving_address": active_receiving_address,
         "pending_receiving_address": pending_receiving_address,
     }
@@ -476,27 +621,15 @@ def manual_topup(request):
             status=400,
         )
 
-    viewer_tz = ZoneInfo(request.user.timezone)
-    context = _build_finance_context(tenant, teacher, viewer_tz)
     student_name = get_user_display_name(student)
 
-    return JsonResponse(
-        {
-            "success": True,
-            "message": (
-                f"Credited ${payment.net_amount:.2f} {payment.currency} to {student_name}."
-            ),
-            "payment_id": payment.id,
-            "overview_html": render_to_string(
-                "payments/partials/_finance_overview.html", context, request=request
-            ),
-            "ledger_html": render_to_string(
-                "payments/partials/_finance_ledger_table.html", context, request=request
-            ),
-            "claims_html": render_to_string(
-                "payments/partials/_finance_claims_queue.html", context, request=request
-            ),
-        }
+    return _build_finance_action_response(
+        request,
+        tenant,
+        teacher,
+        message=f"Credited ${payment.net_amount:.2f} {payment.currency} to {student_name}.",
+        extra={"payment_id": payment.id},
+        partial_keys=("overview_html", "ledger_html", "claims_html"),
     )
 
 
@@ -523,26 +656,18 @@ def _payout_action_success_response(
     payout: Payout,
     message: str,
 ) -> JsonResponse:
-    viewer_tz = ZoneInfo(request.user.timezone)
-    context = _build_finance_context(tenant, teacher, viewer_tz)
-    return JsonResponse(
-        {
-            "success": True,
-            "message": message,
-            "payout_id": payout.id,
-            "payout_status": payout.status,
-            "overview_html": render_to_string(
-                "payments/partials/_finance_overview.html", context, request=request
-            ),
-            "payouts_html": render_to_string(
-                "payments/partials/_finance_payouts_queue.html",
-                context,
-                request=request,
-            ),
-            "ledger_html": render_to_string(
-                "payments/partials/_finance_ledger_table.html", context, request=request
-            ),
-        }
+    return _build_finance_action_response(
+        request,
+        tenant,
+        teacher,
+        message=message,
+        extra={"payout_id": payout.id, "payout_status": payout.status},
+        partial_keys=(
+            "overview_html",
+            "payouts_html",
+            "payout_history_html",
+            "ledger_html",
+        ),
     )
 
 
@@ -628,7 +753,7 @@ def payout_mark_processing(request, payout_id: int):
             admin_user=request.user,
         ),
         success_message_fn=lambda _tenant, payout: (
-            f"Payout #{payout.id} for {get_user_display_name(payout.student)} marked as processing."
+            f"Refund request #{payout.id} for {get_user_display_name(payout.student)} marked as processing."
         ),
     )
 
@@ -649,7 +774,7 @@ def payout_complete(request, payout_id: int):
             admin_user=request.user,
         ),
         success_message_fn=lambda tenant, payout: (
-            f"Completed payout #{payout.id} (${payout.amount_net:.2f} {tenant.default_currency}) "
+            f"Completed refund #{payout.id} (${payout.amount_net:.2f} {tenant.default_currency}) "
             f"for {get_user_display_name(payout.student)}."
         ),
     )
@@ -670,7 +795,7 @@ def payout_reject(request, payout_id: int):
             admin_user=request.user,
         ),
         success_message_fn=lambda tenant, payout: (
-            f"Rejected payout #{payout.id} and restored "
+            f"Declined refund request #{payout.id} and returned "
             f"${payout.amount_gross:.2f} {tenant.default_currency} "
             f"to {get_user_display_name(payout.student)}."
         ),
@@ -716,8 +841,6 @@ def dispute_resolve(request, booking_id: int):
             status=400,
         )
 
-    viewer_tz = ZoneInfo(request.user.timezone)
-    context = _build_finance_context(tenant, teacher, viewer_tz)
     student_name = get_user_display_name(resolved_booking.student)
     if resolution == Booking.DisputeResolution.STUDENT_FAVOR:
         message = (
@@ -731,25 +854,17 @@ def dispute_resolve(request, booking_id: int):
             f"settled ${resolved_booking.held_amount:.2f} {tenant.default_currency}."
         )
 
-    return JsonResponse(
-        {
-            "success": True,
-            "message": message,
+    return _build_finance_action_response(
+        request,
+        tenant,
+        teacher,
+        message=message,
+        extra={
             "booking_id": resolved_booking.id,
             "booking_status": resolved_booking.status,
             "dispute_resolution": resolved_booking.dispute_resolution,
-            "overview_html": render_to_string(
-                "payments/partials/_finance_overview.html", context, request=request
-            ),
-            "disputes_html": render_to_string(
-                "payments/partials/_finance_disputes_queue.html",
-                context,
-                request=request,
-            ),
-            "ledger_html": render_to_string(
-                "payments/partials/_finance_ledger_table.html", context, request=request
-            ),
-        }
+        },
+        partial_keys=("overview_html", "disputes_html", "ledger_html"),
     )
 
 
@@ -828,12 +943,12 @@ def receiving_address_update(request):
     context = _build_finance_context(tenant, teacher, viewer_tz)
     if address_obj.status == PaymentAddress.Status.ACTIVE:
         message = (
-            "Receiving address activated immediately for BNB Smart Chain (BEP-20)."
+            "Deposit wallet address activated immediately for BNB Smart Chain (BEP-20)."
         )
     else:
         message = (
-            "Receiving address change scheduled. It will activate after the 24-hour "
-            "security cooling-off window."
+            "Deposit wallet address change scheduled. It will activate after the 24-hour "
+            "security cooldown."
         )
 
     return JsonResponse(
@@ -870,29 +985,18 @@ def _crypto_review_action_response(
     payment: Payment,
     message: str,
 ) -> JsonResponse:
-    viewer_tz = ZoneInfo(request.user.timezone)
-    context = _build_finance_context(tenant, teacher, viewer_tz)
-    return JsonResponse(
-        {
-            "success": True,
-            "message": message,
-            "payment_id": payment.id,
-            "payment_status": payment.status,
-            "overview_html": render_to_string(
-                "payments/partials/_finance_overview.html", context, request=request
-            ),
-            "crypto_review_html": render_to_string(
-                "payments/partials/_finance_crypto_review_queue.html",
-                context,
-                request=request,
-            ),
-            "claims_html": render_to_string(
-                "payments/partials/_finance_claims_queue.html", context, request=request
-            ),
-            "ledger_html": render_to_string(
-                "payments/partials/_finance_ledger_table.html", context, request=request
-            ),
-        }
+    return _build_finance_action_response(
+        request,
+        tenant,
+        teacher,
+        message=message,
+        extra={"payment_id": payment.id, "payment_status": payment.status},
+        partial_keys=(
+            "overview_html",
+            "crypto_review_html",
+            "claims_html",
+            "ledger_html",
+        ),
     )
 
 
@@ -1026,8 +1130,8 @@ def crypto_review_reverify(request, payment_id: int):
                     "resolved": False,
                     "outcome": result.outcome.value if result.outcome else "",
                     "error": (
-                        "BSC RPC nodes could not complete 2-of-2 verification yet. "
-                        "Please retry shortly or use Manual Override & Credit."
+                        "Automatic network verification isn't complete yet. "
+                        "Please try again shortly or use Approve Manually after confirming on BscScan."
                     ),
                 },
                 status=503,
@@ -1036,18 +1140,18 @@ def crypto_review_reverify(request, payment_id: int):
 
     def _reverify_message(tenant: Tenant, updated: Payment) -> str:
         if updated.status == Payment.Status.FAILED:
-            return f"Re-verified deposit #{updated.id}: marked Failed on-chain."
+            return f"Checked deposit #{updated.id}: marked Failed on BNB Smart Chain."
         if (updated.raw_metadata or {}).get(
             "review_reason"
         ) == ReviewReason.WRONG_TOKEN.value:
-            return f"Re-verified deposit #{updated.id}: detected non-USDT transfer (Manual USD Credit enabled)."
+            return f"Checked deposit #{updated.id}: detected non-USDT transfer (Manual USD Credit enabled)."
         next_step = (
             "Ready for 1-click approval."
             if updated.claimed_by_id is not None
             else "Ready to assign student & credit."
         )
         return (
-            f"Re-verified deposit #{updated.id} on-chain "
+            f"Verified deposit #{updated.id} "
             f"(${updated.net_amount:.2f} {tenant.default_currency}). {next_step}"
         )
 
@@ -1078,7 +1182,7 @@ def crypto_review_override(request, payment_id: int):
             student=data.get("student"),
         ),
         success_message_fn=lambda tenant, payment: (
-            f"Manual override credited ${payment.net_amount:.2f} {tenant.default_currency} "
+            f"Manually approved and credited ${payment.net_amount:.2f} {tenant.default_currency} "
             f"to {get_user_display_name(resolve_payment_student(payment))}."
         ),
     )
@@ -1098,7 +1202,7 @@ def crypto_review_reject(request, payment_id: int):
             admin_user=request.user,
         ),
         success_message_fn=lambda _tenant, payment: (
-            f"Rejected crypto deposit #{payment.id}."
+            f"Rejected deposit #{payment.id}."
         ),
     )
 

@@ -1,0 +1,65 @@
+<div id="financePayoutHistorySection">
+    <div class="d-flex align-items-center justify-content-between mb-3">
+        <h4 class="mb-0">Past Refund Requests</h4>
+    </div>
+
+    {% if payouts_history %}
+    <div class="table-responsive">
+        <table class="student-roster-table">
+            <thead>
+                <tr>
+                    <th>Student</th>
+                    <th>Net Refund</th>
+                    <th>Destination</th>
+                    <th>Status</th>
+                    <th>Reference / Reason</th>
+                    <th>Processed</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for payout in payouts_history %}
+                <tr class="finance-payout-history-row" data-history-payout-id="{{ payout.id }}">
+                    <td>
+                        <div class="fw-semibold">{{ payout.student_display_name }}</div>
+                        <div class="small text-muted">{{ payout.student.email|default:"—" }}</div>
+                    </td>
+                    <td class="text-nowrap fw-semibold tabular-nums">
+                        ${{ payout.amount_net|floatformat:2 }} {{ payout.tenant.default_currency }}
+                    </td>
+                    <td>
+                        <code class="small d-inline-block text-truncate finance-mono-chip finance-ledger-ref"
+                            title="{{ payout.destination }}">{{ payout.destination }}</code>
+                    </td>
+                    <td>
+                        <span class="badge finance-payout-badge finance-payout-{{ payout.status|lower }}">
+                            {{ payout.get_status_display }}
+                        </span>
+                    </td>
+                    <td class="small">
+                        {% if payout.external_ref %}
+                        {% include "payments/partials/_finance_copy_chip.html" with full_value=payout.external_ref copy_title="Copy transaction hash" copy_aria_label="Copy transaction hash "|add:payout.external_ref %}
+                        {% elif payout.rejection_reason %}
+                        <span class="d-inline-block text-truncate finance-ledger-desc"
+                            title="{{ payout.rejection_reason }}">{{ payout.rejection_reason }}</span>
+                        {% else %}
+                        <span class="text-muted">—</span>
+                        {% endif %}
+                    </td>
+                    <td class="text-nowrap small">
+                        {% if payout.local_processed_at %}
+                        {{ payout.local_processed_at|date:"M d, Y H:i" }}
+                        {% else %}
+                        {{ payout.local_requested_at|date:"M d, Y H:i" }}
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p class="mb-0">No completed or declined refund requests yet.</p>
+    </div>
+    {% endif %}
+</div>

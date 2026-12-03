@@ -1,0 +1,11 @@
+<div class="d-inline-flex align-items-center gap-1">
+    <code class="small d-inline-block text-truncate finance-mono-chip finance-ledger-ref"
+        title="{{ full_value }}">{{ display_value|default:full_value }}</code>
+    <button type="button"
+        class="btn btn-link btn-sm p-0 text-muted finance-copy-btn"
+        data-copy-text="{{ full_value }}"
+        title="{{ copy_title }}"
+        aria-label="{{ copy_aria_label }}">
+        <i class="bi bi-clipboard"></i>
+    </button>
+</div>

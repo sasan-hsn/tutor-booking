@@ -194,20 +194,20 @@ class CompletePayoutForm(forms.Form):
 
 
 class RejectPayoutForm(forms.Form):
-    """Validates mandatory rejection reason when rejecting a payout."""
+    """Validates mandatory reason when declining a refund request."""
 
     # Bounded at 200 chars so the formatted LedgerEntry.description stays within 255 chars.
     reason = forms.CharField(
         max_length=200,
         required=True,
-        label="Rejection Reason",
+        label="Reason",
         widget=forms.Textarea(
             attrs={
                 "class": "form-control",
                 "id": "rejectPayoutReason",
                 "rows": 3,
                 "maxlength": 200,
-                "placeholder": "Explain why this refund request is being rejected...",
+                "placeholder": "Explain why this refund request is being declined...",
                 "required": True,
             }
         ),
@@ -216,7 +216,7 @@ class RejectPayoutForm(forms.Form):
     def clean_reason(self) -> str:
         reason = (self.cleaned_data.get("reason") or "").strip()
         if not reason:
-            raise ValidationError("Rejection reason is required.")
+            raise ValidationError("Please provide a reason for declining this refund.")
         return reason
 
 

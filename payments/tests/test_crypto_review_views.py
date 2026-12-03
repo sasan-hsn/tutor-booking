@@ -184,13 +184,25 @@ class TeacherCryptoReviewQueueViewTests(RoleTestCase):
             log_index=None,
             extra_meta={"token_symbol": "BNB", "raw_amount": "50000000000000000"},
         )
+        self._make_review_payment(
+            order=order,
+            claimed_by=self.student_user,
+            amount=Decimal("20.00"),
+            review_reason="auto_credit_disabled",
+            txhash="0x" + "c5" * 32,
+            log_index=0,
+        )
 
         resp = self.teacher_client.get(reverse("payments:teacher_finance"))
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode("utf-8")
-        self.assertIn("Crypto Deposit Review Queue", html)
+        self.assertIn("Deposits Needing Review", html)
+        self.assertNotIn("Crypto Deposit Review Queue", html)
         self.assertIn("Alice Crypto", html)
-        self.assertIn("Unassigned / Unasserted", html)
+        self.assertIn("Unclaimed Deposit", html)
+        self.assertNotIn("Unassigned / Unasserted", html)
+        self.assertIn("Manual Approval Required", html)
+        self.assertNotIn("Auto Credit Disabled", html)
         self.assertIn(f"Order #{order.id}", html)
         self.assertIn("$22.50", html)
         self.assertIn("BNB", html)
@@ -202,7 +214,7 @@ class TeacherCryptoReviewQueueViewTests(RoleTestCase):
         self.assertIn("btn-crypto-manual-credit", html)
         self.assertIn("btn-crypto-reject", html)
 
-    def test_rpc_verification_pending_badge_uses_uppercase_rpc_acronym(self):
+    def test_rpc_verification_pending_badge_uses_plain_english_copy(self):
         self._make_review_payment(
             order=None,
             claimed_by=self.student_user,
@@ -215,12 +227,15 @@ class TeacherCryptoReviewQueueViewTests(RoleTestCase):
         resp = self.teacher_client.get(reverse("payments:teacher_finance"))
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode("utf-8")
-        self.assertIn("RPC Verification Pending", html)
+        self.assertIn("Waiting on Network Check", html)
+        self.assertNotIn("RPC Verification Pending", html)
         self.assertNotIn("Rpc Verification Pending", html)
 
     @override_settings(BSC_SCAN_LAG_ALERT_MINUTES=15)
-    def test_amber_rpc_outage_banner_displayed_on_failures_or_lag(self):
-        # Healthy state -> no banner
+    def test_amber_rpc_outage_banner_displayed_on_failures_or_lag_even_when_queue_empty(
+        self,
+    ):
+        # Healthy state -> no banner and empty crypto review section hidden
         state = BlockchainScanState.objects.create(
             provider="crypto_usdt",
             last_scanned_block=50_000_000,
@@ -229,20 +244,31 @@ class TeacherCryptoReviewQueueViewTests(RoleTestCase):
         )
         resp_healthy = self.teacher_client.get(reverse("payments:teacher_finance"))
         self.assertNotContains(resp_healthy, 'id="cryptoRpcOutageBanner"')
+        self.assertNotContains(resp_healthy, 'id="financeCryptoReviewSection"')
 
-        # consecutive_failures >= 3 -> banner shown
+        # consecutive_failures >= 3 -> calm banner shown with collapsed Technical details,
+        # while empty queue section stays hidden
         state.consecutive_failures = 3
         state.last_error = "Secondary node 503"
         state.save(update_fields=["consecutive_failures", "last_error"])
         resp_fail = self.teacher_client.get(reverse("payments:teacher_finance"))
         self.assertContains(resp_fail, 'id="cryptoRpcOutageBanner"')
+        self.assertNotContains(resp_fail, 'id="financeCryptoReviewSection"')
+        fail_html = resp_fail.content.decode("utf-8")
+        self.assertIn("Automatic deposit check is temporarily delayed", fail_html)
+        self.assertIn("student transfers are safe", fail_html)
+        self.assertRegex(fail_html, r"<details(?![^>]*\bopen\b)[^>]*>")
+        self.assertIn("<summary>Technical details</summary>", fail_html)
+        self.assertIn("Secondary node 503", fail_html)
+        self.assertIn("All caught up", fail_html)
 
-        # Lag > 15m (even with 0 failures) -> banner shown
+        # Lag > 15m (even with 0 failures) -> banner still shown even when queue empty
         state.consecutive_failures = 0
         state.last_scanned_block_time = timezone.now() - timedelta(minutes=16)
         state.save(update_fields=["consecutive_failures", "last_scanned_block_time"])
         resp_lag = self.teacher_client.get(reverse("payments:teacher_finance"))
         self.assertContains(resp_lag, 'id="cryptoRpcOutageBanner"')
+        self.assertNotContains(resp_lag, 'id="financeCryptoReviewSection"')
 
     def test_1click_approve_and_blocked_states_via_views(self):
         order = create_topup_order(
@@ -299,6 +325,7 @@ class TeacherCryptoReviewQueueViewTests(RoleTestCase):
         data = resp.json()
         self.assertTrue(data["success"])
         self.assertEqual(data["payment_status"], Payment.Status.COMPLETED)
+        self.assertEqual(data["needs_action_count"], 2)
         self.assertIn("crypto_review_html", data)
         self.assertIn("overview_html", data)
         self.assertIn("ledger_html", data)
@@ -417,7 +444,10 @@ class TeacherCryptoReviewQueueViewTests(RoleTestCase):
                 reverse("payments:crypto_review_reverify", args=[rpc_pending.id])
             )
         self.assertEqual(reverify_resp.status_code, 503)
-        self.assertFalse(reverify_resp.json()["success"])
+        reverify_err_data = reverify_resp.json()
+        self.assertFalse(reverify_err_data["success"])
+        self.assertIn("Approve Manually", reverify_err_data["error"])
+        self.assertNotIn("Manual Override & Credit", reverify_err_data["error"])
 
         # Re-verify succeeds on-chain and updates partial with Approve & Credit
         def _fake_reverify_success(*, tenant, payment, admin_user):

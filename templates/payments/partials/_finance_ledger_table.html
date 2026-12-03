@@ -19,27 +19,17 @@
                 <td class="fw-semibold">{{ entry.student_display_name }}</td>
                 <td>
                     <span class="badge finance-entry-badge finance-entry-{{ entry.entry_type|lower }}">
-                        {{ entry.get_entry_type_display }}
+                        {{ entry.activity_label }}
                     </span>
                 </td>
-                <td class="fw-semibold">${{ entry.amount|floatformat:2 }}</td>
-                <td class="text-nowrap small text-muted">
+                <td class="fw-semibold tabular-nums {{ entry.amount_css_class }}">{{ entry.formatted_amount }}</td>
+                <td class="text-nowrap small text-muted tabular-nums">
                     Settled: ${{ entry.settled_after|floatformat:2 }}<br>
                     Reserved: ${{ entry.reserved_after|floatformat:2 }}
                 </td>
                 <td>
                     {% if entry.display_reference %}
-                    <div class="d-inline-flex align-items-center gap-1">
-                        <code class="small d-inline-block text-truncate finance-ledger-ref"
-                            title="{{ entry.display_reference }}">{{ entry.display_reference }}</code>
-                        <button type="button"
-                            class="btn btn-link btn-sm p-0 text-muted finance-copy-btn"
-                            data-copy-text="{{ entry.display_reference }}"
-                            title="Copy reference"
-                            aria-label="Copy reference {{ entry.display_reference }}">
-                            <i class="bi bi-clipboard"></i>
-                        </button>
-                    </div>
+                    {% include "payments/partials/_finance_copy_chip.html" with full_value=entry.display_reference display_value=entry.short_reference copy_title="Copy reference" copy_aria_label="Copy reference "|add:entry.display_reference %}
                     {% else %}
                     <span class="text-muted">—</span>
                     {% endif %}
@@ -55,6 +45,6 @@
 </div>
 {% else %}
 <div class="empty-state">
-    <p class="mb-0">No ledger entries recorded yet.</p>
+    <p class="mb-0">No wallet activity recorded yet.</p>
 </div>
 {% endif %}
