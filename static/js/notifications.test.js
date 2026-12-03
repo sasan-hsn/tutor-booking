@@ -847,7 +847,27 @@ describe('Notifications Client Module', () => {
         ws.simulateMessage(walletPayload);
 
         assert.strictEqual(navbarWalletAmount.textContent, '$50.00');
-        assert.ok(popoverContentArg && popoverContentArg['.popover-body'].includes('$50.00'));
+        assert.ok(popoverContentArg && popoverContentArg['.popover-body']);
+        assert.strictEqual(
+            popoverContentArg['.popover-body'].includes('Available Balance: <strong>$50.00</strong>'),
+            true
+        );
+        assert.strictEqual(
+            popoverContentArg['.popover-body'].includes('Reserved Funds: <strong>$0.00</strong>'),
+            true
+        );
+        assert.strictEqual(
+            popoverContentArg['.popover-body'].includes('Total Balance: <strong>$50.00</strong>'),
+            true
+        );
+        assert.strictEqual(
+            popoverContentArg['.popover-body'].includes('Reserved in Lesson Holds'),
+            false
+        );
+        assert.strictEqual(
+            popoverContentArg['.popover-body'].includes('Settled Account Total'),
+            false
+        );
         assert.strictEqual(walletAvailableBalanceValue.textContent, '$50.00');
         assert.strictEqual(walletReservedBalanceValue.textContent, '$0.00');
         assert.strictEqual(walletSettledBalanceValue.textContent, '$50.00');
@@ -855,6 +875,33 @@ describe('Notifications Client Module', () => {
         assert.notStrictEqual(dispatchedWalletEvent, null);
         assert.strictEqual(dispatchedWalletEvent.type, 'tutor:wallet:updated');
         assert.deepStrictEqual(dispatchedWalletEvent.detail, walletPayload);
+
+        // Distinct non-zero reserved/total update preserves aligned labels
+        ws.simulateMessage({
+            type: 'wallet_balance_updated',
+            entry_type: 'RESERVE',
+            amount: '25.00',
+            currency: 'USD',
+            available_balance: '25.00',
+            reserved_balance: '25.00',
+            settled_balance: '50.00',
+            level: 'info',
+            title: 'Lesson Hold Placed',
+            message: '$25.00 USD reserved for upcoming lesson.',
+            action_url: '/wallet/',
+        });
+        assert.strictEqual(
+            popoverContentArg['.popover-body'].includes('Available Balance: <strong>$25.00</strong>'),
+            true
+        );
+        assert.strictEqual(
+            popoverContentArg['.popover-body'].includes('Reserved Funds: <strong>$25.00</strong>'),
+            true
+        );
+        assert.strictEqual(
+            popoverContentArg['.popover-body'].includes('Total Balance: <strong>$50.00</strong>'),
+            true
+        );
 
         client.disconnect();
     });

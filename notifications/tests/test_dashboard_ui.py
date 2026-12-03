@@ -8,6 +8,12 @@ User = get_user_model()
 
 
 class DashboardNotificationUITests(RoleTestCase):
+    def assert_bottom_right_toast_container(self, content):
+        self.assertIn('id="notificationToastContainer"', content)
+        self.assertIn("notification-toast-container", content)
+        self.assertIn("bottom-0 end-0", content)
+        self.assertNotIn("top-0 end-0", content)
+
     def test_dashboard_renders_bell_badge_dropdown_and_empty_state_when_no_notifications(
         self,
     ):
@@ -36,7 +42,7 @@ class DashboardNotificationUITests(RoleTestCase):
         self.assertIn("No notifications yet", content)
 
         # Toast container & script
-        self.assertIn('id="notificationToastContainer"', content)
+        self.assert_bottom_right_toast_container(content)
         self.assertIn("notifications.js", content)
 
     def test_dashboard_renders_unread_badge_and_notification_items(self):
@@ -88,7 +94,17 @@ class DashboardNotificationUITests(RoleTestCase):
 
         self.assertIn('id="notificationDropdownBtn"', content)
         self.assertIn('id="notificationBadge"', content)
-        self.assertIn('id="notificationToastContainer"', content)
+        self.assert_bottom_right_toast_container(content)
+        self.assertIn("notifications.js", content)
+
+    def test_authenticated_landing_page_renders_bottom_right_toast_container(self):
+        url = reverse("portfolio:landing_page")
+        response = self.student_client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode("utf-8")
+
+        self.assert_bottom_right_toast_container(content)
         self.assertIn("notifications.js", content)
 
     def test_topbar_renders_chat_inbox_icon_and_hidden_badge_when_zero_unread(self):

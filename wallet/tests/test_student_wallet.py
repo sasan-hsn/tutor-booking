@@ -309,13 +309,15 @@ class NavbarWalletBadgeTests(RoleTestCase):
         response = self.student_client.get(reverse("booking:student_dashboard"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'id="navbarWalletBadge"')
+        self.assertContains(response, 'id="navbarWalletTopupBtn"')
         self.assertContains(response, 'href="/wallet/"')
         self.assertContains(response, "$50.00")
+        self.assertContains(response, "tabular-nums")
         self.assertContains(response, "Available Balance: <strong>$50.00</strong>")
-        self.assertContains(
-            response, "Reserved in Lesson Holds: <strong>$25.00</strong>"
-        )
-        self.assertContains(response, "Settled Account Total: <strong>$75.00</strong>")
+        self.assertContains(response, "Reserved Funds: <strong>$25.00</strong>")
+        self.assertContains(response, "Total Balance: <strong>$75.00</strong>")
+        self.assertNotContains(response, "Reserved in Lesson Holds")
+        self.assertNotContains(response, "Settled Account Total")
         self.assertNotContains(response, "400.00")
 
     def test_student_without_wallet_row_shows_zero_state_without_creating_wallet(self):

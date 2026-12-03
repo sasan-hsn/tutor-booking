@@ -44,6 +44,7 @@ We will adopt Django Channels and transition the application server to ASGI:
    - Initial page loads render the unread badge count and topbar dropdown items via standard Django context/template tags (or fast API bootstrap).
    - The WebSocket client auto-reconnects with exponential backoff (1s, 2s, 5s, 10s) upon connection drop and sends a sync frame (`{"action": "get_unread_count"}`) upon re-establishing connection.
 9. **UI Feedback**: Visual-only Bootstrap toast pops up in the top-right corner when an event arrives during an active session; no audio chime or native OS browser notification permissions required.
+   - *Amendment (#352, 2026-12-03)*: Toast container (`#notificationToastContainer`) intentionally moved from top-right (`top-0 end-0`) to bottom-right (`bottom-0 end-0`) on desktop and centered at the bottom on mobile (`<= 575.98px`) so toasts never overlap sticky topbar icons or top-right page header CTAs.
 10. **Retention Policy**: Retain all notification records indefinitely (no automatic deletion initially), querying the latest 20 in the dropdown. Scheduled Celery pruning can be added later if storage demands it.
 11. **Nginx Host Proxy Configuration**: Update host Nginx reverse-proxy configuration to pass `Upgrade` and `Connection "Upgrade"` headers for WebSocket upgrade requests.
 
