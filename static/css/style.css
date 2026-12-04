@@ -3265,8 +3265,8 @@ h1, h2, h3, h4, h5, h6,
 }
 
 .wallet-cat-refund {
-    background-color: #ede9fe;
-    color: #5b21b6;
+    background-color: #f5efe6;
+    color: #7c5832;
 }
 
 .wallet-impact-positive,
@@ -3312,10 +3312,30 @@ h1, h2, h3, h4, h5, h6,
     color: #ffffff;
 }
 
+.topup-modal-dialog {
+    --bs-modal-width: 560px;
+}
+
 .topup-qr-image {
-    width: 108px;
-    height: 108px;
+    width: 156px;
+    height: 156px;
+    padding: 8px;
+    background-color: #ffffff;
     object-fit: contain;
+}
+
+.wallet-ghost-btn {
+    background-color: transparent;
+    border: 1px solid transparent;
+    color: var(--text-muted);
+    font-weight: 600;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.wallet-ghost-btn:hover,
+.wallet-ghost-btn:focus-visible {
+    background-color: #f3f4f6;
+    color: var(--text-main);
 }
 
 .topup-fee-inline {

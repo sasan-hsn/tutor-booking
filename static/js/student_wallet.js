@@ -298,7 +298,7 @@
             return {
                 badgeText: 'Waiting for transfer',
                 badgeClass: 'badge finance-payout-badge finance-payout-requested',
-                actionText: 'Continue Top-Up',
+                actionText: 'Continue Payment',
                 actionIcon: 'bi-arrow-right-circle',
                 canCancel: Boolean(orderData.cancel_url),
             };
@@ -337,7 +337,7 @@
             const meta = getActiveOrderDisplayMeta(orderData);
             const section = createEl('section', '', null);
             section.id = 'activeTopupOrderSection';
-            section.setAttribute('aria-label', 'Active Top-Up Order');
+            section.setAttribute('aria-label', 'Pending Payment');
             section.dataset.orderId = String(orderData.order_id);
 
             const card = createEl('div', 'card wallet-active-order-card shadow-sm', null);
@@ -355,7 +355,7 @@
             const titleEl = createEl(
                 'span',
                 'fw-semibold text-dark',
-                `Active Top-Up Order #${orderData.order_id}`
+                `Pending Payment #${orderData.order_id}`
             );
             titleEl.id = 'activeTopupOrderTitle';
             titleRow.appendChild(titleEl);
@@ -582,8 +582,20 @@
 
         function updateAttemptsBadge(attemptsRemaining) {
             if (!elements.attemptsRemainingBadge) return;
+            const parsedMax = Number.parseInt(modalEl.dataset.maxTxidAttempts || '5', 10);
+            const maxAttempts = Number.isNaN(parsedMax) ? 5 : parsedMax;
+            if (attemptsRemaining >= maxAttempts) {
+                elements.attemptsRemainingBadge.textContent = '';
+                if (elements.attemptsRemainingBadge.classList) {
+                    elements.attemptsRemainingBadge.classList.add('d-none');
+                }
+                return;
+            }
             const suffix = attemptsRemaining === 1 ? 'attempt remaining' : 'attempts remaining';
             elements.attemptsRemainingBadge.textContent = `${attemptsRemaining} ${suffix}`;
+            if (elements.attemptsRemainingBadge.classList) {
+                elements.attemptsRemainingBadge.classList.remove('d-none');
+            }
         }
 
         function setTxidValidationHint(message) {
@@ -1111,7 +1123,7 @@
                 `amount=${encodeURIComponent(rawAmount)}`,
                 elements.initiateBtn,
                 'Preparing Order...',
-                'Continue to Deposit Instructions'
+                'Continue'
             );
             if (elements.initiateBtn && modalEl.dataset.hasActiveAddress !== 'true' && !existingOrder) {
                 elements.initiateBtn.disabled = true;

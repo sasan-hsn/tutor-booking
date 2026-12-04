@@ -408,7 +408,7 @@ class StudentWalletDashboardViewTests(RoleTestCase):
         self.assertContains(response, "Request Refund")
         self.assertContains(response, 'data-bs-target="#refundModal"')
         self.assertContains(response, 'id="refundModal"')
-        self.assertContains(response, "btn-outline-sage")
+        self.assertContains(response, "wallet-ghost-btn")
         self.assertNotContains(
             response,
             'class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1"\n            id="requestRefundBtn"',
@@ -437,7 +437,7 @@ class StudentWalletDashboardViewTests(RoleTestCase):
             ip_address="127.0.0.1",
         )
 
-        # 1. Unclaimed PENDING order -> Waiting for transfer + Continue Top-Up + Cancel Order
+        # 1. Unclaimed PENDING order -> Waiting for transfer + Continue Payment + Cancel Order
         order = create_topup_order(
             tenant=self.tenant,
             student=self.student_user,
@@ -453,13 +453,17 @@ class StudentWalletDashboardViewTests(RoleTestCase):
         )
         self.assertLess(
             html1.index('id="activeTopupOrderSection"'),
+            html1.index('aria-label="Transaction Ledger History"'),
+        )
+        self.assertLess(
+            html1.index('aria-label="Transaction Ledger History"'),
             html1.index('id="studentPayoutsContainer"'),
         )
-        self.assertIn(f"#{order.id}", html1)
+        self.assertIn(f"Pending Payment #{order.id}", html1)
         self.assertIn("$50.00 USD", html1)
         self.assertIn("USDT (BEP-20)", html1)
         self.assertIn("Waiting for transfer", html1)
-        self.assertIn("Continue Top-Up", html1)
+        self.assertIn("Continue Payment", html1)
         self.assertIn('id="activeTopupCancelBtn"', html1)
         self.assertIn("Cancel Order", html1)
         self.assertNotIn(addr, html1)
@@ -490,12 +494,12 @@ class StudentWalletDashboardViewTests(RoleTestCase):
         self.assertContains(resp3, "View Status")
         self.assertNotContains(resp3, 'id="activeTopupCancelBtn"')
 
-        # 4. FAILED -> Waiting for transfer + Continue Top-Up + Cancel Order restored
+        # 4. FAILED -> Waiting for transfer + Continue Payment + Cancel Order restored
         payment.status = Payment.Status.FAILED
         payment.save(update_fields=["status"])
         resp4 = self.student_client.get(reverse("wallet:student_wallet"))
         self.assertContains(resp4, "Waiting for transfer")
-        self.assertContains(resp4, "Continue Top-Up")
+        self.assertContains(resp4, "Continue Payment")
         self.assertContains(resp4, 'id="activeTopupCancelBtn"')
 
         # 5. Claimed manual order -> Claim submitted + View Status + no Cancel Order
@@ -615,9 +619,11 @@ class StudentWalletLedgerTableTests(RoleTestCase):
         self.assertContains(response, "+$30.00")
         self.assertContains(response, "-$15.00")
         self.assertContains(response, "Paid from held funds")
-        self.assertContains(response, "<th>Balance</th>")
+        self.assertContains(response, "<th>Available Balance</th>")
+        self.assertNotContains(response, "<th>Balance</th>")
         self.assertNotContains(response, "<th>Balance Snapshot</th>")
-        self.assertContains(response, "Available: $75.00")
+        self.assertNotContains(response, "Available: $75.00")
+        self.assertContains(response, "$75.00")
         self.assertContains(response, 'title="Settled: $75.00 · Reserved: $0.00"')
         self.assertContains(response, "Credit")
         self.assertContains(response, "Hold")

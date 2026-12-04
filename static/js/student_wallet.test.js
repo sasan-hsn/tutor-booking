@@ -208,6 +208,7 @@ describe('Student Wallet Top-Up Modal Controller', () => {
             elements.submitTxidBtn.disabled = true;
             elements.showManualClaimFallbackBtn.disabled = true;
             elements.txidValidationHint.classList.add('d-none');
+            elements.topupAttemptsRemainingBadge.classList.add('d-none');
             elements.topupStepVerifying.classList.add('d-none');
             elements.topupVerifyingIcon.classList.add('d-none');
             elements.topupVerifyingBscscanLink.classList.add('d-none');
@@ -943,6 +944,7 @@ describe('Student Wallet Top-Up Modal Controller', () => {
             await elements.topupInitiateForm.dispatchEvent({ type: 'submit' });
 
             assert.strictEqual(elements.topupExactOrderAmountNote.textContent, '$25.00 USD');
+            assert.strictEqual(elements.topupAttemptsRemainingBadge.classList.contains('d-none'), true);
             assert.strictEqual(elements.txidInput.disabled, true);
             assert.strictEqual(elements.submitTxidBtn.disabled, true);
             assert.strictEqual(elements.showManualClaimFallbackBtn.disabled, true);
@@ -1079,6 +1081,7 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         assert.strictEqual(elements.topupStepInstructions.classList.contains('d-none'), false);
         assert.strictEqual(elements.topupErrorAlert.classList.contains('d-none'), false);
         assert.match(elements.topupErrorAlert.textContent, /reverted on-chain/i);
+        assert.strictEqual(elements.topupAttemptsRemainingBadge.classList.contains('d-none'), false);
         assert.match(elements.topupAttemptsRemainingBadge.textContent, /3 attempts remaining/);
 
         // Manual claim fallback toggle reveals Phase 1 claim form
@@ -1536,12 +1539,16 @@ describe('Student Wallet Top-Up Modal Controller', () => {
             const section = global.document.getElementById('activeTopupOrderSection');
             assert.ok(section, 'activeTopupOrderSection should be rendered');
             assert.strictEqual(
+                global.document.getElementById('activeTopupOrderTitle').textContent,
+                'Pending Payment #801'
+            );
+            assert.strictEqual(
                 global.document.getElementById('activeTopupOrderStatusBadge').textContent,
                 'Waiting for transfer'
             );
             assert.match(
                 global.document.getElementById('activeTopupContinueBtn').textContent,
-                /Continue Top-Up/
+                /Continue Payment/
             );
             assert.ok(global.document.getElementById('activeTopupCancelBtn'));
 

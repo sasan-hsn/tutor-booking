@@ -584,8 +584,21 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         self.assertContains(
             resp, "More payment methods &amp; lesson packages coming soon"
         )
+        self.assertContains(resp, 'id="topUpModalLabel">Add Funds</h5>')
+        self.assertNotContains(resp, "Add Funds (USDT BEP-20)")
+        self.assertContains(resp, "Amount (USD)")
         self.assertContains(resp, 'id="copyTopupAmountBtn"')
         self.assertContains(resp, 'id="copyTopupAddressBtn"')
+
+        html = resp.content.decode("utf-8")
+        self.assertLess(
+            html.index('for="topupAmountInput"'),
+            html.index('id="topupPaymentMethodLabel"'),
+        )
+        topup_modal_html = html[
+            html.index('id="topUpModal"') : html.index('id="refundModal"')
+        ]
+        self.assertNotIn("modal-footer", topup_modal_html)
 
     def test_topup_modal_quick_pick_chips_respect_min_topup_amount(self):
         # Default min_topup_amount = 20.00 -> $20, $50, $100 chips enabled
@@ -716,14 +729,28 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         self.assertContains(resp, 'data-ingestion-enabled="true"')
         self.assertContains(resp, 'id="topupWithdrawalFeeNote"')
         self.assertContains(resp, 'id="topupTxidForm"')
+        self.assertContains(resp, "Transaction ID (TXID)")
         self.assertContains(resp, 'id="showManualClaimFallbackBtn"')
-        self.assertContains(resp, "Submit a manual claim instead")
+        self.assertContains(
+            resp, "No TXID or sent via internal transfer? Submit manual confirmation"
+        )
         self.assertNotContains(resp, 'id="showClaimFormBtn"')
         # Receiving address still NOT exposed in initial HTML before BEP-20 ack
         self.assertNotContains(resp, self.VALID_ADDRESS)
 
-        # Recent expired orders section shows eligible + inflight orders, excludes others
+        # Recent expired orders section shows collapsed disclosure below Transaction History
         self.assertContains(resp, 'id="recentExpiredOrdersSection"')
+        self.assertContains(resp, 'id="recentExpiredOrdersDetails"')
+        self.assertContains(resp, "Recent Expired Orders (2)")
+        html = resp.content.decode("utf-8")
+        self.assertLess(
+            html.index('aria-label="Transaction Ledger History"'),
+            html.index('id="recentExpiredOrdersSection"'),
+        )
+        self.assertLess(
+            html.index('id="studentPayoutsContainer"'),
+            html.index('id="recentExpiredOrdersSection"'),
+        )
         self.assertContains(resp, f"Order #{eligible_expired.id}")
         self.assertContains(resp, "Submit Late TXID")
         self.assertContains(resp, f"Order #{inflight_expired.id}")
