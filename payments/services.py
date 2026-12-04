@@ -1958,6 +1958,42 @@ def get_student_payouts_for_display(
     return payouts
 
 
+ACTIVE_STUDENT_PAYOUT_STATUSES = frozenset(
+    {
+        Payout.Status.PENDING_CONFIRMATION,
+        Payout.Status.REQUESTED,
+        Payout.Status.PROCESSING,
+    }
+)
+
+
+def split_student_payouts_for_display(
+    payouts: list[Payout],
+) -> tuple[list[Payout], list[Payout]]:
+    """Split student payouts into active open requests and historical records."""
+    active: list[Payout] = []
+    past: list[Payout] = []
+    for payout in payouts:
+        if payout.status in ACTIVE_STUDENT_PAYOUT_STATUSES:
+            active.append(payout)
+        else:
+            past.append(payout)
+    return active, past
+
+
+def get_student_payout_sections(
+    tenant: Optional["Tenant"],
+    student: "User",
+    viewer_tz: ZoneInfo,
+    *,
+    limit: int = 20,
+) -> tuple[list[Payout], list[Payout]]:
+    """Return active and historical student Payout lists ready for template rendering."""
+    return split_student_payouts_for_display(
+        get_student_payouts_for_display(tenant, student, viewer_tz, limit=limit)
+    )
+
+
 def get_user_display_name(user) -> str:
     """Return full name if present, otherwise username."""
     return user.get_full_name() or user.username

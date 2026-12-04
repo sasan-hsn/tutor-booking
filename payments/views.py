@@ -79,7 +79,7 @@ from payments.services import (
     get_active_pending_order,
     get_order_attempts_remaining,
     get_payout_by_raw_token,
-    get_student_payouts_for_display,
+    get_student_payout_sections,
     get_user_display_name,
     has_duplicate_payout_external_ref,
     inspect_payout_confirmation_state,
@@ -1475,10 +1475,15 @@ def student_topup_payment_status(request, payment_id: int):
 
 def _render_student_payouts_html(request, tenant: Tenant, user) -> str:
     viewer_tz = ZoneInfo(getattr(user, "timezone", "UTC") or "UTC")
-    student_payouts = get_student_payouts_for_display(tenant, user, viewer_tz)
+    active_student_payouts, past_student_payouts = get_student_payout_sections(
+        tenant, user, viewer_tz
+    )
     return render_to_string(
         "wallet/partials/_student_payouts_list.html",
-        {"student_payouts": student_payouts},
+        {
+            "active_student_payouts": active_student_payouts,
+            "past_student_payouts": past_student_payouts,
+        },
         request=request,
     )
 

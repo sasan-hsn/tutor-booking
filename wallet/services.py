@@ -101,7 +101,7 @@ _STUDENT_ENTRY_CLASSIFICATION: dict[str, _EntryClassification] = {
         "RELEASE", "positive", "Released from hold"
     ),
     LedgerEntry.EntryType.CONSUME: _EntryClassification(
-        "SETTLEMENT", "neutral", "Settled from hold"
+        "SETTLEMENT", "neutral", "Paid from held funds"
     ),
     LedgerEntry.EntryType.ADJUSTMENT_DEBIT: _EntryClassification(
         "SETTLEMENT", "negative", "Balance adjustment"
@@ -113,7 +113,7 @@ _STUDENT_ENTRY_CLASSIFICATION: dict[str, _EntryClassification] = {
         "REFUND", "positive", "Refund hold released"
     ),
     LedgerEntry.EntryType.PAYOUT_SETTLE: _EntryClassification(
-        "REFUND", "neutral", "Refund settled from hold"
+        "REFUND", "neutral", "Refund sent from hold"
     ),
 }
 

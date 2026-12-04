@@ -31,17 +31,67 @@
                 </div>
                 {% endif %}
 
-                <!-- Step 1: Enter Amount -->
+                <!-- Step 1: Payment Method & Amount -->
                 <div id="topupStepAmount">
                     <form id="topupInitiateForm" novalidate>
+                        <div class="mb-3" role="radiogroup" aria-labelledby="topupPaymentMethodLabel">
+                            <div class="form-label small fw-semibold mb-1" id="topupPaymentMethodLabel">Payment Method</div>
+                            <div class="position-relative">
+                                <input class="payment-method-radio visually-hidden"
+                                    type="radio"
+                                    name="payment_method"
+                                    id="paymentMethodUsdtBep20"
+                                    value="crypto_usdt"
+                                    checked>
+                                <label class="payment-method-card mb-0" for="paymentMethodUsdtBep20">
+                                    <div>
+                                        <div class="payment-method-title">USDT (BNB Smart Chain &middot; BEP-20)</div>
+                                        <div class="payment-method-subtitle">Prepaid USD balance &middot; BEP-20 network transfer</div>
+                                    </div>
+                                    <span class="payment-method-indicator" aria-hidden="true"></span>
+                                </label>
+                            </div>
+                            <div class="form-text text-muted mt-1">
+                                More payment methods &amp; lesson packages coming soon
+                            </div>
+                        </div>
+
                         <div class="mb-2">
-                            <label for="topupAmountInput" class="form-label small fw-semibold mb-1">
-                                Top-Up Amount ({{ wallet_snapshot.currency }})
-                            </label>
+                            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-1">
+                                <label for="topupAmountInput" class="form-label small fw-semibold mb-0">
+                                    Top-Up Amount ({{ wallet_snapshot.currency }})
+                                </label>
+                                <div class="d-flex align-items-center flex-wrap gap-1" role="group" aria-label="Quick-pick top-up amounts">
+                                    {% if topup_min_amount <= 20 %}
+                                    <button type="button"
+                                        class="btn btn-sm btn-outline-sage topup-amount-chip tabular-nums"
+                                        data-amount="20.00"
+                                        {% if not topup_has_active_address and not topup_active_order_data %}disabled{% endif %}>
+                                        $20
+                                    </button>
+                                    {% endif %}
+                                    {% if topup_min_amount <= 50 %}
+                                    <button type="button"
+                                        class="btn btn-sm btn-outline-sage topup-amount-chip tabular-nums"
+                                        data-amount="50.00"
+                                        {% if not topup_has_active_address and not topup_active_order_data %}disabled{% endif %}>
+                                        $50
+                                    </button>
+                                    {% endif %}
+                                    {% if topup_min_amount <= 100 %}
+                                    <button type="button"
+                                        class="btn btn-sm btn-outline-sage topup-amount-chip tabular-nums"
+                                        data-amount="100.00"
+                                        {% if not topup_has_active_address and not topup_active_order_data %}disabled{% endif %}>
+                                        $100
+                                    </button>
+                                    {% endif %}
+                                </div>
+                            </div>
                             <div class="input-group">
                                 <span class="input-group-text">$</span>
                                 <input type="number"
-                                    class="form-control"
+                                    class="form-control tabular-nums"
                                     id="topupAmountInput"
                                     name="amount"
                                     step="0.01"
@@ -51,13 +101,13 @@
                                     required>
                                 <span class="input-group-text">{{ wallet_snapshot.currency }}</span>
                             </div>
-                            <div class="form-text mt-1">
+                            <div class="form-text mt-1 tabular-nums">
                                 Minimum top-up: ${{ topup_min_amount|floatformat:2 }} {{ wallet_snapshot.currency }}. Orders remain valid for {{ topup_expiry_hours }} hours.
                             </div>
                         </div>
-                        <div class="d-grid mt-2">
+                        <div class="d-grid mt-3">
                             <button type="submit"
-                                class="btn btn-primary"
+                                class="btn btn-primary topup-touch-target"
                                 id="initiateTopupBtn"
                                 {% if not topup_has_active_address and not topup_active_order_data %}disabled{% endif %}>
                                 Continue to Deposit Instructions
@@ -69,20 +119,28 @@
                 <!-- Step 2: BEP-20 Acknowledgment, Deposit Instructions & Claim Flow -->
                 <div id="topupStepInstructions" class="d-none">
                     <div class="topup-order-summary border rounded p-2 mb-2 bg-light">
-                        <div class="d-flex justify-content-between align-items-center mb-1">
-                            <span class="small text-muted">Order <span class="fw-semibold text-dark" id="topupOrderLabel"></span></span>
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-1">
                             <div class="d-flex align-items-center gap-2">
+                                <span class="small text-muted">Order <span class="fw-semibold text-dark" id="topupOrderLabel"></span></span>
                                 <button type="button"
-                                    class="btn btn-link btn-sm p-0 text-decoration-none"
+                                    class="btn btn-link btn-sm p-0 text-decoration-none topup-touch-target-sm"
                                     id="changeTopupAmountBtn">
                                     Change amount
                                 </button>
-                                <span class="fw-bold text-primary" id="topupOrderAmountDisplay"></span>
+                            </div>
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="fw-bold text-primary tabular-nums" id="topupOrderAmountDisplay"></span>
+                                <button type="button"
+                                    class="btn btn-sm btn-outline-sage topup-copy-btn"
+                                    id="copyTopupAmountBtn"
+                                    aria-label="Copy exact order amount">
+                                    <i class="bi bi-clipboard me-1"></i><span>Copy</span>
+                                </button>
                             </div>
                         </div>
                         <div class="d-flex justify-content-between align-items-center">
                             <span class="small text-muted">Expires</span>
-                            <span class="small text-muted" id="topupOrderExpiresDisplay"></span>
+                            <span class="small text-muted tabular-nums" id="topupOrderExpiresDisplay"></span>
                         </div>
                         <div id="topupOrderReusedNote" class="small text-info-emphasis mt-1 d-none">
                             <i class="bi bi-info-circle me-1"></i>
@@ -92,41 +150,45 @@
 
                     <div id="topupBep20Gate" class="topup-bep20-gate mb-2">
                         <input class="form-check-input flex-shrink-0 mt-1" type="checkbox" id="bep20AckCheckbox">
-                        <label class="form-check-label small fw-medium mb-0" for="bep20AckCheckbox">
-                            I confirm I will send USDT on the BNB Smart Chain (BEP-20) network only.
-                        </label>
+                        <div class="min-w-0">
+                            <label class="form-check-label small fw-medium mb-0 d-block" for="bep20AckCheckbox">
+                                I confirm I will send USDT on the BNB Smart Chain (BEP-20) network only.
+                            </label>
+                            {% if ingestion_enabled %}
+                            <div id="topupWithdrawalFeeNote" class="small mt-1 topup-fee-inline" role="note">
+                                Account for exchange withdrawal fees so exact <strong id="topupExactOrderAmountNote" class="tabular-nums"></strong> arrives on-chain.
+                            </div>
+                            {% endif %}
+                        </div>
                     </div>
-
-                    {% if ingestion_enabled %}
-                    <div id="topupWithdrawalFeeNote" class="alert alert-info py-2 px-3 mb-2 small" role="note">
-                        <i class="bi bi-info-circle-fill me-1"></i>
-                        <strong>Account for exchange withdrawal fees:</strong> Send enough USDT so the exact order amount (<strong id="topupExactOrderAmountNote"></strong>) arrives on-chain.
-                    </div>
-                    {% endif %}
 
                     <div id="topupDepositDetails" class="topup-deposit-card border rounded p-2 mb-2 position-relative">
                         <div id="topupDepositPreview" class="topup-deposit-preview topup-deposit-blurred" aria-hidden="true">
-                            <div class="text-center mb-2">
-                                <img id="topupQrImg"
-                                    src=""
-                                    alt="BNB Smart Chain (BEP-20) Deposit QR Code"
-                                    class="topup-qr-image border rounded p-1 bg-white">
-                            </div>
-                            <label class="form-label small text-muted mb-1">BEP-20 USDT Deposit Address</label>
-                            <div class="input-group input-group-sm">
-                                <input type="text"
-                                    class="form-control font-monospace"
-                                    id="topupDepositAddressText"
-                                    value=""
-                                    readonly
-                                    tabindex="-1"
-                                    aria-label="BEP-20 USDT Deposit Address">
-                                <button type="button"
-                                    class="btn btn-outline-primary"
-                                    id="copyTopupAddressBtn"
-                                    disabled>
-                                    <i class="bi bi-clipboard me-1"></i><span>Copy</span>
-                                </button>
+                            <div class="topup-deposit-row d-flex flex-column flex-sm-row align-items-center gap-2">
+                                <div class="flex-shrink-0 text-center">
+                                    <img id="topupQrImg"
+                                        src=""
+                                        alt="BNB Smart Chain (BEP-20) Deposit QR Code"
+                                        class="topup-qr-image border rounded p-1 bg-white">
+                                </div>
+                                <div class="flex-grow-1 w-100 min-w-0">
+                                    <label class="form-label small text-muted mb-1" for="topupDepositAddressText">BEP-20 USDT Deposit Address</label>
+                                    <div class="input-group input-group-sm">
+                                        <input type="text"
+                                            class="form-control font-monospace"
+                                            id="topupDepositAddressText"
+                                            value=""
+                                            readonly
+                                            tabindex="-1"
+                                            aria-label="BEP-20 USDT Deposit Address">
+                                        <button type="button"
+                                            class="btn btn-outline-sage topup-copy-btn"
+                                            id="copyTopupAddressBtn"
+                                            disabled>
+                                            <i class="bi bi-clipboard me-1"></i><span>Copy</span>
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
                         </div>
 
@@ -141,11 +203,11 @@
                     {% if ingestion_enabled %}
                     <div id="topupTxidSection" class="border-top pt-2 mt-2">
                         <form id="topupTxidForm" novalidate>
-                            <div class="d-flex justify-content-between align-items-center mb-1">
+                            <div class="d-flex justify-content-between align-items-center mb-1 gap-2">
                                 <label for="txidInput" class="form-label small fw-semibold mb-0">
                                     BSC Transaction Hash (TXID) or BscScan URL
                                 </label>
-                                <span id="topupAttemptsRemainingBadge" class="badge text-bg-light border text-muted small"></span>
+                                <span id="topupAttemptsRemainingBadge" class="badge text-bg-light border text-muted small tabular-nums"></span>
                             </div>
                             <input type="text"
                                 class="form-control form-control-sm font-monospace"
@@ -157,14 +219,14 @@
                                 disabled>
                             <div id="txidValidationHint" class="form-text text-danger d-none mt-1"></div>
                             <div class="d-grid mt-2">
-                                <button type="submit" class="btn btn-primary btn-sm py-2" id="submitTxidBtn" disabled>
+                                <button type="submit" class="btn btn-primary btn-sm py-2 topup-touch-target" id="submitTxidBtn" disabled>
                                     <i class="bi bi-shield-check me-1"></i>Verify Transaction
                                 </button>
                             </div>
                         </form>
-                        <div id="manualFallbackToggleWrap" class="text-center mt-2">
+                        <div id="manualFallbackToggleWrap" class="text-center mt-1">
                             <button type="button"
-                                class="btn btn-link btn-sm p-0 text-muted text-decoration-none small"
+                                class="btn btn-link btn-sm py-1 px-2 text-muted text-decoration-none small topup-touch-target-sm"
                                 id="showManualClaimFallbackBtn"
                                 disabled>
                                 Don't have a <code>0x...</code> TXID? Submit a manual claim instead
@@ -173,7 +235,7 @@
                     </div>
                     {% else %}
                     <div class="d-grid mb-0">
-                        <button type="button" class="btn btn-success btn-sm py-2" id="showClaimFormBtn" disabled>
+                        <button type="button" class="btn btn-success btn-sm py-2 topup-touch-target" id="showClaimFormBtn" disabled>
                             <i class="bi bi-check2-circle me-1"></i>I Have Paid
                         </button>
                     </div>
@@ -204,14 +266,14 @@
                                 name="paid_at">
                         </div>
                         <div class="d-grid">
-                            <button type="submit" class="btn btn-primary btn-sm py-2" id="submitClaimBtn">
+                            <button type="submit" class="btn btn-primary btn-sm py-2 topup-touch-target" id="submitClaimBtn">
                                 Submit Payment Claim
                             </button>
                         </div>
                         {% if ingestion_enabled %}
                         <div class="text-center mt-2">
                             <button type="button"
-                                class="btn btn-link btn-sm p-0 text-muted text-decoration-none small"
+                                class="btn btn-link btn-sm py-1 px-2 text-muted text-decoration-none small topup-touch-target-sm"
                                 id="backToTxidFormBtn">
                                 Back to automated TXID verification
                             </button>

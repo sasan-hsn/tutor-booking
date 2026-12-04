@@ -2945,6 +2945,7 @@ h1, h2, h3, h4, h5, h6,
     color: #374151;
 }
 
+.finance-payout-pending_confirmation,
 .finance-payout-requested {
     background-color: #fef3c7;
     color: #92400e;
@@ -2963,6 +2964,12 @@ h1, h2, h3, h4, h5, h6,
 .finance-payout-rejected {
     background-color: #fee2e2;
     color: #991b1b;
+}
+
+.finance-payout-cancelled,
+.finance-payout-expired {
+    background-color: #f3f4f6;
+    color: #4b5563;
 }
 
 .finance-payout-actions {
@@ -3306,9 +3313,40 @@ h1, h2, h3, h4, h5, h6,
 }
 
 .topup-qr-image {
-    width: 132px;
-    height: 132px;
+    width: 108px;
+    height: 108px;
     object-fit: contain;
+}
+
+.topup-fee-inline {
+    color: #78350f;
+    line-height: 1.35;
+}
+
+.topup-amount-chip.active {
+    background-color: var(--primary-blue);
+    border-color: var(--primary-blue);
+    color: #ffffff;
+}
+
+@media (max-width: 575.98px) {
+    .topup-touch-target,
+    .topup-copy-btn,
+    .topup-amount-chip,
+    #activeTopupContinueBtn,
+    #activeTopupCancelBtn {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .topup-touch-target-sm {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
 }
 
 .topup-bep20-gate {
@@ -3653,5 +3691,26 @@ details.finance-history-disclosure > summary {
     font-weight: 700;
     color: var(--text-main);
     font-variant-numeric: tabular-nums;
+}
+
+/* Student Wallet Active & Expired Top-Up Order Cards */
+.wallet-active-order-card {
+    background-color: var(--bg-card);
+    border: 1px solid var(--sage-border);
+    border-left: 4px solid var(--primary-blue);
+    border-radius: var(--radius-md);
+}
+
+.wallet-expired-orders-card {
+    background-color: var(--bg-card);
+    border: 1px solid #f3d9b1;
+    border-left: 4px solid var(--accent-amber);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+}
+
+.wallet-expired-orders-header {
+    background-color: #fffbf5;
+    border-bottom: 1px solid #f3e4cc;
 }
 

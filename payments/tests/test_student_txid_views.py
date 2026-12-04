@@ -579,6 +579,31 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         self.assertNotContains(resp, 'id="showManualClaimFallbackBtn"')
         self.assertNotContains(resp, 'id="recentExpiredOrdersSection"')
         self.assertNotContains(resp, "Submit Late TXID")
+        self.assertContains(resp, "Payment Method")
+        self.assertContains(resp, "USDT (BNB Smart Chain &middot; BEP-20)")
+        self.assertContains(
+            resp, "More payment methods &amp; lesson packages coming soon"
+        )
+        self.assertContains(resp, 'id="copyTopupAmountBtn"')
+        self.assertContains(resp, 'id="copyTopupAddressBtn"')
+
+    def test_topup_modal_quick_pick_chips_respect_min_topup_amount(self):
+        # Default min_topup_amount = 20.00 -> $20, $50, $100 chips enabled
+        resp_default = self.student_client.get(reverse("wallet:student_wallet"))
+        self.assertEqual(resp_default.status_code, 200)
+        self.assertContains(resp_default, 'data-amount="20.00"')
+        self.assertContains(resp_default, 'data-amount="50.00"')
+        self.assertContains(resp_default, 'data-amount="100.00"')
+        self.assertContains(resp_default, "topup-deposit-row")
+
+        # Raise min_topup_amount to 30.00 -> $20 chip omitted/not offered, $50 and $100 remain
+        self.tenant.min_topup_amount = Decimal("30.00")
+        self.tenant.save(update_fields=["min_topup_amount"])
+        resp_higher = self.student_client.get(reverse("wallet:student_wallet"))
+        self.assertEqual(resp_higher.status_code, 200)
+        self.assertNotContains(resp_higher, 'data-amount="20.00"')
+        self.assertContains(resp_higher, 'data-amount="50.00"')
+        self.assertContains(resp_higher, 'data-amount="100.00"')
 
     @override_settings(TXID_SUBMISSION_MAX_DAYS=5)
     def test_wallet_renders_txid_first_modal_and_eligible_expired_orders_when_ingestion_enabled(
@@ -699,16 +724,19 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
 
         # Recent expired orders section shows eligible + inflight orders, excludes others
         self.assertContains(resp, 'id="recentExpiredOrdersSection"')
-        self.assertContains(resp, f"#{eligible_expired.id}")
+        self.assertContains(resp, f"Order #{eligible_expired.id}")
         self.assertContains(resp, "Submit Late TXID")
-        self.assertContains(resp, f"#{inflight_expired.id}")
+        self.assertContains(resp, f"Order #{inflight_expired.id}")
         self.assertContains(resp, "View Verification Status")
         self.assertContains(resp, "btn btn-sm btn-outline-secondary")
+        self.assertContains(resp, "Checking transfer")
+        self.assertNotContains(resp, "Verifying TXID")
+        self.assertContains(resp, "wallet-expired-orders-card")
         self.assertContains(resp, 'id="topupVerifyingMeta"')
         self.assertContains(resp, "text-break topup-txid-wrap")
-        self.assertNotContains(resp, f"#{too_old_expired.id}")
-        self.assertNotContains(resp, f"#{reviewed_expired.id}")
-        self.assertNotContains(resp, f"#{other_student_expired.id}")
+        self.assertNotContains(resp, f"Order #{too_old_expired.id}")
+        self.assertNotContains(resp, f"Order #{reviewed_expired.id}")
+        self.assertNotContains(resp, f"Order #{other_student_expired.id}")
 
         # topupActiveOrderData carries active payment state for modal restoration
         import json

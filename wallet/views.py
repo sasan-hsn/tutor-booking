@@ -16,7 +16,7 @@ from payments.services import (
     get_active_crypto_receiving_address,
     get_active_pending_order,
     get_recent_expired_topup_orders,
-    get_student_payouts_for_display,
+    get_student_payout_sections,
     is_crypto_ingestion_enabled,
 )
 from wallet.models import LedgerEntry
@@ -106,7 +106,7 @@ def student_wallet(request):
                     "payload": exp_payload,
                 }
             )
-    student_payouts = get_student_payouts_for_display(
+    active_student_payouts, past_student_payouts = get_student_payout_sections(
         snapshot.tenant,
         request.user,
         viewer_tz,
@@ -132,7 +132,8 @@ def student_wallet(request):
             getattr(settings, "TXID_SUBMISSION_MAX_DAYS", 7)
         ),
         "max_txid_attempts": int(getattr(settings, "MAX_TXID_ATTEMPTS_PER_ORDER", 5)),
-        "student_payouts": student_payouts,
+        "active_student_payouts": active_student_payouts,
+        "past_student_payouts": past_student_payouts,
         "payout_confirmation_hours": getattr(settings, "PAYOUT_CONFIRMATION_HOURS", 24),
     }
     return render(request, "wallet/student_wallet.html", context)
