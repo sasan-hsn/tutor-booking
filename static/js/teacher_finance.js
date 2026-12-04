@@ -656,6 +656,12 @@
             rejectCryptoReason: documentRef.getElementById('rejectCryptoReason'),
             rejectCryptoErrorAlert: documentRef.getElementById('rejectCryptoErrorAlert'),
             rejectCryptoSubmitBtn: documentRef.getElementById('rejectCryptoSubmitBtn'),
+            declineClaimModal: documentRef.getElementById('declineClaimModal'),
+            declineClaimForm: documentRef.getElementById('declineClaimForm'),
+            declineClaimSummary: documentRef.getElementById('declineClaimSummary'),
+            declineClaimReason: documentRef.getElementById('declineClaimReason'),
+            declineClaimErrorAlert: documentRef.getElementById('declineClaimErrorAlert'),
+            declineClaimSubmitBtn: documentRef.getElementById('declineClaimSubmitBtn'),
             receivingAddressFormContainer: documentRef.getElementById('receivingAddressFormContainer'),
             receivingAddressForm: documentRef.getElementById('receivingAddressForm'),
             receivingAddressInput: documentRef.getElementById('receivingAddressInput'),
@@ -696,21 +702,39 @@
 
         if (elements.financeClaimsContainer) {
             elements.financeClaimsContainer.addEventListener('click', function (e) {
-                const claimBtn = e.target && typeof e.target.closest === 'function'
-                    ? e.target.closest('.btn-credit-deposit')
-                    : null;
-                if (!claimBtn) return;
+                const target = e.target && typeof e.target.closest === 'function' ? e.target : null;
+                if (!target) return;
 
-                prefillManualTopupForm(
-                    {
-                        studentId: claimBtn.dataset.studentId,
-                        amount: claimBtn.dataset.amount,
-                        reference: claimBtn.dataset.reference,
-                        notes: claimBtn.dataset.notes,
-                    },
-                    elements
-                );
-                toggleModal(elements.manualTopupModal, 'show');
+                const claimBtn = target.closest('.btn-credit-deposit');
+                if (claimBtn) {
+                    prefillManualTopupForm(
+                        {
+                            studentId: claimBtn.dataset.studentId,
+                            amount: claimBtn.dataset.amount,
+                            reference: claimBtn.dataset.reference,
+                            notes: claimBtn.dataset.notes,
+                        },
+                        elements
+                    );
+                    toggleModal(elements.manualTopupModal, 'show');
+                    return;
+                }
+
+                const declineBtn = target.closest('.btn-decline-claim');
+                if (declineBtn) {
+                    const orderId = declineBtn.dataset.orderId || '';
+                    const studentName = declineBtn.dataset.studentName || 'Student';
+                    const amount = declineBtn.dataset.amount || '0.00';
+                    openCryptoSimpleActionModal({
+                        triggerBtn: declineBtn,
+                        form: elements.declineClaimForm,
+                        summaryEl: elements.declineClaimSummary,
+                        inputEl: elements.declineClaimReason,
+                        errorAlert: elements.declineClaimErrorAlert,
+                        modal: elements.declineClaimModal,
+                        summaryText: `Decline payment claim for Order #${orderId} ($${amount}) from ${studentName}.`,
+                    });
+                }
             });
         }
 
@@ -1050,6 +1074,21 @@
             documentRef: documentRef,
             onSuccess: function () {
                 if (elements.rejectCryptoReason) elements.rejectCryptoReason.value = '';
+            },
+        });
+
+        bindFinanceFormSubmit({
+            form: elements.declineClaimForm,
+            modal: elements.declineClaimModal,
+            errorAlert: elements.declineClaimErrorAlert,
+            submitBtn: elements.declineClaimSubmitBtn,
+            defaultLabel: 'Decline Claim',
+            fallbackError: 'Unable to decline payment claim. Please provide a reason.',
+            defaultSuccessMessage: 'Payment claim declined.',
+            elements: elements,
+            documentRef: documentRef,
+            onSuccess: function () {
+                if (elements.declineClaimReason) elements.declineClaimReason.value = '';
             },
         });
     }

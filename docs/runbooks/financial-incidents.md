@@ -147,8 +147,10 @@ print('Snapshot:', o.payment_instructions_snapshot)
   3. Enter the verified `txhash` or bank receipt ID as the **Reference ID**. The service prefixes it as `tenant_<tenant_id>:manual_<reference_id>` to prevent accidental double-crediting.
 - **Outcome B — Cannot Verify (Wrong Network, Unconfirmed, Missing Reference, or Not Received):**
   1. **Do not credit the wallet.**
-  2. Message the student via their in-platform Conversation (or email) requesting the exact transaction hash, block explorer URL, or bank confirmation reference, and remind them deposits must use **BNB Smart Chain (BEP-20) USDT**.
-  3. Leave the claim uncredited. Unfulfilled `PENDING` orders expire automatically after 24 hours via `payments.tasks.expire_orders_task` without modifying any wallet or ledger rows.
+  2. Click **Decline** (**Decline Claim**) on the claim row in **Payment Claims**, enter a clear mandatory reason (up to 200 characters, e.g., requesting the exact **BNB Smart Chain (BEP-20) USDT** transaction hash or clarifying that no transfer was received), and submit.
+     - Declining transitions the `Order` to terminal `REJECTED` (preserving `claimed_*` audit fields without mutating any `Wallet` or `LedgerEntry` rows), clears it from `Needs Action`, marks the teacher's `topup_claim_submitted` notification as read, sends the student an in-platform `topup_rejected` notification + email with your reason, and immediately unblocks the student to create a new **Top-Up Order** (or submit an automated **TXID Submission**). Repeated declined claims trigger a per-(tenant, student) manual-claim cooldown/cap while keeping automated TXID verification open.
+     - If an actual on-chain BEP-20 USDT transfer arrives later (`ingestion_enabled=True`), the block sweeper still captures it as an **Unasserted Deposit** (`NEEDS_REVIEW`) without suppression.
+  3. Alternatively, if waiting briefly for the student to reply via their in-platform Conversation before declining, leave the claim uncredited; any untouched `PENDING` order expires automatically after 24 hours via `payments.tasks.expire_orders_task` without modifying any wallet or ledger rows.
 - **Outcome C — Valid Deposit Below Minimum Top-Up or to a Retired Address:**
   1. Verify custody on BscScan against `PaymentAddress` history (`status='RETIRED'`).
   2. Escalate to platform superuser to either credit via `adjust_wallet` (with incident justification and `txhash` in `--reason`) or coordinate an off-platform return.

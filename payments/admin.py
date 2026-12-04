@@ -48,6 +48,9 @@ class OrderAdmin(ReadOnlyModelAdmin):
         "txid_attempt_count",
         "claimed_at",
         "claimed_txhash",
+        "claim_declined_at",
+        "claim_declined_by",
+        "claim_decline_reason",
         "created_at",
         "expires_at",
     )
@@ -55,8 +58,15 @@ class OrderAdmin(ReadOnlyModelAdmin):
     search_fields = (
         "idempotency_key",
         "claimed_txhash",
+        "claim_decline_reason",
+        "claim_declined_by__username",
         "student__username",
         "tenant__name",
+    )
+    readonly_fields = (
+        "claim_declined_at",
+        "claim_declined_by",
+        "claim_decline_reason",
     )
 
 

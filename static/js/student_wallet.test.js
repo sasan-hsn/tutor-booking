@@ -1636,4 +1636,125 @@ describe('Student Wallet Top-Up Modal Controller', () => {
             assert.strictEqual(elements.topupStepAmount.classList.contains('d-none'), false);
         });
     });
+
+    test('WebSocket topup_status_updated with order_status=REJECTED clears pending card and resets open modal with decline reason', async () => {
+        buildEnv({
+            hasActiveAddress: 'true',
+        });
+
+        global.fetch = async (url) => {
+            if (url === '/wallet/topup/initiate/') {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        success: true,
+                        reused: false,
+                        order_id: 909,
+                        order_status: 'PENDING',
+                        amount: '45.00',
+                        currency: 'USD',
+                        address: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed',
+                        qr_data_uri: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+                        expires_at_display: 'Dec 04, 2026 12:00',
+                        already_claimed: false,
+                        claim_url: '/wallet/topup/909/claim/',
+                        cancel_url: '/wallet/topup/909/cancel/',
+                    }),
+                };
+            }
+            if (url === '/wallet/topup/909/claim/') {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        success: true,
+                        order_id: 909,
+                        claimed_txhash: '0xclaimed123',
+                        message: 'Your payment claim has been submitted.',
+                    }),
+                };
+            }
+            throw new Error(`Unexpected URL ${url}`);
+        };
+
+        studentWallet.initStudentWallet(global.document, global.window);
+        elements.topupAmountInput.value = '45.00';
+        await elements.topupInitiateForm.dispatchEvent({ type: 'submit' });
+        elements.bep20AckCheckbox.checked = true;
+        await elements.bep20AckCheckbox.dispatchEvent({ type: 'change' });
+        await elements.showClaimFormBtn.dispatchEvent({ type: 'click' });
+        elements.claimTxhashInput.value = '0xclaimed123';
+        await elements.topupClaimForm.dispatchEvent({ type: 'submit' });
+
+        // Initially showing Step 3 confirmed claim + pending order card
+        assert.strictEqual(elements.topupStepConfirmed.classList.contains('d-none'), false);
+        assert.ok(global.document.getElementById('activeTopupOrderSection'));
+
+        await global.document.dispatchEvent({
+            type: 'tutor:topup:updated',
+            detail: {
+                type: 'topup_status_updated',
+                payment_id: null,
+                order_id: 909,
+                order_status: 'REJECTED',
+                status: 'REJECTED',
+                reason: 'Sent on wrong network',
+                message: 'Your payment claim for Order #909 was declined: Sent on wrong network',
+            },
+        });
+
+        // Pending order card cleared & modal switched to Step 1 with decline message and re-enabled inputs
+        assert.strictEqual(global.document.getElementById('activeTopupOrderSection'), null);
+        assert.strictEqual(elements.topupStepAmount.classList.contains('d-none'), false);
+        assert.strictEqual(elements.topupStepConfirmed.classList.contains('d-none'), true);
+        assert.strictEqual(elements.topupErrorAlert.classList.contains('d-none'), false);
+        assert.match(elements.topupErrorAlert.textContent, /Sent on wrong network/);
+        assert.strictEqual(elements.topupAmountInput.disabled, false);
+        assert.strictEqual(elements.initiateTopupBtn.disabled, false);
+    });
+
+    test('HTTP 429 cooldown/cap response on manual claim surfaces clear inline message without clearing form', async () => {
+        buildEnv({
+            hasActiveAddress: 'true',
+            activeOrder: {
+                order_id: 910,
+                order_status: 'PENDING',
+                amount: '30.00',
+                currency: 'USD',
+                address: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed',
+                qr_data_uri: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+                expires_at_display: 'Dec 04, 2026 12:00',
+                already_claimed: false,
+                claim_url: '/wallet/topup/910/claim/',
+                cancel_url: '/wallet/topup/910/cancel/',
+            },
+        });
+
+        global.fetch = async () => ({
+            ok: false,
+            status: 429,
+            json: async () => ({
+                success: false,
+                error: 'Please wait 30 minutes before submitting another manual payment claim, or use automated TXID verification.',
+                retry_after: 1800,
+            }),
+        });
+
+        studentWallet.initStudentWallet(global.document, global.window);
+        await elements.topUpModal.dispatchEvent({ type: 'show.bs.modal' });
+
+        elements.bep20AckCheckbox.checked = true;
+        await elements.bep20AckCheckbox.dispatchEvent({ type: 'change' });
+        await elements.showClaimFormBtn.dispatchEvent({ type: 'click' });
+        elements.claimTxhashInput.value = '0xretryclaim';
+
+        await elements.topupClaimForm.dispatchEvent({ type: 'submit' });
+
+        assert.strictEqual(elements.topupErrorAlert.classList.contains('d-none'), false);
+        assert.strictEqual(elements.topupErrorAlert.classList.contains('alert-warning'), true);
+        assert.match(elements.topupErrorAlert.textContent, /Please wait 30 minutes/);
+        assert.strictEqual(elements.topupStepConfirmed.classList.contains('d-none'), true);
+        assert.strictEqual(elements.claimTxhashInput.value, '0xretryclaim');
+    });
 });

@@ -135,6 +135,20 @@ def mark_payment_notifications_as_read(recipient, payment_id, event_types=None):
     )
 
 
+def mark_order_notifications_as_read(recipient, order_id, event_types=None):
+    """
+    Mark unread notifications for `recipient` associated with `order_id` as read.
+    Optionally filter by specific `event_types`.
+    Schedules a 'notification_read' broadcast to user's Channel group on commit.
+    Returns: tuple of (marked_ids: list[int], unread_count: int)
+    """
+    return _mark_metadata_notifications_as_read(
+        recipient,
+        event_types=event_types,
+        metadata__order_id=order_id,
+    )
+
+
 class WalletToastSpec(NamedTuple):
     level: str
     title: str

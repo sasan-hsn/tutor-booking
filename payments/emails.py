@@ -370,6 +370,23 @@ def send_topup_security_alert_email(
     )
 
 
+def _resolve_student_wallet_email_context(student) -> tuple[str, dict] | None:
+    """Validate student email availability and build shared site/wallet URL context."""
+    if student is None:
+        return None
+    recipient_email = (getattr(student, "email", "") or "").strip()
+    if not recipient_email:
+        return None
+    site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
+    site_name = getattr(settings, "SITE_NAME", "Tutor Booking")
+    wallet_url = f"{site_url}{reverse('wallet:student_wallet')}"
+    return recipient_email, {
+        "site_name": site_name,
+        "student_name": student.first_name or student.username,
+        "wallet_url": wallet_url,
+    }
+
+
 def send_topup_rejected_email(payment, *, reason: str = "") -> bool:
     """
     Send a deduplicated notification email to the student when a NEEDS_REVIEW
@@ -377,17 +394,10 @@ def send_topup_rejected_email(payment, *, reason: str = "") -> bool:
     """
     from payments.services import resolve_payment_student
 
-    student = resolve_payment_student(payment)
-    if student is None:
+    resolved = _resolve_student_wallet_email_context(resolve_payment_student(payment))
+    if resolved is None:
         return False
-
-    recipient_email = (getattr(student, "email", "") or "").strip()
-    if not recipient_email:
-        return False
-
-    site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
-    site_name = getattr(settings, "SITE_NAME", "Tutor Booking")
-    wallet_url = f"{site_url}{reverse('wallet:student_wallet')}"
+    recipient_email, base_ctx = resolved
     resolved_reason = (
         reason or (payment.raw_metadata or {}).get("rejection_reason") or ""
     ).strip()
@@ -395,17 +405,59 @@ def send_topup_rejected_email(payment, *, reason: str = "") -> bool:
     return send_dedup_multipart_email(
         recipient_email=recipient_email,
         dedup_key=build_dedup_key(f"payment_{payment.id}", "topup_rejected"),
-        subject=f"Wallet Deposit Rejected – {site_name}",
+        subject=f"Wallet Deposit Rejected – {base_ctx['site_name']}",
         text_template="payments/emails/topup_rejected.txt",
         html_template="payments/emails/topup_rejected.html",
         header_subtitle="Deposit Rejected",
         extra_context={
+            **base_ctx,
             "payment": payment,
-            "student_name": student.first_name or student.username,
             "txhash": payment.txhash or "",
             "order_id": payment.order_id,
             "reason": resolved_reason,
-            "wallet_url": wallet_url,
+        },
+    )
+
+
+def send_topup_claim_declined_email(order) -> bool:
+    """
+    Send a deduplicated notification email to the student when their manual
+    Payment Claim on a Top-Up Order is declined by the teacher.
+    """
+    resolved = _resolve_student_wallet_email_context(order.student)
+    if resolved is None:
+        return False
+    recipient_email, base_ctx = resolved
+    reason = (order.claim_decline_reason or "").strip()
+
+    return send_dedup_multipart_email(
+        recipient_email=recipient_email,
+        dedup_key=build_dedup_key(f"order_{order.id}", "topup_claim_declined"),
+        subject=f"Payment Claim Declined (Order #{order.id}) – {base_ctx['site_name']}",
+        text_template="payments/emails/topup_rejected.txt",
+        html_template="payments/emails/topup_rejected.html",
+        header_subtitle="Payment Claim Declined",
+        extra_context={
+            **base_ctx,
+            "order": order,
+            "page_title": "Payment Claim Declined",
+            "badge_label": "Claim Declined",
+            "heading": "Your Payment Claim Was Declined",
+            "intro_text": (
+                f"your payment claim for Order #{order.id} could not be verified and was declined."
+            ),
+            "plain_intro": (
+                f"Your payment claim for Order #{order.id} could not be verified and was declined."
+            ),
+            "amount_display": f"{order.amount:.2f}",
+            "currency": order.currency,
+            "txhash": order.claimed_txhash or "",
+            "txhash_label": "Submitted Reference",
+            "order_id": order.id,
+            "reason": reason,
+            "next_step_text": (
+                "You can start a new top-up order from your wallet whenever you are ready."
+            ),
         },
     )
 

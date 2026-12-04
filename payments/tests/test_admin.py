@@ -77,6 +77,13 @@ class ReadOnlyAdminTestCase(TestCase):
         scan_admin = admin.site._registry[BlockchainScanState]
 
         self.assertIn("txid_attempt_count", order_admin.list_display)
+        for field_name in (
+            "claim_declined_at",
+            "claim_declined_by",
+            "claim_decline_reason",
+        ):
+            self.assertIn(field_name, order_admin.list_display)
+            self.assertIn(field_name, order_admin.readonly_fields)
         for field_name in ("txhash", "log_index", "reviewed_by", "reviewed_at"):
             self.assertIn(field_name, payment_admin.list_display)
         self.assertIn("txhash", payment_admin.search_fields)

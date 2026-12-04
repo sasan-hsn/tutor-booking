@@ -33,15 +33,25 @@
                         {% endif %}
                     </td>
                     <td>
-                        <button type="button"
-                            class="btn btn-sm btn-primary btn-credit-deposit"
-                            data-order-id="{{ claim.id }}"
-                            data-student-id="{{ claim.student_id }}"
-                            data-amount="{{ claim.amount|floatformat:2 }}"
-                            data-reference="{{ claim.claimed_txhash }}"
-                            data-notes="{{ claim.prefill_notes }}">
-                            <i class="bi bi-check2-circle me-1"></i>Credit Deposit
-                        </button>
+                        <div class="d-flex align-items-center flex-wrap gap-2">
+                            <button type="button"
+                                class="btn btn-sm btn-primary btn-credit-deposit"
+                                data-order-id="{{ claim.id }}"
+                                data-student-id="{{ claim.student_id }}"
+                                data-amount="{{ claim.amount|floatformat:2 }}"
+                                data-reference="{{ claim.claimed_txhash }}"
+                                data-notes="{{ claim.prefill_notes }}">
+                                <i class="bi bi-check2-circle me-1"></i>Credit Deposit
+                            </button>
+                            <button type="button"
+                                class="btn btn-sm btn-outline-danger btn-decline-claim"
+                                data-action-url="{% url 'payments:claim_decline' claim.id %}"
+                                data-order-id="{{ claim.id }}"
+                                data-student-name="{{ claim.student_display_name }}"
+                                data-amount="{{ claim.amount|floatformat:2 }}">
+                                <i class="bi bi-x-circle me-1"></i>Decline
+                            </button>
+                        </div>
                     </td>
                 </tr>
                 {% endfor %}

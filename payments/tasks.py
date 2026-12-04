@@ -339,6 +339,41 @@ def safe_send_topup_rejected_email(payment_id: int, reason: str = "") -> None:
     max_retries=3,
     default_retry_delay=60,
     retry_backoff=True,
+    name="payments.tasks.send_topup_claim_declined_email_task",
+)
+def send_topup_claim_declined_email_task(self, order_id: int) -> bool:
+    """Async task to notify the student when a manual Payment Claim is declined."""
+    try:
+        order = Order.objects.select_related("tenant", "student").get(pk=order_id)
+    except Order.DoesNotExist:
+        logger.warning(
+            "Order #%s not found; skipping top-up claim declined email.",
+            order_id,
+        )
+        return False
+
+    return _execute_payment_email_task(
+        self,
+        lambda: emails.send_topup_claim_declined_email(order),
+        "top-up claim declined email",
+        order_id,
+    )
+
+
+def safe_send_topup_claim_declined_email(order_id: int) -> None:
+    """Safely enqueue top-up claim declined student notification email."""
+    _safe_enqueue_payment_email(
+        send_topup_claim_declined_email_task,
+        "top-up claim declined email",
+        order_id,
+    )
+
+
+@shared_task(
+    bind=True,
+    max_retries=3,
+    default_retry_delay=60,
+    retry_backoff=True,
     name="payments.tasks.send_payout_confirmation_email_task",
 )
 def send_payout_confirmation_email_task(

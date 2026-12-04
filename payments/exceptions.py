@@ -39,3 +39,13 @@ class CryptoReviewConflictError(ValidationError):
     """Raised when a crypto deposit review action conflicts with current payment state (HTTP 409)."""
 
     status_code: int = 409
+
+
+class ClaimRateLimitError(ValidationError):
+    """Raised when repeated declined claims trigger a cooldown or sliding-window cap (HTTP 429)."""
+
+    status_code: int = 429
+
+    def __init__(self, message, retry_after_seconds: int = 0):
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds

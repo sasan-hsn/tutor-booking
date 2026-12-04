@@ -26,6 +26,7 @@ from accounts.models import Tenant
 from booking.models import Booking
 from booking.services import DisputeConflictError, resolve_dispute
 from payments.exceptions import (
+    ClaimRateLimitError,
     CryptoReviewConflictError,
     PayoutConflictError,
     PayoutInsufficientBalanceError,
@@ -35,6 +36,7 @@ from payments.forms import (
     DUPLICATE_REFERENCE_ERROR,
     AssignCryptoDepositForm,
     CompletePayoutForm,
+    DeclineTopUpClaimForm,
     ManualCryptoCreditForm,
     ManualTopUpForm,
     ReceivingAddressForm,
@@ -76,6 +78,7 @@ from payments.services import (
     cancel_student_payout_request,
     create_payout_request,
     create_topup_order,
+    decline_topup_claim,
     get_active_pending_order,
     get_order_attempts_remaining,
     get_payout_by_raw_token,
@@ -559,6 +562,7 @@ def teacher_finance_dashboard(request):
     context["assign_crypto_form"] = AssignCryptoDepositForm()
     context["manual_crypto_credit_form"] = ManualCryptoCreditForm()
     context["reject_crypto_form"] = RejectCryptoDepositForm()
+    context["decline_claim_form"] = DeclineTopUpClaimForm()
     return render(request, "payments/teacher_finance.html", context)
 
 
@@ -630,6 +634,63 @@ def manual_topup(request):
         message=f"Credited ${payment.net_amount:.2f} {payment.currency} to {student_name}.",
         extra={"payment_id": payment.id},
         partial_keys=("overview_html", "ledger_html", "claims_html"),
+    )
+
+
+@teacher_required
+@require_POST
+def claim_decline(request, order_id: int):
+    teacher = request.user.teacher_profile
+    tenant = _get_tenant_for_teacher(teacher)
+    order = get_object_or_404(
+        Order.objects.select_related("student", "tenant"),
+        pk=order_id,
+        tenant=tenant,
+    )
+
+    form = DeclineTopUpClaimForm(request.POST)
+    if not form.is_valid():
+        return JsonResponse(
+            {
+                "success": False,
+                "error": _first_form_error(form),
+                "errors": form.errors,
+            },
+            status=400,
+        )
+
+    try:
+        declined_order = decline_topup_claim(
+            tenant=tenant,
+            order=order,
+            reason=form.cleaned_data["reason"],
+            admin_user=request.user,
+        )
+    except PermissionDenied as exc:
+        return JsonResponse(
+            {"success": False, "error": str(exc) or "Permission denied."},
+            status=403,
+        )
+    except TopupOrderConflictError as exc:
+        return JsonResponse({"success": False, "error": str(exc)}, status=409)
+    except ValidationError as exc:
+        msg = _validation_error_message(exc)
+        return JsonResponse(
+            {"success": False, "error": msg, "errors": {"reason": [msg]}},
+            status=400,
+        )
+
+    student_name = get_user_display_name(declined_order.student)
+    return _build_finance_action_response(
+        request,
+        tenant,
+        teacher,
+        message=f"Declined payment claim for Order #{declined_order.id} ({student_name}).",
+        extra={
+            "order_id": declined_order.id,
+            "order_status": declined_order.status,
+        },
+        partial_keys=("overview_html", "claims_html"),
     )
 
 
@@ -1280,6 +1341,15 @@ def _run_student_order_action(request, order_id: int, action_fn):
         return JsonResponse(
             {"success": False, "error": _validation_error_message(exc)},
             status=409,
+        )
+    except ClaimRateLimitError as exc:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": _validation_error_message(exc),
+                "retry_after": exc.retry_after_seconds,
+            },
+            status=429,
         )
     except ValidationError as exc:
         msg = _validation_error_message(exc)

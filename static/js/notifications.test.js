@@ -1067,6 +1067,46 @@ describe('Notifications Client Module', () => {
         client.disconnect();
     });
 
+    test('WebSocket shows single toast for declined claim topup_rejected notification paired with topup_status_updated order_status=REJECTED', () => {
+        let dispatchedTopupEvent = null;
+        global.document.addEventListener('tutor:topup:updated', (e) => {
+            dispatchedTopupEvent = e;
+        });
+
+        const client = notifications.initNotifications({
+            autoConnectWs: true,
+            WebSocketClass: MockWebSocket,
+        });
+        const ws = MockWebSocket.instances[0];
+        ws.simulateOpen();
+
+        ws.simulateMessage({
+            type: 'notification_message',
+            id: 701,
+            event_type: 'topup_rejected',
+            level: 'warning',
+            title: 'Payment Claim Declined',
+            message: 'Your $40.00 USD payment claim for Order #15 was declined. Reason: Invalid reference',
+            action_url: '/wallet/',
+            unread_count: 1,
+        });
+        ws.simulateMessage({
+            type: 'topup_status_updated',
+            payment_id: null,
+            order_id: 15,
+            order_status: 'REJECTED',
+            status: 'REJECTED',
+            reason: 'Invalid reference',
+            message: 'Your payment claim for Order #15 was declined: Invalid reference',
+        });
+
+        assert.strictEqual(toastContainer.children.length, 1);
+        assert.strictEqual(toastContainer.children[0].innerHTML.includes('Payment Claim Declined'), true);
+        assert.notStrictEqual(dispatchedTopupEvent, null);
+        assert.strictEqual(dispatchedTopupEvent.detail.order_status, 'REJECTED');
+        client.disconnect();
+    });
+
     test('WebSocket skips toast when event_type is suppressed by active AJAX flow, while still updating bell & list', () => {
         const client = notifications.initNotifications({
             autoConnectWs: true,

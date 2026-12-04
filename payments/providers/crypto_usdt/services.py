@@ -698,9 +698,9 @@ def submit_txid_for_order(
             student=student,
         )
 
-        if locked_order.status == Order.Status.CANCELLED:
+        if locked_order.status in (Order.Status.CANCELLED, Order.Status.REJECTED):
             raise TopupOrderConflictError(
-                "Cancelled top-up orders cannot accept transaction submissions."
+                "Cancelled or declined top-up orders cannot accept transaction submissions."
             )
 
         # Check same-order/same-txhash non-FAILED idempotency BEFORE order window & retry cap.
