@@ -184,6 +184,7 @@
 
         const elements = {
             modalEl: modalEl,
+            modalDialog: documentRef.getElementById('topupModalDialog'),
             errorAlert: documentRef.getElementById('topupErrorAlert'),
             stepAmount: documentRef.getElementById('topupStepAmount'),
             stepInstructions: documentRef.getElementById('topupStepInstructions'),
@@ -193,16 +194,24 @@
             initiateBtn: documentRef.getElementById('initiateTopupBtn'),
             orderLabel: documentRef.getElementById('topupOrderLabel'),
             orderAmountDisplay: documentRef.getElementById('topupOrderAmountDisplay'),
+            orderUsdtDisplay: documentRef.getElementById('topupOrderUsdtDisplay'),
             orderExpiresDisplay: documentRef.getElementById('topupOrderExpiresDisplay'),
             orderReusedNote: documentRef.getElementById('topupOrderReusedNote'),
             changeAmountBtn: documentRef.getElementById('changeTopupAmountBtn'),
+            copyAmountBtn: documentRef.getElementById('copyTopupAmountBtn'),
             bep20Checkbox: documentRef.getElementById('bep20AckCheckbox'),
+            step2Grid: documentRef.getElementById('topupStep2Grid'),
+            qrAmountSurface: documentRef.getElementById('topupQrAmountSurface'),
+            qrPreview: documentRef.getElementById('topupQrPreview'),
+            qrLockOverlay: documentRef.getElementById('topupQrLockOverlay'),
+            step2Divider: documentRef.getElementById('topupStep2Divider'),
             depositPreview: documentRef.getElementById('topupDepositPreview'),
             depositLockOverlay: documentRef.getElementById('topupDepositLockOverlay'),
             depositDetails: documentRef.getElementById('topupDepositDetails'),
             qrImg: documentRef.getElementById('topupQrImg'),
             addressInput: documentRef.getElementById('topupDepositAddressText'),
             copyBtn: documentRef.getElementById('copyTopupAddressBtn'),
+            activeOrderContainer: documentRef.getElementById('activeTopupOrderContainer'),
             showClaimFormBtn: documentRef.getElementById('showClaimFormBtn'),
             claimForm: documentRef.getElementById('topupClaimForm'),
             claimTxhashInput: documentRef.getElementById('claimTxhashInput'),
@@ -233,20 +242,254 @@
             navbarTopupBtn: documentRef.getElementById('navbarWalletTopupBtn'),
         };
 
+        const amountChips =
+            typeof documentRef.querySelectorAll === 'function'
+                ? documentRef.querySelectorAll('.topup-amount-chip')
+                : [];
+
         const state = {
             currentOrder: null,
-            copyTimer: null,
+            activePendingOrder: null,
+            copyAddressTimer: null,
+            copyAmountTimer: null,
             pollTimer: null,
             pollingPaymentId: null,
             openingLateOrder: false,
             instructionsFetchPromise: null,
         };
 
+        function isActivePendingOrderData(orderData) {
+            return Boolean(
+                orderData
+                && !orderData.is_late_order
+                && orderData.order_status !== 'EXPIRED'
+                && orderData.order_status !== 'CANCELLED'
+                && orderData.payment_status !== 'COMPLETED'
+            );
+        }
+
+        function updateActiveOrderScriptTag(orderData) {
+            const activeOrderScript = documentRef.getElementById('topupActiveOrderData');
+            if (!activeOrderScript) return;
+            activeOrderScript.textContent = orderData ? JSON.stringify(orderData) : '';
+        }
+
+        function getActiveOrderDisplayMeta(orderData) {
+            if (orderData.already_claimed) {
+                return {
+                    badgeText: 'Claim submitted',
+                    badgeClass: 'badge finance-payout-badge finance-payout-processing',
+                    actionText: 'View Status',
+                    actionIcon: 'bi-eye',
+                    canCancel: false,
+                };
+            }
+            if (orderData.payment_status === 'PENDING_VERIFICATION') {
+                return {
+                    badgeText: 'Checking transfer',
+                    badgeClass: 'badge finance-payout-badge finance-payout-processing',
+                    actionText: 'View Status',
+                    actionIcon: 'bi-eye',
+                    canCancel: false,
+                };
+            }
+            if (orderData.payment_status === 'NEEDS_REVIEW') {
+                return {
+                    badgeText: 'Under teacher review',
+                    badgeClass: 'badge finance-payout-badge finance-payout-requested',
+                    actionText: 'View Status',
+                    actionIcon: 'bi-eye',
+                    canCancel: false,
+                };
+            }
+            return {
+                badgeText: 'Waiting for transfer',
+                badgeClass: 'badge finance-payout-badge finance-payout-requested',
+                actionText: 'Continue Payment',
+                actionIcon: 'bi-arrow-right-circle',
+                canCancel: Boolean(orderData.cancel_url),
+            };
+        }
+
+        function clearElementChildren(el) {
+            if (!el) return;
+            if (Array.isArray(el.children) && typeof el.innerHTML === 'string') {
+                while (el.children.length > 0) {
+                    const last = el.children[el.children.length - 1];
+                    if (typeof last.remove === 'function') {
+                        last.remove();
+                    } else {
+                        el.children.pop();
+                    }
+                }
+            }
+            el.innerHTML = '';
+        }
+
+        function createEl(tag, className, textContent) {
+            const el = documentRef.createElement(tag);
+            if (className) {
+                el.className = className;
+                if (el.classList && typeof el.classList.add === 'function') {
+                    className.split(/\s+/).filter(Boolean).forEach((cls) => el.classList.add(cls));
+                }
+            }
+            if (textContent !== undefined && textContent !== null) {
+                el.textContent = textContent;
+            }
+            return el;
+        }
+
+        function buildActiveOrderSectionEl(orderData) {
+            const meta = getActiveOrderDisplayMeta(orderData);
+            const section = createEl('section', '', null);
+            section.id = 'activeTopupOrderSection';
+            section.setAttribute('aria-label', 'Pending Payment');
+            section.dataset.orderId = String(orderData.order_id);
+
+            const card = createEl('div', 'card wallet-active-order-card shadow-sm', null);
+            const cardBody = createEl('div', 'card-body py-3 px-3', null);
+
+            const errorEl = createEl('div', 'alert alert-danger d-none py-2 px-3 mb-2 small', '');
+            errorEl.id = 'activeTopupOrderError';
+            errorEl.setAttribute('role', 'alert');
+            cardBody.appendChild(errorEl);
+
+            const row = createEl('div', 'd-flex align-items-center justify-content-between flex-wrap gap-3', null);
+            const infoCol = createEl('div', '', null);
+
+            const titleRow = createEl('div', 'd-flex align-items-center flex-wrap gap-2 mb-1', null);
+            const titleEl = createEl(
+                'span',
+                'fw-semibold text-dark',
+                `Pending Payment #${orderData.order_id}`
+            );
+            titleEl.id = 'activeTopupOrderTitle';
+            titleRow.appendChild(titleEl);
+
+            const badgeEl = createEl('span', meta.badgeClass, meta.badgeText);
+            badgeEl.id = 'activeTopupOrderStatusBadge';
+            titleRow.appendChild(badgeEl);
+            infoCol.appendChild(titleRow);
+
+            const metaRow = createEl(
+                'div',
+                'small text-muted d-flex align-items-center flex-wrap gap-2 tabular-nums',
+                null
+            );
+            const amountEl = createEl(
+                'span',
+                'fw-semibold text-dark',
+                `$${orderData.amount} ${orderData.currency || 'USD'}`
+            );
+            amountEl.id = 'activeTopupOrderAmount';
+            metaRow.appendChild(amountEl);
+
+            const dot1 = createEl('span', '', '·');
+            dot1.setAttribute('aria-hidden', 'true');
+            metaRow.appendChild(dot1);
+            metaRow.appendChild(createEl('span', '', 'USDT (BEP-20)'));
+
+            const dot2 = createEl('span', '', '·');
+            dot2.setAttribute('aria-hidden', 'true');
+            metaRow.appendChild(dot2);
+
+            const expiryEl = createEl(
+                'span',
+                '',
+                `Expires ${orderData.expires_at_display || '24 hours'}`
+            );
+            expiryEl.id = 'activeTopupOrderExpiry';
+            metaRow.appendChild(expiryEl);
+            infoCol.appendChild(metaRow);
+            row.appendChild(infoCol);
+
+            const actionsCol = createEl('div', 'd-flex align-items-center flex-wrap gap-2', null);
+            actionsCol.id = 'activeTopupOrderActions';
+
+            const continueBtn = createEl('button', 'btn btn-sm btn-primary fw-semibold', null);
+            continueBtn.type = 'button';
+            continueBtn.id = 'activeTopupContinueBtn';
+            const continueIcon = createEl('i', `bi ${meta.actionIcon} me-1`, null);
+            continueBtn.appendChild(continueIcon);
+            const continueLabel = createEl('span', '', meta.actionText);
+            continueBtn.appendChild(continueLabel);
+            actionsCol.appendChild(continueBtn);
+
+            if (meta.canCancel) {
+                const cancelBtn = createEl(
+                    'button',
+                    'btn btn-sm btn-outline-danger fw-semibold',
+                    'Cancel Order'
+                );
+                cancelBtn.type = 'button';
+                cancelBtn.id = 'activeTopupCancelBtn';
+                cancelBtn.dataset.cancelUrl = orderData.cancel_url;
+                actionsCol.appendChild(cancelBtn);
+            }
+
+            row.appendChild(actionsCol);
+            cardBody.appendChild(row);
+            card.appendChild(cardBody);
+            section.appendChild(card);
+            return section;
+        }
+
+        function syncActiveOrderSection(orderData) {
+            if (!isActivePendingOrderData(orderData)) {
+                state.activePendingOrder = null;
+                updateActiveOrderScriptTag(null);
+                if (elements.activeOrderContainer) {
+                    clearElementChildren(elements.activeOrderContainer);
+                    if (elements.activeOrderContainer.classList) {
+                        elements.activeOrderContainer.classList.remove('mb-4');
+                    }
+                }
+                return;
+            }
+
+            state.activePendingOrder = Object.assign({}, orderData);
+            updateActiveOrderScriptTag(state.activePendingOrder);
+
+            if (!elements.activeOrderContainer || typeof documentRef.createElement !== 'function') {
+                return;
+            }
+            clearElementChildren(elements.activeOrderContainer);
+            elements.activeOrderContainer.appendChild(
+                buildActiveOrderSectionEl(state.activePendingOrder)
+            );
+            if (elements.activeOrderContainer.classList) {
+                elements.activeOrderContainer.classList.add('mb-4');
+            }
+        }
+
+        function syncAmountChips() {
+            if (!elements.amountInput || !amountChips || amountChips.length === 0) return;
+            const currentVal = Number.parseFloat(elements.amountInput.value);
+            for (let i = 0; i < amountChips.length; i++) {
+                const chip = amountChips[i];
+                const chipVal = Number.parseFloat((chip.dataset && chip.dataset.amount) || '');
+                const isMatch = !Number.isNaN(currentVal) && !Number.isNaN(chipVal) && currentVal === chipVal;
+                if (chip.classList) {
+                    chip.classList.toggle('active', isMatch);
+                }
+                if (typeof chip.setAttribute === 'function') {
+                    chip.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+                }
+            }
+        }
+
         async function ensureOrderInstructions() {
             if (
                 !state.currentOrder
                 || state.currentOrder.is_late_order
                 || state.currentOrder.order_status === 'EXPIRED'
+            ) {
+                return false;
+            }
+            if (
+                modalEl.dataset.termsRequired === 'true'
+                && modalEl.dataset.termsAccepted !== 'true'
             ) {
                 return false;
             }
@@ -321,6 +564,13 @@
             }, POLL_INTERVAL_MS);
         }
 
+        function isCurrentOrderLateExpired() {
+            return Boolean(
+                state.currentOrder
+                && (state.currentOrder.is_late_order || state.currentOrder.order_status === 'EXPIRED')
+            );
+        }
+
         function showOnlyStep(stepName) {
             if (elements.stepAmount) {
                 elements.stepAmount.classList.toggle('d-none', stepName !== 'amount');
@@ -334,6 +584,10 @@
             if (elements.stepVerifying) {
                 elements.stepVerifying.classList.toggle('d-none', stepName !== 'verifying');
             }
+            if (elements.modalDialog && elements.modalDialog.classList) {
+                const useWideLayout = stepName === 'instructions' && !isCurrentOrderLateExpired();
+                elements.modalDialog.classList.toggle('modal-topup-wide', useWideLayout);
+            }
         }
 
         function getRemainingAttempts(orderData) {
@@ -346,8 +600,20 @@
 
         function updateAttemptsBadge(attemptsRemaining) {
             if (!elements.attemptsRemainingBadge) return;
+            const parsedMax = Number.parseInt(modalEl.dataset.maxTxidAttempts || '5', 10);
+            const maxAttempts = Number.isNaN(parsedMax) ? 5 : parsedMax;
+            if (attemptsRemaining >= maxAttempts) {
+                elements.attemptsRemainingBadge.textContent = '';
+                if (elements.attemptsRemainingBadge.classList) {
+                    elements.attemptsRemainingBadge.classList.add('d-none');
+                }
+                return;
+            }
             const suffix = attemptsRemaining === 1 ? 'attempt remaining' : 'attempts remaining';
             elements.attemptsRemainingBadge.textContent = `${attemptsRemaining} ${suffix}`;
+            if (elements.attemptsRemainingBadge.classList) {
+                elements.attemptsRemainingBadge.classList.remove('d-none');
+            }
         }
 
         function setTxidValidationHint(message) {
@@ -356,11 +622,20 @@
             elements.txidValidationHint.classList.toggle('d-none', !message);
         }
 
+        function syncLockSurface(previewEl, overlayEl, unlocked) {
+            if (previewEl) {
+                previewEl.classList.toggle('topup-deposit-blurred', !unlocked);
+                if (typeof previewEl.setAttribute === 'function') {
+                    previewEl.setAttribute('aria-hidden', unlocked ? 'false' : 'true');
+                }
+            }
+            if (overlayEl) {
+                overlayEl.classList.toggle('d-none', unlocked);
+            }
+        }
+
         function syncBep20Gate() {
-            const isLateExpired = Boolean(
-                state.currentOrder
-                && (state.currentOrder.is_late_order || state.currentOrder.order_status === 'EXPIRED')
-            );
+            const isLateExpired = isCurrentOrderLateExpired();
             const isChecked = Boolean(elements.bep20Checkbox && elements.bep20Checkbox.checked);
             const hasOrder = Boolean(state.currentOrder && state.currentOrder.address);
             if (!isLateExpired && isChecked && state.currentOrder && !hasOrder) {
@@ -370,15 +645,8 @@
             const attemptsRemaining = getRemainingAttempts(state.currentOrder);
             const txidUnlocked = (isLateExpired || unlocked) && attemptsRemaining > 0;
 
-            if (elements.depositPreview) {
-                elements.depositPreview.classList.toggle('topup-deposit-blurred', !unlocked);
-                if (typeof elements.depositPreview.setAttribute === 'function') {
-                    elements.depositPreview.setAttribute('aria-hidden', unlocked ? 'false' : 'true');
-                }
-            }
-            if (elements.depositLockOverlay) {
-                elements.depositLockOverlay.classList.toggle('d-none', unlocked);
-            }
+            syncLockSurface(elements.depositPreview, elements.depositLockOverlay, unlocked);
+            syncLockSurface(elements.qrPreview, elements.qrLockOverlay, unlocked);
             if (elements.addressInput) {
                 elements.addressInput.tabIndex = unlocked ? 0 : -1;
             }
@@ -408,10 +676,39 @@
             }
         }
 
-        function resetCopyButtonLabel() {
-            if (!elements.copyBtn) return;
-            const span = elements.copyBtn.querySelector('span');
+        function resetCopyButtonLabel(btnEl) {
+            if (!btnEl) return;
+            const span = btnEl.querySelector('span');
             if (span) span.textContent = 'Copy';
+        }
+
+        function resetAllCopyButtonLabels() {
+            resetCopyButtonLabel(elements.copyBtn);
+            resetCopyButtonLabel(elements.copyAmountBtn);
+        }
+
+        async function copyTextWithFeedback(btnEl, textValue, timerKey) {
+            if (!btnEl || btnEl.disabled || !textValue) return;
+            const nav = (windowRef && windowRef.navigator)
+                || (typeof navigator !== 'undefined' ? navigator : null);
+            const clipboard = (nav && nav.clipboard) ? nav.clipboard : null;
+            if (!clipboard || typeof clipboard.writeText !== 'function') return;
+
+            try {
+                await clipboard.writeText(textValue);
+            } catch (_) {
+                return;
+            }
+
+            const span = btnEl.querySelector('span');
+            if (span) {
+                if (state[timerKey]) clearTimeout(state[timerKey]);
+                span.textContent = 'Copied!';
+                state[timerKey] = setTimeout(function () {
+                    resetCopyButtonLabel(btnEl);
+                    state[timerKey] = null;
+                }, 2000);
+            }
         }
 
         function renderConfirmedState(orderData, message, titleText) {
@@ -502,6 +799,9 @@
             if (elements.orderAmountDisplay) {
                 elements.orderAmountDisplay.textContent = `$${orderData.amount} ${orderData.currency}`;
             }
+            if (elements.orderUsdtDisplay) {
+                elements.orderUsdtDisplay.textContent = `${orderData.amount} USDT (BEP-20)`;
+            }
             if (elements.exactOrderAmountNote) {
                 elements.exactOrderAmountNote.textContent = `$${orderData.amount} ${orderData.currency || 'USD'}`;
             }
@@ -525,6 +825,15 @@
             }
             if (elements.withdrawalFeeNote) {
                 elements.withdrawalFeeNote.classList.toggle('d-none', isLateExpired);
+            }
+            if (elements.qrAmountSurface) {
+                elements.qrAmountSurface.classList.toggle('d-none', isLateExpired);
+            }
+            if (elements.step2Divider) {
+                elements.step2Divider.classList.toggle('d-none', isLateExpired);
+            }
+            if (elements.step2Grid && elements.step2Grid.classList) {
+                elements.step2Grid.classList.toggle('topup-step2-grid-single', isLateExpired);
             }
             if (elements.depositDetails) {
                 elements.depositDetails.classList.toggle('d-none', isLateExpired);
@@ -560,7 +869,7 @@
             if (elements.showClaimFormBtn) {
                 elements.showClaimFormBtn.classList.remove('d-none');
             }
-            resetCopyButtonLabel();
+            resetAllCopyButtonLabels();
             syncBep20Gate();
             showOnlyStep('instructions');
             if (!isLateExpired && !orderData.address) {
@@ -568,29 +877,71 @@
             }
         }
 
+        function mergeOrderStatusFields(targetOrder, statusData, status) {
+            if (!targetOrder) return;
+            targetOrder.payment_id = statusData.payment_id || targetOrder.payment_id;
+            targetOrder.payment_status = status;
+            if (statusData.txhash) {
+                targetOrder.txhash = statusData.txhash;
+            }
+            if (statusData.poll_url) {
+                targetOrder.poll_url = statusData.poll_url;
+            }
+            if (typeof statusData.attempts_remaining === 'number') {
+                targetOrder.attempts_remaining = statusData.attempts_remaining;
+            }
+            if (statusData.error_message !== undefined) {
+                targetOrder.error_message = statusData.error_message;
+            }
+            if (statusData.net_amount !== undefined && statusData.net_amount !== null) {
+                targetOrder.net_amount = statusData.net_amount;
+            }
+        }
+
+        function eventMatchesOrder(detail, orderData) {
+            if (!detail || !orderData) return false;
+            const matchesPayment = Boolean(
+                detail.payment_id && orderData.payment_id && detail.payment_id === orderData.payment_id
+            );
+            const matchesOrder = Boolean(
+                detail.order_id && orderData.order_id && detail.order_id === orderData.order_id
+            );
+            return matchesPayment || matchesOrder;
+        }
+
+        function syncActiveOrderStatusFromPayload(statusData, status) {
+            if (!state.activePendingOrder) return;
+            const matchesActive =
+                eventMatchesOrder(statusData, state.activePendingOrder)
+                || Boolean(
+                    state.currentOrder
+                    && state.currentOrder.order_id === state.activePendingOrder.order_id
+                );
+            if (!matchesActive) return;
+
+            mergeOrderStatusFields(state.activePendingOrder, statusData, status);
+            syncActiveOrderSection(state.activePendingOrder);
+        }
+
         function applyCryptoPaymentStatus(statusData, options) {
             const opts = options || {};
             const status = statusData.payment_status || statusData.status;
             if (!status) return;
 
-            if (state.currentOrder) {
-                state.currentOrder.payment_id = statusData.payment_id || state.currentOrder.payment_id;
-                state.currentOrder.payment_status = status;
-                if (statusData.txhash) {
-                    state.currentOrder.txhash = statusData.txhash;
-                }
-                if (statusData.poll_url) {
-                    state.currentOrder.poll_url = statusData.poll_url;
-                }
-                if (typeof statusData.attempts_remaining === 'number') {
-                    state.currentOrder.attempts_remaining = statusData.attempts_remaining;
-                }
-                if (statusData.error_message !== undefined) {
-                    state.currentOrder.error_message = statusData.error_message;
-                }
-                if (statusData.net_amount !== undefined && statusData.net_amount !== null) {
-                    state.currentOrder.net_amount = statusData.net_amount;
-                }
+            const matchesCurrentOrder = Boolean(
+                state.currentOrder
+                && (
+                    (!statusData.order_id && !statusData.payment_id)
+                    || eventMatchesOrder(statusData, state.currentOrder)
+                )
+            );
+            if (matchesCurrentOrder) {
+                mergeOrderStatusFields(state.currentOrder, statusData, status);
+            }
+            syncActiveOrderStatusFromPayload(statusData, status);
+
+            if (!matchesCurrentOrder) {
+                return;
             }
 
             if (status === 'PENDING_VERIFICATION') {
@@ -642,6 +993,23 @@
             }
         }
 
+        function pollMatchesTarget(expectedPaymentId) {
+            if (!expectedPaymentId) return true;
+            if (
+                state.currentOrder
+                && state.currentOrder.payment_id
+                && state.currentOrder.payment_id !== expectedPaymentId
+            ) {
+                if (
+                    !state.activePendingOrder
+                    || state.activePendingOrder.payment_id !== expectedPaymentId
+                ) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         async function pollPaymentStatus(pollUrl, expectedPaymentId) {
             if (!pollUrl) return;
             try {
@@ -655,14 +1023,7 @@
                 if (!response.ok) return;
                 const data = await response.json();
                 if (!data || !data.success) return;
-                if (
-                    expectedPaymentId
-                    && state.currentOrder
-                    && state.currentOrder.payment_id
-                    && state.currentOrder.payment_id !== expectedPaymentId
-                ) {
-                    return;
-                }
+                if (!pollMatchesTarget(expectedPaymentId)) return;
                 applyCryptoPaymentStatus(data);
             } catch (_) {
                 // Transient network error during poll; retry on next tick.
@@ -683,6 +1044,7 @@
             if (elements.txidSection) {
                 elements.txidSection.classList.remove('d-none');
             }
+            syncAmountChips();
             showOnlyStep('amount');
         }
 
@@ -705,14 +1067,7 @@
                 }
                 return;
             }
-            if (orderData.is_late_order || orderData.order_status === 'EXPIRED') {
-                renderInstructionsState(orderData);
-                return;
-            }
-            resetModalToAmountStep();
-            if (elements.amountInput && orderData.amount) {
-                elements.amountInput.value = orderData.amount;
-            }
+            renderInstructionsState(orderData);
         }
 
         function getOpenTermsFn() {
@@ -764,7 +1119,7 @@
         }
 
         async function submitInitiateOrder() {
-            const existingOrder = parseActiveOrderData(documentRef);
+            const existingOrder = state.activePendingOrder || parseActiveOrderData(documentRef);
             if (modalEl.dataset.hasActiveAddress !== 'true' && !existingOrder) {
                 setAlert(
                     elements.errorAlert,
@@ -800,7 +1155,7 @@
                 `amount=${encodeURIComponent(rawAmount)}`,
                 elements.initiateBtn,
                 'Preparing Order...',
-                'Continue to Deposit Instructions'
+                'Continue'
             );
             if (elements.initiateBtn && modalEl.dataset.hasActiveAddress !== 'true' && !existingOrder) {
                 elements.initiateBtn.disabled = true;
@@ -819,6 +1174,8 @@
                 setAlert(elements.errorAlert, errorMsg);
                 return;
             }
+
+            syncActiveOrderSection(result.data);
 
             if (result.data.already_claimed) {
                 renderConfirmedState(result.data, DEFAULT_CLAIM_CONFIRMATION_MSG);
@@ -921,6 +1278,15 @@
                 return;
             }
 
+            if (
+                state.activePendingOrder
+                && state.activePendingOrder.order_id === (result.data.order_id || state.currentOrder.order_id)
+            ) {
+                state.activePendingOrder.already_claimed = true;
+                state.activePendingOrder.claimed_txhash = result.data.claimed_txhash || txhash;
+                syncActiveOrderSection(state.activePendingOrder);
+            }
+
             renderConfirmedState(
                 {
                     order_id: result.data.order_id || state.currentOrder.order_id,
@@ -932,36 +1298,39 @@
             );
         }
 
-        async function cancelAndChangeAmount() {
-            if (!state.currentOrder || !state.currentOrder.cancel_url) return;
+        async function cancelPendingOrder(orderToCancel, triggerBtn, errorEl, defaultLabel) {
+            if (!orderToCancel || !orderToCancel.cancel_url) return;
 
-            const result = await postTopupForm(
-                state.currentOrder.cancel_url,
+            const result = await postWalletForm(
+                documentRef,
+                orderToCancel.cancel_url,
                 '',
-                elements.changeAmountBtn,
+                triggerBtn,
                 'Cancelling...',
-                'Change amount'
+                defaultLabel,
+                errorEl
             );
             if (result.networkError) return;
 
             if (!result.ok) {
                 if (result.status === 403 && result.data && result.data.error === 'terms_not_accepted') {
-                    if (handleTermsNotAccepted(result.data, cancelAndChangeAmount)) {
+                    if (
+                        handleTermsNotAccepted(result.data, function () {
+                            return cancelPendingOrder(orderToCancel, triggerBtn, errorEl, defaultLabel);
+                        })
+                    ) {
                         return;
                     }
                 }
                 const errorMsg = (result.data && result.data.error)
                     ? result.data.error
                     : 'Unable to cancel this order. Please try again.';
-                setAlert(elements.errorAlert, errorMsg);
+                setAlert(errorEl, errorMsg, 'alert-danger');
                 return;
             }
 
+            syncActiveOrderSection(null);
             state.currentOrder = null;
-            const activeOrderScript = documentRef.getElementById('topupActiveOrderData');
-            if (activeOrderScript) {
-                activeOrderScript.textContent = '';
-            }
             if (elements.bep20Checkbox) {
                 elements.bep20Checkbox.checked = false;
             }
@@ -989,10 +1358,21 @@
                 elements.initiateBtn.disabled = !hasActiveAddress;
             }
 
-            resetCopyButtonLabel();
+            resetAllCopyButtonLabels();
             syncBep20Gate();
             setAlert(elements.errorAlert, '');
+            setAlert(errorEl, '');
             showOnlyStep('amount');
+            syncAmountChips();
+        }
+
+        async function cancelAndChangeAmount() {
+            await cancelPendingOrder(
+                state.currentOrder,
+                elements.changeAmountBtn,
+                elements.errorAlert,
+                'Change amount'
+            );
         }
 
         if (elements.initiateForm) {
@@ -1039,28 +1419,43 @@
                 ) {
                     return;
                 }
+                await copyTextWithFeedback(
+                    elements.copyBtn,
+                    state.currentOrder.address,
+                    'copyAddressTimer'
+                );
+            });
+        }
 
-                const nav = (windowRef && windowRef.navigator)
-                    || (typeof navigator !== 'undefined' ? navigator : null);
-                const clipboard = (nav && nav.clipboard) ? nav.clipboard : null;
-                if (!clipboard || typeof clipboard.writeText !== 'function') return;
-
-                try {
-                    await clipboard.writeText(state.currentOrder.address);
-                } catch (_) {
+        if (elements.copyAmountBtn) {
+            elements.copyAmountBtn.addEventListener('click', async function () {
+                if (!state.currentOrder || !state.currentOrder.amount) {
                     return;
                 }
-
-                const span = elements.copyBtn.querySelector('span');
-                if (span) {
-                    if (state.copyTimer) clearTimeout(state.copyTimer);
-                    span.textContent = 'Copied!';
-                    state.copyTimer = setTimeout(function () {
-                        resetCopyButtonLabel();
-                        state.copyTimer = null;
-                    }, 2000);
-                }
+                await copyTextWithFeedback(
+                    elements.copyAmountBtn,
+                    String(state.currentOrder.amount),
+                    'copyAmountTimer'
+                );
             });
+        }
+
+        for (let i = 0; i < amountChips.length; i++) {
+            const chip = amountChips[i];
+            chip.addEventListener('click', function () {
+                if (chip.disabled || !elements.amountInput) return;
+                const rawChipAmount = chip.dataset ? chip.dataset.amount : '';
+                const parsedChip = Number.parseFloat(rawChipAmount);
+                const minAmount = Number.parseFloat(modalEl.dataset.minAmount || '20.00');
+                if (Number.isNaN(parsedChip) || parsedChip < minAmount) return;
+                elements.amountInput.value = rawChipAmount;
+                setAlert(elements.errorAlert, '');
+                syncAmountChips();
+            });
+        }
+
+        if (elements.amountInput) {
+            elements.amountInput.addEventListener('input', syncAmountChips);
         }
 
         if (elements.showClaimFormBtn) {
@@ -1133,7 +1528,7 @@
         }
 
         function syncInitialActiveOrderState(options) {
-            const activeOrder = parseActiveOrderData(documentRef);
+            const activeOrder = state.activePendingOrder || parseActiveOrderData(documentRef);
             restoreOrderState(activeOrder, options);
         }
 
@@ -1163,8 +1558,41 @@
             });
         }
 
+        if (elements.activeOrderContainer) {
+            elements.activeOrderContainer.addEventListener('click', async function (e) {
+                const target = e && e.target;
+                if (!target || typeof target.closest !== 'function') return;
+
+                const continueBtn = target.closest('#activeTopupContinueBtn');
+                if (continueBtn) {
+                    if (state.activePendingOrder) {
+                        restoreOrderState(state.activePendingOrder, { startPoll: true });
+                    }
+                    openTopupOrTermsModal();
+                    return;
+                }
+
+                const cancelBtn = target.closest('#activeTopupCancelBtn');
+                if (cancelBtn && state.activePendingOrder) {
+                    const cardErrorEl =
+                        documentRef.getElementById('activeTopupOrderError') || elements.errorAlert;
+                    await cancelPendingOrder(
+                        state.activePendingOrder,
+                        cancelBtn,
+                        cardErrorEl,
+                        'Cancel Order'
+                    );
+                }
+            });
+        }
+
+        const initialActiveOrder = parseActiveOrderData(documentRef);
+        if (isActivePendingOrderData(initialActiveOrder)) {
+            state.activePendingOrder = initialActiveOrder;
+        }
         const autoOpenTopup = hasTopupQueryParam(windowRef);
         syncInitialActiveOrderState({ startPoll: autoOpenTopup });
+        syncAmountChips();
 
         modalEl.addEventListener('show.bs.modal', function (e) {
             if (
@@ -1221,24 +1649,19 @@
         if (typeof documentRef.addEventListener === 'function') {
             documentRef.addEventListener('tutor:topup:updated', async function (event) {
                 const detail = event && event.detail ? event.detail : null;
-                if (!detail || !state.currentOrder) return;
+                if (!detail) return;
 
-                const matchesPayment =
-                    detail.payment_id
-                    && state.currentOrder.payment_id
-                    && detail.payment_id === state.currentOrder.payment_id;
-                const matchesOrder =
-                    detail.order_id
-                    && state.currentOrder.order_id
-                    && detail.order_id === state.currentOrder.order_id;
-                if (!matchesPayment && !matchesOrder) return;
+                const matchedCurrent = eventMatchesOrder(detail, state.currentOrder);
+                const matchedActive = eventMatchesOrder(detail, state.activePendingOrder);
+                if (!matchedCurrent && !matchedActive) return;
 
                 if (detail.status && detail.status !== 'PENDING_VERIFICATION') {
                     stopPolling();
                 }
 
+                const matchedOrder = matchedCurrent ? state.currentOrder : state.activePendingOrder;
                 const pollUrl =
-                    state.currentOrder.poll_url
+                    (matchedOrder && matchedOrder.poll_url)
                     || (detail.payment_id
                         ? `/wallet/topup/payments/${detail.payment_id}/status/`
                         : '');
@@ -1283,9 +1706,30 @@
         const refundConfirmationNotice = documentRef.getElementById('refundConfirmationNotice');
         const refundSubmittedMeta = documentRef.getElementById('refundSubmittedMeta');
         const payoutsAlert = documentRef.getElementById('studentPayoutsAlert');
+        const refundsBadgeEl = documentRef.getElementById('walletRefundsBadge');
         const availValueEl = documentRef.getElementById('walletAvailableBalanceValue');
         const reservedValueEl = documentRef.getElementById('walletReservedBalanceValue');
         const settledValueEl = documentRef.getElementById('walletSettledBalanceValue');
+
+        function syncRefundsTabBadge(data) {
+            if (!refundsBadgeEl) return;
+            let count = null;
+            if (data && typeof data.active_payouts_count === 'number') {
+                count = Math.max(0, data.active_payouts_count);
+            } else if (payoutsContainer && typeof payoutsContainer.querySelectorAll === 'function') {
+                const activeSection = documentRef.getElementById('studentActivePayoutsSection');
+                if (activeSection && typeof activeSection.querySelectorAll === 'function') {
+                    count = activeSection.querySelectorAll('[data-student-payout-id]').length;
+                } else {
+                    count = 0;
+                }
+            }
+            if (count === null) return;
+            refundsBadgeEl.textContent = String(count);
+            if (refundsBadgeEl.classList) {
+                refundsBadgeEl.classList.toggle('d-none', count <= 0);
+            }
+        }
 
         function showRefundStep(stepName) {
             if (refundStepForm) {
@@ -1369,6 +1813,7 @@
             if (payoutsContainer && typeof result.data.payouts_html === 'string') {
                 payoutsContainer.innerHTML = result.data.payouts_html;
             }
+            syncRefundsTabBadge(result.data);
             if (refundAmountInput) refundAmountInput.value = '';
             if (refundNotesInput) refundNotesInput.value = '';
             showRefundStep('submitted');
@@ -1405,6 +1850,7 @@
             if (payoutsContainer && typeof result.data.payouts_html === 'string') {
                 payoutsContainer.innerHTML = result.data.payouts_html;
             }
+            syncRefundsTabBadge(result.data);
             if (availValueEl && result.data.available_balance !== undefined) {
                 availValueEl.textContent = `$${result.data.available_balance}`;
             }

@@ -521,3 +521,129 @@ class StudentPayoutFlowTests(RoleTestCase):
         )
         payout.refresh_from_db()
         self.assertEqual(payout.status, Payout.Status.PENDING_CONFIRMATION)
+
+    def test_student_wallet_separates_active_and_past_refund_requests_with_unified_styling(
+        self,
+    ):
+        self._credit(Decimal("200.00"), "credit-split-200")
+        active_pending = create_payout_request(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount_gross=Decimal("10.00"),
+            destination="0x1111111111111111111111111111111111111111",
+        )
+        active_requested = create_payout_request(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount_gross=Decimal("15.00"),
+            destination="0x2222222222222222222222222222222222222222",
+        )
+        verify_and_reserve_payout(
+            tenant=self.tenant,
+            payout=active_requested,
+            raw_token=active_requested.raw_token,
+        )
+        active_processing = create_payout_request(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount_gross=Decimal("20.00"),
+            destination="0x3333333333333333333333333333333333333333",
+        )
+        verify_and_reserve_payout(
+            tenant=self.tenant,
+            payout=active_processing,
+            raw_token=active_processing.raw_token,
+        )
+        mark_payout_processing(
+            tenant=self.tenant,
+            payout=active_processing,
+            admin_user=self.teacher_user,
+        )
+
+        past_completed = Payout.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount_gross=Decimal("25.00"),
+            fee_deducted=Decimal("0.00"),
+            amount_net=Decimal("25.00"),
+            destination="0x4444444444444444444444444444444444444444",
+            status=Payout.Status.COMPLETED,
+            external_ref="0x" + "9" * 64,
+            processed_at=timezone.now(),
+        )
+        past_rejected = Payout.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount_gross=Decimal("30.00"),
+            fee_deducted=Decimal("0.00"),
+            amount_net=Decimal("30.00"),
+            destination="0x5555555555555555555555555555555555555555",
+            status=Payout.Status.REJECTED,
+            processed_at=timezone.now(),
+        )
+        past_cancelled = Payout.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount_gross=Decimal("35.00"),
+            fee_deducted=Decimal("0.00"),
+            amount_net=Decimal("35.00"),
+            destination="0x6666666666666666666666666666666666666666",
+            status=Payout.Status.CANCELLED,
+        )
+        past_expired = Payout.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount_gross=Decimal("40.00"),
+            fee_deducted=Decimal("0.00"),
+            amount_net=Decimal("40.00"),
+            destination="0x7777777777777777777777777777777777777777",
+            status=Payout.Status.EXPIRED,
+        )
+
+        resp = self.student_client.get(reverse("wallet:student_wallet"))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+
+        self.assertIn('id="studentActivePayoutsSection"', html)
+        self.assertIn('id="walletRefundsBadge"', html)
+        self.assertIn('id="studentPayoutHistoryDetails"', html)
+        self.assertIn("Past Refund Requests (4)", html)
+        self.assertIn("student-roster-table", html)
+        self.assertIn("finance-payout-badge", html)
+        self.assertIn("finance-mono-chip", html)
+        self.assertIn("finance-payout-pending_confirmation", html)
+        self.assertIn("finance-payout-requested", html)
+        self.assertIn("finance-payout-processing", html)
+        self.assertIn("finance-payout-completed", html)
+        self.assertIn("finance-payout-rejected", html)
+        self.assertIn("finance-payout-cancelled", html)
+        self.assertIn("finance-payout-expired", html)
+
+        history_idx = html.index('id="studentPayoutHistoryDetails"')
+        active_section = html[:history_idx]
+        history_section = html[history_idx:]
+
+        for p in (active_pending, active_requested, active_processing):
+            self.assertIn(f'data-student-payout-id="{p.id}"', active_section)
+            self.assertNotIn(f'data-student-payout-id="{p.id}"', history_section)
+
+        for p in (past_completed, past_rejected, past_cancelled, past_expired):
+            self.assertIn(f'data-student-payout-id="{p.id}"', history_section)
+            self.assertNotIn(f'data-student-payout-id="{p.id}"', active_section)
+
+        # Cancelling an active request via AJAX returns updated active/past split and active_payouts_count
+        cancel_resp = self.student_client.post(
+            reverse(
+                "wallet:student_payout_cancel", kwargs={"payout_id": active_pending.id}
+            ),
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(cancel_resp.status_code, 200)
+        cancel_payload = cancel_resp.json()
+        self.assertEqual(cancel_payload["active_payouts_count"], 2)
+        payouts_html = cancel_payload["payouts_html"]
+        self.assertIn("Past Refund Requests (5)", payouts_html)
+        hist_idx2 = payouts_html.index('id="studentPayoutHistoryDetails"')
+        self.assertIn(
+            f'data-student-payout-id="{active_pending.id}"', payouts_html[hist_idx2:]
+        )

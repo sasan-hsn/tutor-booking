@@ -578,7 +578,50 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         self.assertNotContains(resp, 'id="topupTxidForm"')
         self.assertNotContains(resp, 'id="showManualClaimFallbackBtn"')
         self.assertNotContains(resp, 'id="recentExpiredOrdersSection"')
+        self.assertNotContains(resp, 'id="walletExpiredOrdersTab"')
         self.assertNotContains(resp, "Submit Late TXID")
+        self.assertContains(resp, "Payment Method")
+        self.assertContains(resp, "USDT (BNB Smart Chain &middot; BEP-20)")
+        self.assertContains(
+            resp, "More payment methods &amp; lesson packages coming soon"
+        )
+        self.assertContains(resp, 'id="topUpModalLabel">Add Funds</h5>')
+        self.assertNotContains(resp, "Add Funds (USDT BEP-20)")
+        self.assertContains(resp, "Amount (USD)")
+        self.assertContains(resp, 'id="copyTopupAmountBtn"')
+        self.assertContains(resp, 'id="copyTopupAddressBtn"')
+        self.assertContains(resp, 'id="topupModalDialog"')
+        self.assertContains(resp, 'id="topupQrAmountSurface"')
+        self.assertContains(resp, 'id="topupQrLockOverlay"')
+        self.assertContains(resp, "BEP-20 Deposit Address")
+
+        html = resp.content.decode("utf-8")
+        self.assertLess(
+            html.index('for="topupAmountInput"'),
+            html.index('id="topupPaymentMethodLabel"'),
+        )
+        topup_modal_html = html[
+            html.index('id="topUpModal"') : html.index('id="refundModal"')
+        ]
+        self.assertNotIn("modal-footer", topup_modal_html)
+
+    def test_topup_modal_quick_pick_chips_respect_min_topup_amount(self):
+        # Default min_topup_amount = 20.00 -> $20, $50, $100 chips enabled
+        resp_default = self.student_client.get(reverse("wallet:student_wallet"))
+        self.assertEqual(resp_default.status_code, 200)
+        self.assertContains(resp_default, 'data-amount="20.00"')
+        self.assertContains(resp_default, 'data-amount="50.00"')
+        self.assertContains(resp_default, 'data-amount="100.00"')
+        self.assertContains(resp_default, "topup-step2-grid")
+
+        # Raise min_topup_amount to 30.00 -> $20 chip omitted/not offered, $50 and $100 remain
+        self.tenant.min_topup_amount = Decimal("30.00")
+        self.tenant.save(update_fields=["min_topup_amount"])
+        resp_higher = self.student_client.get(reverse("wallet:student_wallet"))
+        self.assertEqual(resp_higher.status_code, 200)
+        self.assertNotContains(resp_higher, 'data-amount="20.00"')
+        self.assertContains(resp_higher, 'data-amount="50.00"')
+        self.assertContains(resp_higher, 'data-amount="100.00"')
 
     @override_settings(TXID_SUBMISSION_MAX_DAYS=5)
     def test_wallet_renders_txid_first_modal_and_eligible_expired_orders_when_ingestion_enabled(
@@ -691,24 +734,37 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         self.assertContains(resp, 'data-ingestion-enabled="true"')
         self.assertContains(resp, 'id="topupWithdrawalFeeNote"')
         self.assertContains(resp, 'id="topupTxidForm"')
+        self.assertContains(resp, "Transaction ID (TXID)")
         self.assertContains(resp, 'id="showManualClaimFallbackBtn"')
-        self.assertContains(resp, "Submit a manual claim instead")
+        self.assertContains(resp, "No TXID or sent via internal transfer?")
+        self.assertContains(resp, "Submit manual confirmation")
+        self.assertContains(resp, "topup-fallback-link")
         self.assertNotContains(resp, 'id="showClaimFormBtn"')
         # Receiving address still NOT exposed in initial HTML before BEP-20 ack
         self.assertNotContains(resp, self.VALID_ADDRESS)
 
-        # Recent expired orders section shows eligible + inflight orders, excludes others
+        # Recent expired orders tab & pane render when eligible/inflight expired orders exist
+        self.assertContains(resp, 'id="walletExpiredOrdersTab"')
+        self.assertContains(resp, 'id="walletExpiredOrdersBadge"')
         self.assertContains(resp, 'id="recentExpiredOrdersSection"')
-        self.assertContains(resp, f"#{eligible_expired.id}")
+        html = resp.content.decode("utf-8")
+        self.assertLess(
+            html.index('id="walletRefundsPane"'),
+            html.index('id="walletExpiredOrdersPane"'),
+        )
+        self.assertContains(resp, f"Order #{eligible_expired.id}")
         self.assertContains(resp, "Submit Late TXID")
-        self.assertContains(resp, f"#{inflight_expired.id}")
+        self.assertContains(resp, f"Order #{inflight_expired.id}")
         self.assertContains(resp, "View Verification Status")
         self.assertContains(resp, "btn btn-sm btn-outline-secondary")
+        self.assertContains(resp, "Checking transfer")
+        self.assertNotContains(resp, "Verifying TXID")
+        self.assertContains(resp, "wallet-expired-orders-card")
         self.assertContains(resp, 'id="topupVerifyingMeta"')
         self.assertContains(resp, "text-break topup-txid-wrap")
-        self.assertNotContains(resp, f"#{too_old_expired.id}")
-        self.assertNotContains(resp, f"#{reviewed_expired.id}")
-        self.assertNotContains(resp, f"#{other_student_expired.id}")
+        self.assertNotContains(resp, f"Order #{too_old_expired.id}")
+        self.assertNotContains(resp, f"Order #{reviewed_expired.id}")
+        self.assertNotContains(resp, f"Order #{other_student_expired.id}")
 
         # topupActiveOrderData carries active payment state for modal restoration
         import json

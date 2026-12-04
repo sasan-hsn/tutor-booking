@@ -4,10 +4,16 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory, SimpleTestCase
 from django.urls import reverse
+from django.utils import timezone
 
-from accounts.models import Tenant
+from accounts.models import Tenant, TermsAcceptance
 from accounts.tests.base import RoleTestCase
-from payments.services import create_payout_request, verify_and_reserve_payout
+from payments.models import Order, Payment, PaymentAddress, TenantPaymentAccount
+from payments.services import (
+    create_payout_request,
+    create_topup_order,
+    verify_and_reserve_payout,
+)
 from wallet.models import LedgerEntry
 from wallet.services import (
     STUDENT_LEDGER_CATEGORIES,
@@ -57,6 +63,18 @@ class StudentLedgerClassificationTests(SimpleTestCase):
             self.assertEqual(info.category, category, msg=entry_type)
             self.assertEqual(info.impact_direction, direction, msg=entry_type)
             self.assertEqual(info.formatted_impact, formatted, msg=entry_type)
+
+        consume_info = classify_student_ledger_entry(
+            entry_type=LedgerEntry.EntryType.CONSUME,
+            amount=Decimal("25.00"),
+        )
+        self.assertEqual(consume_info.impact_note, "Paid from held funds")
+
+        payout_settle_info = classify_student_ledger_entry(
+            entry_type=LedgerEntry.EntryType.PAYOUT_SETTLE,
+            amount=Decimal("25.00"),
+        )
+        self.assertEqual(payout_settle_info.impact_note, "Refund sent from hold")
 
     def test_get_entry_types_for_student_category_handles_valid_and_invalid_inputs(
         self,
@@ -371,8 +389,14 @@ class StudentWalletDashboardViewTests(RoleTestCase):
         response = self.student_client.get(reverse("wallet:student_wallet"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Available Balance")
-        self.assertContains(response, "Reserved in Lesson Holds")
-        self.assertContains(response, "Settled Account Total")
+        self.assertContains(response, "Ready to book lessons")
+        self.assertContains(response, "Reserved Funds")
+        self.assertContains(response, "Held for upcoming lessons &amp; pending refunds")
+        self.assertContains(response, "Total Balance")
+        self.assertContains(response, "Available + reserved balance")
+        self.assertNotContains(response, "Reserved in Lesson Holds")
+        self.assertNotContains(response, "Settled Account Total")
+        self.assertContains(response, "tabular-nums")
         self.assertContains(response, "$50.00")
         self.assertContains(response, "$25.00")
         self.assertContains(response, "$75.00")
@@ -384,6 +408,114 @@ class StudentWalletDashboardViewTests(RoleTestCase):
         self.assertContains(response, "Request Refund")
         self.assertContains(response, 'data-bs-target="#refundModal"')
         self.assertContains(response, 'id="refundModal"')
+        self.assertContains(response, "btn-outline-sage")
+        self.assertContains(response, 'id="walletWorkspaceTabs"')
+        self.assertContains(response, 'id="walletTransactionsTab"')
+        self.assertContains(response, 'id="walletRefundsTab"')
+        self.assertNotContains(response, 'id="walletExpiredOrdersTab"')
+        html = response.content.decode("utf-8")
+        self.assertLess(
+            html.index('id="walletWorkspaceTabs"'),
+            html.index('id="requestRefundBtn"'),
+        )
+        self.assertNotContains(response, 'id="activeTopupOrderSection"')
+
+    def test_active_pending_order_card_surfaces_all_statuses_and_cancel_eligibility(
+        self,
+    ):
+        addr = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
+        PaymentAddress.objects.create(
+            tenant=self.tenant,
+            provider="crypto_usdt",
+            address=addr,
+            status=PaymentAddress.Status.ACTIVE,
+        )
+        TenantPaymentAccount.objects.create(
+            tenant=self.tenant,
+            provider="crypto_usdt",
+            ingestion_enabled=True,
+        )
+        TermsAcceptance.objects.create(
+            user=self.student_user,
+            tenant=self.tenant,
+            version="2026.1",
+            ip_address="127.0.0.1",
+        )
+
+        # 1. Unclaimed PENDING order -> Waiting for transfer + Continue Payment + Cancel Order
+        order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("50.00"),
+        )
+        resp1 = self.student_client.get(reverse("wallet:student_wallet"))
+        self.assertEqual(resp1.status_code, 200)
+        html1 = resp1.content.decode("utf-8")
+        self.assertIn('id="activeTopupOrderSection"', html1)
+        self.assertLess(
+            html1.index('aria-label="Wallet Balance Summary"'),
+            html1.index('id="activeTopupOrderSection"'),
+        )
+        self.assertLess(
+            html1.index('id="activeTopupOrderSection"'),
+            html1.index('id="walletWorkspaceTabs"'),
+        )
+        self.assertLess(
+            html1.index('id="walletTransactionsPane"'),
+            html1.index('id="walletRefundsPane"'),
+        )
+        self.assertIn(f"Pending Payment #{order.id}", html1)
+        self.assertIn("$50.00 USD", html1)
+        self.assertIn("USDT (BEP-20)", html1)
+        self.assertIn("Waiting for transfer", html1)
+        self.assertIn("Continue Payment", html1)
+        self.assertIn('id="activeTopupCancelBtn"', html1)
+        self.assertIn("Cancel Order", html1)
+        self.assertNotIn(addr, html1)
+
+        # 2. PENDING_VERIFICATION -> Checking transfer + View Status + no Cancel Order
+        payment = Payment.objects.create(
+            tenant=self.tenant,
+            order=order,
+            claimed_by=self.student_user,
+            provider="crypto_usdt",
+            external_id=f"bsc_usdt:0x{'a' * 64}:pending:1",
+            txhash="0x" + "a" * 64,
+            gross_amount=Decimal("0.00"),
+            net_amount=Decimal("0.00"),
+            currency="USD",
+            status=Payment.Status.PENDING_VERIFICATION,
+        )
+        resp2 = self.student_client.get(reverse("wallet:student_wallet"))
+        self.assertContains(resp2, "Checking transfer")
+        self.assertContains(resp2, "View Status")
+        self.assertNotContains(resp2, 'id="activeTopupCancelBtn"')
+
+        # 3. NEEDS_REVIEW -> Under teacher review + View Status + no Cancel Order
+        payment.status = Payment.Status.NEEDS_REVIEW
+        payment.save(update_fields=["status"])
+        resp3 = self.student_client.get(reverse("wallet:student_wallet"))
+        self.assertContains(resp3, "Under teacher review")
+        self.assertContains(resp3, "View Status")
+        self.assertNotContains(resp3, 'id="activeTopupCancelBtn"')
+
+        # 4. FAILED -> Waiting for transfer + Continue Payment + Cancel Order restored
+        payment.status = Payment.Status.FAILED
+        payment.save(update_fields=["status"])
+        resp4 = self.student_client.get(reverse("wallet:student_wallet"))
+        self.assertContains(resp4, "Waiting for transfer")
+        self.assertContains(resp4, "Continue Payment")
+        self.assertContains(resp4, 'id="activeTopupCancelBtn"')
+
+        # 5. Claimed manual order -> Claim submitted + View Status + no Cancel Order
+        Order.objects.filter(pk=order.pk).update(
+            claimed_at=timezone.now(),
+            claimed_txhash="0xmanualclaim",
+        )
+        resp5 = self.student_client.get(reverse("wallet:student_wallet"))
+        self.assertContains(resp5, "Claim submitted")
+        self.assertContains(resp5, "View Status")
+        self.assertNotContains(resp5, 'id="activeTopupCancelBtn"')
 
 
 class StudentWalletLedgerTableTests(RoleTestCase):
@@ -491,6 +623,13 @@ class StudentWalletLedgerTableTests(RoleTestCase):
         self.assertContains(response, "-$30.00")
         self.assertContains(response, "+$30.00")
         self.assertContains(response, "-$15.00")
+        self.assertContains(response, "Paid from held funds")
+        self.assertContains(response, "<th>Available Balance</th>")
+        self.assertNotContains(response, "<th>Balance</th>")
+        self.assertNotContains(response, "<th>Balance Snapshot</th>")
+        self.assertNotContains(response, "Available: $75.00")
+        self.assertContains(response, "$75.00")
+        self.assertContains(response, 'title="Settled: $75.00 · Reserved: $0.00"')
         self.assertContains(response, "Credit")
         self.assertContains(response, "Hold")
         self.assertContains(response, "Release")

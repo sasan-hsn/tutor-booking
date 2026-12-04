@@ -8,12 +8,6 @@
         <p class="text-muted small mb-0">View your prepaid lesson balance, reserved holds, and transaction history.</p>
     </div>
     <div class="d-flex align-items-center flex-wrap gap-2">
-        {% if wallet_snapshot.available_balance > 0 %}
-        <button type="button" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1"
-            id="requestRefundBtn" data-bs-toggle="modal" data-bs-target="#refundModal">
-            <i class="bi bi-arrow-up-right-circle"></i> Request Refund
-        </button>
-        {% endif %}
         <button type="button" class="btn btn-primary d-inline-flex align-items-center gap-2"
             id="addFundsBtn" data-bs-toggle="modal" data-bs-target="#topUpModal">
             <i class="bi bi-plus-circle"></i> Add Funds
@@ -33,109 +27,222 @@
         <div class="col-md-4">
             <div class="finance-summary-card">
                 <div class="finance-summary-label">Available Balance</div>
-                <div class="finance-summary-value" id="walletAvailableBalanceValue">${{ wallet_snapshot.available_balance|floatformat:2 }}</div>
-                <div class="finance-summary-sub">{{ wallet_snapshot.currency }} ready to book lessons</div>
+                <div class="finance-summary-value tabular-nums" id="walletAvailableBalanceValue">${{ wallet_snapshot.available_balance|floatformat:2 }}</div>
+                <div class="finance-summary-sub">Ready to book lessons</div>
             </div>
         </div>
         <div class="col-md-4">
             <div class="finance-summary-card">
-                <div class="finance-summary-label">Reserved in Lesson Holds</div>
-                <div class="finance-summary-value" id="walletReservedBalanceValue">${{ wallet_snapshot.reserved_balance|floatformat:2 }}</div>
-                <div class="finance-summary-sub">{{ wallet_snapshot.currency }} held for upcoming lessons &amp; requests</div>
+                <div class="finance-summary-label">Reserved Funds</div>
+                <div class="finance-summary-value tabular-nums" id="walletReservedBalanceValue">${{ wallet_snapshot.reserved_balance|floatformat:2 }}</div>
+                <div class="finance-summary-sub">Held for upcoming lessons &amp; pending refunds</div>
             </div>
         </div>
         <div class="col-md-4">
             <div class="finance-summary-card">
-                <div class="finance-summary-label">Settled Account Total</div>
-                <div class="finance-summary-value" id="walletSettledBalanceValue">${{ wallet_snapshot.settled_balance|floatformat:2 }}</div>
-                <div class="finance-summary-sub">{{ wallet_snapshot.currency }} total settled balance</div>
+                <div class="finance-summary-label">Total Balance</div>
+                <div class="finance-summary-value tabular-nums" id="walletSettledBalanceValue">${{ wallet_snapshot.settled_balance|floatformat:2 }}</div>
+                <div class="finance-summary-sub">Available + reserved balance</div>
             </div>
         </div>
     </div>
 </section>
 
-<div id="studentPayoutsAlert" class="alert d-none mb-3 small" role="alert"></div>
-
-<section id="studentPayoutsContainer" class="mb-4" aria-label="Refund Requests">
-    {% include "wallet/partials/_student_payouts_list.html" %}
-</section>
-
-{% if ingestion_enabled and recent_expired_orders %}
-<section id="recentExpiredOrdersSection" class="mb-4" aria-label="Recent Expired Top-Up Orders">
-    <div class="card border-warning-subtle shadow-sm">
-        <div class="card-header bg-warning-subtle bg-opacity-50 d-flex align-items-center justify-content-between flex-wrap gap-2 py-2 px-3">
-            <div>
-                <h6 class="mb-0 fw-semibold">Recent Expired Top-Up Orders</h6>
-                <p class="small text-muted mb-0">
-                    Sent USDT after an order expired? Submit your transaction hash within {{ txid_submission_max_days }} days for verification.
-                </p>
-            </div>
-        </div>
-        <div class="list-group list-group-flush">
-            {% for item in recent_expired_orders %}
-            <div class="list-group-item d-flex align-items-center justify-content-between flex-wrap gap-2 py-2 px-3">
+<div id="activeTopupOrderContainer" class="{% if topup_active_order_data %}mb-4{% endif %}">
+{% if topup_active_order_data %}
+<section id="activeTopupOrderSection" aria-label="Pending Payment" data-order-id="{{ topup_active_order_data.order_id }}">
+    <div class="card wallet-active-order-card shadow-sm">
+        <div class="card-body py-3 px-3">
+            <div id="activeTopupOrderError" class="alert alert-danger d-none py-2 px-3 mb-2 small" role="alert"></div>
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
                 <div>
-                    <div class="fw-semibold small">
-                        Order #{{ item.order_id }} &middot; ${{ item.amount }} {{ item.currency }}
-                    </div>
-                    <div class="text-muted small">
-                        Expired {{ item.expires_at_display }}
-                        {% if item.payment_status == "PENDING_VERIFICATION" %}
-                        &middot; <span class="badge text-bg-info">Verifying TXID</span>
-                        {% elif item.payment_status == "FAILED" %}
-                        &middot; <span class="badge text-bg-danger">Failed</span>
-                        {% elif item.payment_status == "REJECTED" %}
-                        &middot; <span class="badge text-bg-secondary">Rejected</span>
+                    <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
+                        <span class="fw-semibold text-dark" id="activeTopupOrderTitle">
+                            Pending Payment #{{ topup_active_order_data.order_id }}
+                        </span>
+                        {% if topup_active_order_data.already_claimed %}
+                        <span class="badge finance-payout-badge finance-payout-processing" id="activeTopupOrderStatusBadge">Claim submitted</span>
+                        {% elif topup_active_order_data.payment_status == "PENDING_VERIFICATION" %}
+                        <span class="badge finance-payout-badge finance-payout-processing" id="activeTopupOrderStatusBadge">Checking transfer</span>
+                        {% elif topup_active_order_data.payment_status == "NEEDS_REVIEW" %}
+                        <span class="badge finance-payout-badge finance-payout-requested" id="activeTopupOrderStatusBadge">Under teacher review</span>
+                        {% else %}
+                        <span class="badge finance-payout-badge finance-payout-requested" id="activeTopupOrderStatusBadge">Waiting for transfer</span>
                         {% endif %}
                     </div>
-                    {% if item.error_message %}
-                    <div class="text-danger small mt-1 text-break topup-txid-wrap">{{ item.error_message }}</div>
-                    {% endif %}
+                    <div class="small text-muted d-flex align-items-center flex-wrap gap-2 tabular-nums">
+                        <span class="fw-semibold text-dark" id="activeTopupOrderAmount">${{ topup_active_order_data.amount }} {{ topup_active_order_data.currency }}</span>
+                        <span aria-hidden="true">&middot;</span>
+                        <span>USDT (BEP-20)</span>
+                        <span aria-hidden="true">&middot;</span>
+                        <span id="activeTopupOrderExpiry">Expires {{ topup_active_order_data.expires_at_display }}</span>
+                    </div>
                 </div>
-                <div class="d-flex align-items-center gap-2">
-                    {% if item.payment_status == "PENDING_VERIFICATION" %}
-                    <button type="button"
-                        class="btn btn-sm btn-outline-secondary fw-semibold late-txid-trigger-btn"
-                        data-order-payload-id="{{ item.script_id }}">
-                        <i class="bi bi-hourglass-split me-1"></i>View Verification Status
-                    </button>
-                    {% elif item.attempts_remaining > 0 %}
-                    <button type="button"
-                        class="btn btn-sm btn-outline-warning text-dark fw-semibold late-txid-trigger-btn"
-                        data-order-payload-id="{{ item.script_id }}">
-                        <i class="bi bi-link-45deg me-1"></i>Submit Late TXID
+                <div class="d-flex align-items-center flex-wrap gap-2" id="activeTopupOrderActions">
+                    {% if topup_active_order_data.already_claimed or topup_active_order_data.payment_status == "PENDING_VERIFICATION" or topup_active_order_data.payment_status == "NEEDS_REVIEW" %}
+                    <button type="button" class="btn btn-sm btn-primary fw-semibold" id="activeTopupContinueBtn">
+                        <i class="bi bi-eye me-1"></i>View Status
                     </button>
                     {% else %}
-                    <span class="badge text-bg-secondary">Max attempts reached</span>
+                    <button type="button" class="btn btn-sm btn-primary fw-semibold" id="activeTopupContinueBtn">
+                        <i class="bi bi-arrow-right-circle me-1"></i>Continue Payment
+                    </button>
+                    {% if topup_active_order_data.cancel_url %}
+                    <button type="button" class="btn btn-sm btn-outline-danger fw-semibold" id="activeTopupCancelBtn"
+                        data-cancel-url="{{ topup_active_order_data.cancel_url }}">
+                        Cancel Order
+                    </button>
+                    {% endif %}
                     {% endif %}
                 </div>
-                {{ item.payload|json_script:item.script_id }}
             </div>
-            {% endfor %}
         </div>
     </div>
 </section>
 {% endif %}
+</div>
 
-<section aria-label="Transaction Ledger History">
-    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
-        <h4 class="mb-0">Transaction History</h4>
-        <div class="d-flex align-items-center flex-wrap gap-1" role="group" aria-label="Filter transactions by type">
-            <a href="{% url 'wallet:student_wallet' %}"
-                class="btn btn-sm {% if not active_type_filter %}btn-primary{% else %}btn-outline-secondary{% endif %}">
-                All
-            </a>
-            {% for cat_code, cat_label in ledger_categories %}
-            <a href="?type={{ cat_code }}"
-                class="btn btn-sm {% if active_type_filter == cat_code %}btn-primary{% else %}btn-outline-secondary{% endif %}">
-                {{ cat_label }}
-            </a>
-            {% endfor %}
-        </div>
+<ul class="nav sage-pill-tabs mb-4" id="walletWorkspaceTabs" role="tablist">
+    <li class="nav-item" role="presentation">
+        <button class="nav-link active"
+            id="walletTransactionsTab"
+            data-bs-toggle="tab"
+            data-bs-target="#walletTransactionsPane"
+            type="button"
+            role="tab"
+            aria-controls="walletTransactionsPane"
+            aria-selected="true">
+            Transactions
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link"
+            id="walletRefundsTab"
+            data-bs-toggle="tab"
+            data-bs-target="#walletRefundsPane"
+            type="button"
+            role="tab"
+            aria-controls="walletRefundsPane"
+            aria-selected="false">
+            Refunds
+            <span class="badge rounded-pill {% if not active_student_payouts %}d-none{% endif %}" id="walletRefundsBadge">{{ active_student_payouts|length }}</span>
+        </button>
+    </li>
+    {% if ingestion_enabled and recent_expired_orders %}
+    <li class="nav-item" role="presentation">
+        <button class="nav-link"
+            id="walletExpiredOrdersTab"
+            data-bs-toggle="tab"
+            data-bs-target="#walletExpiredOrdersPane"
+            type="button"
+            role="tab"
+            aria-controls="walletExpiredOrdersPane"
+            aria-selected="false">
+            Expired Orders
+            <span class="badge rounded-pill" id="walletExpiredOrdersBadge">{{ recent_expired_orders|length }}</span>
+        </button>
+    </li>
+    {% endif %}
+</ul>
+
+<div class="tab-content" id="walletWorkspaceTabContent">
+    <div class="tab-pane fade show active" id="walletTransactionsPane" role="tabpanel" aria-labelledby="walletTransactionsTab" tabindex="0">
+        <section aria-label="Transaction Ledger History">
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+                <h4 class="mb-0">Transaction History</h4>
+                <div class="d-flex align-items-center flex-wrap gap-1" role="group" aria-label="Filter transactions by type">
+                    <a href="{% url 'wallet:student_wallet' %}"
+                        class="btn btn-sm {% if not active_type_filter %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+                        All
+                    </a>
+                    {% for cat_code, cat_label in ledger_categories %}
+                    <a href="?type={{ cat_code }}"
+                        class="btn btn-sm {% if active_type_filter == cat_code %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+                        {{ cat_label }}
+                    </a>
+                    {% endfor %}
+                </div>
+            </div>
+
+            {% include "wallet/partials/_student_ledger_table.html" %}
+        </section>
     </div>
 
-    {% include "wallet/partials/_student_ledger_table.html" %}
-</section>
+    <div class="tab-pane fade" id="walletRefundsPane" role="tabpanel" aria-labelledby="walletRefundsTab" tabindex="0">
+        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+            <h4 class="mb-0">Refund Requests</h4>
+            {% if wallet_snapshot.available_balance > 0 %}
+            <button type="button" class="btn btn-outline-sage d-inline-flex align-items-center gap-2"
+                id="requestRefundBtn" data-bs-toggle="modal" data-bs-target="#refundModal">
+                <i class="bi bi-arrow-up-right-circle"></i> Request Refund
+            </button>
+            {% endif %}
+        </div>
+
+        <div id="studentPayoutsAlert" class="alert d-none mb-3 small" role="alert"></div>
+
+        <section id="studentPayoutsContainer" aria-label="Refund Requests">
+            {% include "wallet/partials/_student_payouts_list.html" %}
+        </section>
+    </div>
+
+    {% if ingestion_enabled and recent_expired_orders %}
+    <div class="tab-pane fade" id="walletExpiredOrdersPane" role="tabpanel" aria-labelledby="walletExpiredOrdersTab" tabindex="0">
+        <section id="recentExpiredOrdersSection" aria-label="Recent Expired Orders">
+            <div class="card wallet-expired-orders-card shadow-sm">
+                <div class="card-header wallet-expired-orders-header py-2 px-3">
+                    <h6 class="mb-0 fw-semibold">Recent Expired Orders</h6>
+                    <p class="small text-muted mb-0">
+                        Sent USDT after an order expired? Submit your transaction hash within {{ txid_submission_max_days }} days for verification.
+                    </p>
+                </div>
+                <div class="list-group list-group-flush">
+                    {% for item in recent_expired_orders %}
+                    <div class="list-group-item d-flex align-items-center justify-content-between flex-wrap gap-2 py-2 px-3">
+                        <div>
+                            <div class="fw-semibold small tabular-nums">
+                                Order #{{ item.order_id }} &middot; ${{ item.amount }} {{ item.currency }}
+                            </div>
+                            <div class="text-muted small">
+                                Expired {{ item.expires_at_display }}
+                                {% if item.payment_status == "PENDING_VERIFICATION" %}
+                                &middot; <span class="badge finance-payout-badge finance-payout-processing">Checking transfer</span>
+                                {% elif item.payment_status == "FAILED" %}
+                                &middot; <span class="badge finance-payout-badge finance-payout-rejected">Failed</span>
+                                {% elif item.payment_status == "REJECTED" %}
+                                &middot; <span class="badge finance-payout-badge finance-payout-cancelled">Rejected</span>
+                                {% endif %}
+                            </div>
+                            {% if item.error_message %}
+                            <div class="text-danger small mt-1 text-break topup-txid-wrap">{{ item.error_message }}</div>
+                            {% endif %}
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            {% if item.payment_status == "PENDING_VERIFICATION" %}
+                            <button type="button"
+                                class="btn btn-sm btn-outline-secondary fw-semibold late-txid-trigger-btn"
+                                data-order-payload-id="{{ item.script_id }}">
+                                <i class="bi bi-hourglass-split me-1"></i>View Verification Status
+                            </button>
+                            {% elif item.attempts_remaining > 0 %}
+                            <button type="button"
+                                class="btn btn-sm btn-outline-sage fw-semibold late-txid-trigger-btn"
+                                data-order-payload-id="{{ item.script_id }}">
+                                <i class="bi bi-link-45deg me-1"></i>Submit Late TXID
+                            </button>
+                            {% else %}
+                            <span class="badge finance-payout-badge finance-payout-cancelled">Max attempts reached</span>
+                            {% endif %}
+                        </div>
+                        {{ item.payload|json_script:item.script_id }}
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </section>
+    </div>
+    {% endif %}
+</div>
 
 {% include "wallet/partials/_topup_modal.html" %}
 {% include "wallet/partials/_refund_modal.html" %}

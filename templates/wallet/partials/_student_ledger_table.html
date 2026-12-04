@@ -7,7 +7,7 @@
                 <th>Type</th>
                 <th>Description</th>
                 <th>Net Impact</th>
-                <th>Balance Snapshot</th>
+                <th>Available Balance</th>
             </tr>
         </thead>
         <tbody>
@@ -26,7 +26,7 @@
                         {{ entry.student_description }}
                     </span>
                 </td>
-                <td class="text-nowrap fw-semibold">
+                <td class="text-nowrap fw-semibold tabular-nums">
                     <span class="wallet-impact-{{ entry.student_display.impact_direction }}">
                         {{ entry.student_display.formatted_impact }}
                     </span>
@@ -34,11 +34,11 @@
                     <div class="small fw-normal text-muted">{{ entry.student_display.impact_note }}</div>
                     {% endif %}
                 </td>
-                <td class="text-nowrap small">
-                    <div class="fw-semibold">Available: ${{ entry.available_after|floatformat:2 }}</div>
-                    <div class="text-muted">
-                        Settled: ${{ entry.settled_after|floatformat:2 }} &middot; Reserved: ${{ entry.reserved_after|floatformat:2 }}
-                    </div>
+                <td class="text-nowrap small tabular-nums">
+                    <span class="fw-semibold wallet-balance-snapshot"
+                        title="Settled: ${{ entry.settled_after|floatformat:2 }} · Reserved: ${{ entry.reserved_after|floatformat:2 }}">
+                        ${{ entry.available_after|floatformat:2 }}
+                    </span>
                 </td>
             </tr>
             {% endfor %}
