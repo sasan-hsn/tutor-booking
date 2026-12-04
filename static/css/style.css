@@ -3372,6 +3372,26 @@ h1, h2, h3, h4, h5, h6,
     line-height: 1.35;
 }
 
+.topup-fallback-link {
+    color: var(--primary-blue-hover);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    vertical-align: baseline;
+}
+
+.topup-fallback-link:hover:not(:disabled),
+.topup-fallback-link:focus-visible:not(:disabled) {
+    color: var(--sage-primary-active);
+    text-decoration-thickness: 2px;
+}
+
+.topup-fallback-link:disabled {
+    color: var(--text-muted);
+    opacity: 0.65;
+    cursor: not-allowed;
+}
+
 .topup-amount-chip.active {
     background-color: var(--primary-blue);
     border-color: var(--primary-blue);

@@ -736,9 +736,9 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         self.assertContains(resp, 'id="topupTxidForm"')
         self.assertContains(resp, "Transaction ID (TXID)")
         self.assertContains(resp, 'id="showManualClaimFallbackBtn"')
-        self.assertContains(
-            resp, "No TXID or sent via internal transfer? Submit manual confirmation"
-        )
+        self.assertContains(resp, "No TXID or sent via internal transfer?")
+        self.assertContains(resp, "Submit manual confirmation")
+        self.assertContains(resp, "topup-fallback-link")
         self.assertNotContains(resp, 'id="showClaimFormBtn"')
         # Receiving address still NOT exposed in initial HTML before BEP-20 ack
         self.assertNotContains(resp, self.VALID_ADDRESS)

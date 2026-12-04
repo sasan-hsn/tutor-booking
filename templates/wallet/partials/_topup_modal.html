@@ -235,12 +235,13 @@
                                         </button>
                                     </div>
                                 </form>
-                                <div id="manualFallbackToggleWrap" class="text-center mt-2">
+                                <div id="manualFallbackToggleWrap" class="text-center mt-2 small">
+                                    <span class="text-muted">No TXID or sent via internal transfer?</span>
                                     <button type="button"
-                                        class="btn btn-link btn-sm py-1 px-2 text-muted text-decoration-none small topup-touch-target-sm"
+                                        class="btn btn-link btn-sm py-1 px-1 topup-fallback-link topup-touch-target-sm"
                                         id="showManualClaimFallbackBtn"
                                         disabled>
-                                        No TXID or sent via internal transfer? Submit manual confirmation
+                                        Submit manual confirmation
                                     </button>
                                 </div>
                             </div>
@@ -284,7 +285,7 @@
                                 {% if ingestion_enabled %}
                                 <div class="text-center mt-2">
                                     <button type="button"
-                                        class="btn btn-link btn-sm py-1 px-2 text-muted text-decoration-none small topup-touch-target-sm"
+                                        class="btn btn-link btn-sm py-1 px-2 topup-fallback-link small topup-touch-target-sm"
                                         id="backToTxidFormBtn">
                                         Back to automated TXID verification
                                     </button>
