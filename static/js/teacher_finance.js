@@ -48,6 +48,30 @@
         errorAlertEl.classList.remove('d-none');
     }
 
+    function setReceivingAddressFormExpanded(elements, expanded, options) {
+        if (elements.receivingAddressFormContainer) {
+            elements.receivingAddressFormContainer.classList.toggle('d-none', !expanded);
+        }
+        const changeBtn = (options && options.triggerBtn) || (
+            elements.financeReceivingAddressContainer
+            && typeof elements.financeReceivingAddressContainer.querySelector === 'function'
+                ? elements.financeReceivingAddressContainer.querySelector('.btn-change-receiving-address')
+                : null
+        );
+        if (changeBtn && typeof changeBtn.setAttribute === 'function') {
+            changeBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        }
+        clearErrorAlert(elements.receivingAddressErrorAlert);
+        if (expanded) {
+            if (elements.receivingAddressInput && typeof elements.receivingAddressInput.focus === 'function') {
+                elements.receivingAddressInput.focus();
+            }
+        } else if (options && options.clearInputs) {
+            if (elements.receivingAddressInput) elements.receivingAddressInput.value = '';
+            if (elements.receivingAddressPassword) elements.receivingAddressPassword.value = '';
+        }
+    }
+
     function setFormValues(elements, values) {
         if (elements.manualTopupStudent) elements.manualTopupStudent.value = String(values.studentId || '');
         if (elements.manualTopupAmount) elements.manualTopupAmount.value = String(values.amount || '');
@@ -632,11 +656,13 @@
             rejectCryptoReason: documentRef.getElementById('rejectCryptoReason'),
             rejectCryptoErrorAlert: documentRef.getElementById('rejectCryptoErrorAlert'),
             rejectCryptoSubmitBtn: documentRef.getElementById('rejectCryptoSubmitBtn'),
+            receivingAddressFormContainer: documentRef.getElementById('receivingAddressFormContainer'),
             receivingAddressForm: documentRef.getElementById('receivingAddressForm'),
             receivingAddressInput: documentRef.getElementById('receivingAddressInput'),
             receivingAddressPassword: documentRef.getElementById('receivingAddressPassword'),
             receivingAddressErrorAlert: documentRef.getElementById('receivingAddressErrorAlert'),
             receivingAddressSubmitBtn: documentRef.getElementById('receivingAddressSubmitBtn'),
+            cancelChangeAddressBtn: documentRef.getElementById('cancelChangeAddressBtn'),
             notificationToastContainer: documentRef.getElementById('notificationToastContainer'),
         };
 
@@ -934,6 +960,22 @@
             },
         });
 
+        if (elements.financeReceivingAddressContainer) {
+            elements.financeReceivingAddressContainer.addEventListener('click', function (e) {
+                const changeBtn = e.target && typeof e.target.closest === 'function'
+                    ? e.target.closest('.btn-change-receiving-address')
+                    : null;
+                if (!changeBtn) return;
+                setReceivingAddressFormExpanded(elements, true, { triggerBtn: changeBtn });
+            });
+        }
+
+        if (elements.cancelChangeAddressBtn) {
+            elements.cancelChangeAddressBtn.addEventListener('click', function () {
+                setReceivingAddressFormExpanded(elements, false, { clearInputs: true });
+            });
+        }
+
         bindFinanceFormSubmit({
             form: elements.receivingAddressForm,
             modal: null,
@@ -947,6 +989,17 @@
             onSuccess: function () {
                 if (elements.receivingAddressInput) elements.receivingAddressInput.value = '';
                 if (elements.receivingAddressPassword) elements.receivingAddressPassword.value = '';
+                const hasActiveAddress = Boolean(
+                    elements.financeReceivingAddressContainer
+                    && typeof elements.financeReceivingAddressContainer.querySelector === 'function'
+                    && elements.financeReceivingAddressContainer.querySelector('#activeReceivingAddressCard')
+                );
+                if (hasActiveAddress) {
+                    if (elements.cancelChangeAddressBtn) {
+                        elements.cancelChangeAddressBtn.classList.remove('d-none');
+                    }
+                    setReceivingAddressFormExpanded(elements, false);
+                }
             },
             onError: function () {
                 if (elements.receivingAddressPassword) elements.receivingAddressPassword.value = '';

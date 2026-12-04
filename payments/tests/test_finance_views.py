@@ -1538,10 +1538,47 @@ class TeacherReceivingAddressViewTests(RoleTestCase):
         self.assertIn('id="receivingAddressPassword"', html)
         self.assertIn('id="pendingReceivingAddressBanner"', html)
         self.assertIn(f'data-address-activates-at="{pending_at.isoformat()}"', html)
-        settings_split = html.split('id="financeSettingsPane"', 1)[1]
+        settings_split = html.split('id="financeSettingsPane"', 1)[1].split(
+            '<div class="modal fade"', 1
+        )[0]
+        self.assertIn("finance-settings-section", settings_split)
+        self.assertEqual(settings_split.count("BNB Smart Chain (BEP-20)"), 1)
+        self.assertNotIn("bg-secondary-subtle text-dark", settings_split)
+        self.assertIn('id="changeReceivingAddressBtn"', settings_split)
+        self.assertIn("Change Address", settings_split)
+        self.assertIn("New BEP-20 Wallet Address", settings_split)
+        self.assertNotIn("col-lg-6", settings_split)
+        self.assertNotIn("col-lg-4", settings_split)
+        self.assertNotIn("col-lg-2", settings_split)
+        self.assertRegex(
+            settings_split,
+            r'<div(?=[^>]*\bid="receivingAddressFormContainer")(?=[^>]*\bclass="[^"]*\bd-none\b[^"]*")',
+        )
+        self.assertNotRegex(
+            settings_split,
+            r'<button(?=[^>]*\bid="cancelChangeAddressBtn")(?=[^>]*\bclass="[^"]*\bd-none\b[^"]*")',
+        )
         self.assertRegex(settings_split, r"<details(?![^>]*\bopen\b)[^>]*>")
         self.assertIn("<summary>Technical details</summary>", settings_split)
         self.assertIn("EIP-55", settings_split)
+
+    def test_finance_tab_shows_open_deposit_address_form_when_unconfigured(self):
+        response = self.teacher_client.get(reverse("payments:teacher_finance"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+        settings_split = html.split('id="financeSettingsPane"', 1)[1].split(
+            '<div class="modal fade"', 1
+        )[0]
+        self.assertIn('id="activeReceivingAddressEmptyState"', settings_split)
+        self.assertNotIn('id="changeReceivingAddressBtn"', settings_split)
+        self.assertNotRegex(
+            settings_split,
+            r'<div(?=[^>]*\bid="receivingAddressFormContainer")(?=[^>]*\bclass="[^"]*\bd-none\b[^"]*")',
+        )
+        self.assertRegex(
+            settings_split,
+            r'<button(?=[^>]*\bid="cancelChangeAddressBtn")(?=[^>]*\bclass="[^"]*\bd-none\b[^"]*")',
+        )
 
     def test_incorrect_password_returns_403_without_altering_database(self):
         PaymentAddress.objects.create(

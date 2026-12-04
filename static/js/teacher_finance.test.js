@@ -682,8 +682,9 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(formatAddressCountdown(pastIso, now), 'Activating soon');
     });
 
-    test('Receiving Address form submits POST, updates container, clears inputs, and shows toast', async () => {
+    test('Receiving Address form submits POST, updates container, collapses form, clears inputs, and shows toast', async () => {
         elements.financeReceivingAddressContainer = new MockEl('DIV', 'financeReceivingAddressContainer');
+        elements.receivingAddressFormContainer = new MockEl('DIV', 'receivingAddressFormContainer');
         elements.receivingAddressForm = new MockEl('FORM', 'receivingAddressForm');
         elements.receivingAddressForm.action = '/dashboard/finance/receiving-address/';
         elements.receivingAddressInput = new MockEl('INPUT', 'receivingAddressInput');
@@ -691,6 +692,13 @@ describe('Teacher Finance JS Controller', () => {
         elements.receivingAddressErrorAlert = new MockEl('DIV', 'receivingAddressErrorAlert');
         elements.receivingAddressErrorAlert.classList.add('d-none');
         elements.receivingAddressSubmitBtn = new MockEl('BUTTON', 'receivingAddressSubmitBtn');
+        elements.cancelChangeAddressBtn = new MockEl('BUTTON', 'cancelChangeAddressBtn');
+        elements.cancelChangeAddressBtn.classList.add('d-none');
+
+        const activeCard = new MockEl('DIV', 'activeReceivingAddressCard');
+        elements.financeReceivingAddressContainer.querySelector = (sel) => (
+            sel === '#activeReceivingAddressCard' ? activeCard : null
+        );
 
         elements.receivingAddressInput.value = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
         elements.receivingAddressPassword.value = 'password123';
@@ -703,8 +711,8 @@ describe('Teacher Finance JS Controller', () => {
                 ok: true,
                 json: async () => ({
                     success: true,
-                    message: 'Receiving address change scheduled.',
-                    receiving_address_html: '<div id="pendingReceivingAddressBanner">Pending</div>',
+                    message: 'Deposit wallet address change scheduled.',
+                    receiving_address_html: '<div id="pendingReceivingAddressBanner">Pending</div><div id="activeReceivingAddressCard">Active</div>',
                 }),
             };
         };
@@ -716,11 +724,61 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(fetchedUrl, '/dashboard/finance/receiving-address/');
         assert.strictEqual(
             elements.financeReceivingAddressContainer.innerHTML,
-            '<div id="pendingReceivingAddressBanner">Pending</div>'
+            '<div id="pendingReceivingAddressBanner">Pending</div><div id="activeReceivingAddressCard">Active</div>'
         );
         assert.strictEqual(elements.receivingAddressInput.value, '');
         assert.strictEqual(elements.receivingAddressPassword.value, '');
+        assert.strictEqual(elements.receivingAddressFormContainer.classList.contains('d-none'), true);
+        assert.strictEqual(elements.cancelChangeAddressBtn.classList.contains('d-none'), false);
         assert.strictEqual(elements.notificationToastContainer.children.length, 1);
+    });
+
+    test('Change Address and Cancel buttons toggle the collapsed Deposit Wallet Address form', () => {
+        elements.financeReceivingAddressContainer = new MockEl('DIV', 'financeReceivingAddressContainer');
+        elements.receivingAddressFormContainer = new MockEl('DIV', 'receivingAddressFormContainer');
+        elements.receivingAddressFormContainer.classList.add('d-none');
+        elements.receivingAddressForm = new MockEl('FORM', 'receivingAddressForm');
+        elements.receivingAddressInput = new MockEl('INPUT', 'receivingAddressInput');
+        elements.receivingAddressPassword = new MockEl('INPUT', 'receivingAddressPassword');
+        elements.receivingAddressErrorAlert = new MockEl('DIV', 'receivingAddressErrorAlert');
+        elements.receivingAddressErrorAlert.textContent = 'Old error';
+        elements.cancelChangeAddressBtn = new MockEl('BUTTON', 'cancelChangeAddressBtn');
+
+        let focused = false;
+        elements.receivingAddressInput.focus = () => { focused = true; };
+
+        const changeBtn = new MockEl('BUTTON', 'changeReceivingAddressBtn');
+        const attrs = {};
+        changeBtn.setAttribute = (k, v) => { attrs[k] = v; };
+        elements.financeReceivingAddressContainer.querySelector = (sel) => (
+            sel === '.btn-change-receiving-address' ? changeBtn : null
+        );
+
+        initTeacherFinance(mockDoc);
+
+        elements.financeReceivingAddressContainer.dispatchEvent({
+            type: 'click',
+            target: {
+                closest: (sel) => (sel === '.btn-change-receiving-address' ? changeBtn : null),
+            },
+        });
+
+        assert.strictEqual(elements.receivingAddressFormContainer.classList.contains('d-none'), false);
+        assert.strictEqual(elements.receivingAddressErrorAlert.classList.contains('d-none'), true);
+        assert.strictEqual(attrs['aria-expanded'], 'true');
+        assert.strictEqual(focused, true);
+
+        elements.receivingAddressInput.value = '0xabc';
+        elements.receivingAddressPassword.value = 'secret';
+        elements.receivingAddressErrorAlert.classList.remove('d-none');
+
+        elements.cancelChangeAddressBtn.dispatchEvent({ type: 'click' });
+
+        assert.strictEqual(elements.receivingAddressFormContainer.classList.contains('d-none'), true);
+        assert.strictEqual(elements.receivingAddressInput.value, '');
+        assert.strictEqual(elements.receivingAddressPassword.value, '');
+        assert.strictEqual(elements.receivingAddressErrorAlert.classList.contains('d-none'), true);
+        assert.strictEqual(attrs['aria-expanded'], 'false');
     });
 
     test('Receiving Address form displays inline error on 403/400 without clearing address input', async () => {

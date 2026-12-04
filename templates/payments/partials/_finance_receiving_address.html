@@ -31,7 +31,7 @@
 {% endif %}
 
 {% if active_receiving_address %}
-<div class="finance-address-active-box mb-3" id="activeReceivingAddressCard">
+<div class="finance-address-active-box" id="activeReceivingAddressCard">
     <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
         <div class="d-flex align-items-center gap-2">
             <span class="badge bg-success-subtle text-success-emphasis">ACTIVE</span>
@@ -43,16 +43,25 @@
     </div>
     <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
         <code class="finance-address-code finance-mono-chip fs-6" id="activeReceivingAddressValue">{{ active_receiving_address.address }}</code>
-        <button type="button"
-            class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1 finance-copy-btn"
-            data-copy-text="{{ active_receiving_address.address }}"
-            aria-label="Copy active deposit address">
-            <i class="bi bi-clipboard"></i> Copy
-        </button>
+        <div class="d-flex align-items-center gap-2">
+            <button type="button"
+                class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1 finance-copy-btn"
+                data-copy-text="{{ active_receiving_address.address }}"
+                aria-label="Copy active deposit address">
+                <i class="bi bi-clipboard"></i> Copy
+            </button>
+            <button type="button"
+                class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1 btn-change-receiving-address"
+                id="changeReceivingAddressBtn"
+                aria-expanded="false"
+                aria-controls="receivingAddressFormContainer">
+                <i class="bi bi-pencil"></i> Change Address
+            </button>
+        </div>
     </div>
 </div>
 {% else %}
-<div class="empty-state mb-3" id="activeReceivingAddressEmptyState">
+<div class="empty-state" id="activeReceivingAddressEmptyState">
     <p class="mb-1 fw-medium">No deposit wallet address configured yet.</p>
     <p class="small text-muted mb-0">
         Network: BNB Smart Chain (BEP-20). Your first address activates immediately with no cooldown.

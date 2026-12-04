@@ -3110,6 +3110,10 @@ h1, h2, h3, h4, h5, h6,
     border-color: var(--primary-blue-hover);
 }
 
+.finance-settings-section {
+    max-width: 720px;
+}
+
 .finance-address-card {
     background-color: var(--bg-card);
     border: 1px solid var(--border-soft);

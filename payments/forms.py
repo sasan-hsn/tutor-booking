@@ -250,7 +250,7 @@ class ReceivingAddressForm(forms.Form):
     address = forms.CharField(
         max_length=128,
         required=True,
-        label="New BEP-20 USDT Wallet Address",
+        label="New BEP-20 Wallet Address",
         widget=forms.TextInput(
             attrs={
                 "class": "form-control font-monospace",
