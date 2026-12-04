@@ -1473,12 +1473,12 @@ def student_topup_payment_status(request, payment_id: int):
     return JsonResponse(payload)
 
 
-def _render_student_payouts_html(request, tenant: Tenant, user) -> str:
+def _render_student_payouts_bundle(request, tenant: Tenant, user) -> tuple[str, int]:
     viewer_tz = ZoneInfo(getattr(user, "timezone", "UTC") or "UTC")
     active_student_payouts, past_student_payouts = get_student_payout_sections(
         tenant, user, viewer_tz
     )
-    return render_to_string(
+    html = render_to_string(
         "wallet/partials/_student_payouts_list.html",
         {
             "active_student_payouts": active_student_payouts,
@@ -1486,6 +1486,12 @@ def _render_student_payouts_html(request, tenant: Tenant, user) -> str:
         },
         request=request,
     )
+    return html, len(active_student_payouts)
+
+
+def _render_student_payouts_html(request, tenant: Tenant, user) -> str:
+    html, _ = _render_student_payouts_bundle(request, tenant, user)
+    return html
 
 
 @student_required
@@ -1542,6 +1548,9 @@ def student_payout_request(request):
         f"We have sent a confirmation link to your email. "
         f"You must confirm this request within {confirmation_hours} hours."
     )
+    payouts_html, active_payouts_count = _render_student_payouts_bundle(
+        request, tenant, request.user
+    )
     return JsonResponse(
         {
             "success": True,
@@ -1550,7 +1559,8 @@ def student_payout_request(request):
             "amount_gross": f"{payout.amount_gross:.2f}",
             "currency": tenant.default_currency,
             "message": notice,
-            "payouts_html": _render_student_payouts_html(request, tenant, request.user),
+            "payouts_html": payouts_html,
+            "active_payouts_count": active_payouts_count,
         }
     )
 
@@ -1757,6 +1767,9 @@ def student_payout_cancel(request, payout_id: int):
 
     request._student_wallet_snapshot = None
     snapshot = get_student_wallet_snapshot(request.user, request=request)
+    payouts_html, active_payouts_count = _render_student_payouts_bundle(
+        request, tenant, request.user
+    )
     return JsonResponse(
         {
             "success": True,
@@ -1766,6 +1779,7 @@ def student_payout_cancel(request, payout_id: int):
             "available_balance": f"{snapshot.available_balance:.2f}",
             "reserved_balance": f"{snapshot.reserved_balance:.2f}",
             "settled_balance": f"{snapshot.settled_balance:.2f}",
-            "payouts_html": _render_student_payouts_html(request, tenant, request.user),
+            "payouts_html": payouts_html,
+            "active_payouts_count": active_payouts_count,
         }
     )

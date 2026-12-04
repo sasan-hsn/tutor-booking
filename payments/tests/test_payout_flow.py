@@ -605,6 +605,7 @@ class StudentPayoutFlowTests(RoleTestCase):
         html = resp.content.decode("utf-8")
 
         self.assertIn('id="studentActivePayoutsSection"', html)
+        self.assertIn('id="walletRefundsBadge"', html)
         self.assertIn('id="studentPayoutHistoryDetails"', html)
         self.assertIn("Past Refund Requests (4)", html)
         self.assertIn("student-roster-table", html)
@@ -630,7 +631,7 @@ class StudentPayoutFlowTests(RoleTestCase):
             self.assertIn(f'data-student-payout-id="{p.id}"', history_section)
             self.assertNotIn(f'data-student-payout-id="{p.id}"', active_section)
 
-        # Cancelling an active request via AJAX returns updated active/past split
+        # Cancelling an active request via AJAX returns updated active/past split and active_payouts_count
         cancel_resp = self.student_client.post(
             reverse(
                 "wallet:student_payout_cancel", kwargs={"payout_id": active_pending.id}
@@ -638,7 +639,9 @@ class StudentPayoutFlowTests(RoleTestCase):
             HTTP_X_REQUESTED_WITH="XMLHttpRequest",
         )
         self.assertEqual(cancel_resp.status_code, 200)
-        payouts_html = cancel_resp.json()["payouts_html"]
+        cancel_payload = cancel_resp.json()
+        self.assertEqual(cancel_payload["active_payouts_count"], 2)
+        payouts_html = cancel_payload["payouts_html"]
         self.assertIn("Past Refund Requests (5)", payouts_html)
         hist_idx2 = payouts_html.index('id="studentPayoutHistoryDetails"')
         self.assertIn(

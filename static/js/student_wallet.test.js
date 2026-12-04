@@ -149,6 +149,7 @@ describe('Student Wallet Top-Up Modal Controller', () => {
 
         elements = {
             topUpModal: new MockEl('DIV', 'topUpModal'),
+            topupModalDialog: new MockEl('DIV', 'topupModalDialog'),
             topupErrorAlert: new MockEl('DIV', 'topupErrorAlert'),
             topupStepAmount: new MockEl('DIV', 'topupStepAmount'),
             topupStepInstructions: new MockEl('DIV', 'topupStepInstructions'),
@@ -158,11 +159,17 @@ describe('Student Wallet Top-Up Modal Controller', () => {
             initiateTopupBtn: new MockEl('BUTTON', 'initiateTopupBtn'),
             topupOrderLabel: new MockEl('SPAN', 'topupOrderLabel'),
             topupOrderAmountDisplay: new MockEl('SPAN', 'topupOrderAmountDisplay'),
+            topupOrderUsdtDisplay: new MockEl('DIV', 'topupOrderUsdtDisplay'),
             topupOrderExpiresDisplay: new MockEl('SPAN', 'topupOrderExpiresDisplay'),
             topupOrderReusedNote: new MockEl('DIV', 'topupOrderReusedNote'),
             changeTopupAmountBtn: new MockEl('BUTTON', 'changeTopupAmountBtn'),
             copyTopupAmountBtn: new MockEl('BUTTON', 'copyTopupAmountBtn'),
             bep20AckCheckbox: new MockEl('INPUT', 'bep20AckCheckbox'),
+            topupStep2Grid: new MockEl('DIV', 'topupStep2Grid'),
+            topupQrAmountSurface: new MockEl('DIV', 'topupQrAmountSurface'),
+            topupQrPreview: new MockEl('DIV', 'topupQrPreview'),
+            topupQrLockOverlay: new MockEl('DIV', 'topupQrLockOverlay'),
+            topupStep2Divider: new MockEl('HR', 'topupStep2Divider'),
             topupDepositPreview: new MockEl('DIV', 'topupDepositPreview'),
             topupDepositLockOverlay: new MockEl('DIV', 'topupDepositLockOverlay'),
             topupDepositDetails: new MockEl('DIV', 'topupDepositDetails'),
@@ -235,6 +242,7 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         elements.topupStepConfirmed.classList.add('d-none');
         elements.topupOrderReusedNote.classList.add('d-none');
         elements.topupDepositPreview.classList.add('topup-deposit-blurred');
+        elements.topupQrPreview.classList.add('topup-deposit-blurred');
         elements.topupClaimForm.classList.add('d-none');
 
         if (options.activeOrder) {
@@ -358,7 +366,9 @@ describe('Student Wallet Top-Up Modal Controller', () => {
 
         assert.strictEqual(fetchCalls.length, 1);
         assert.strictEqual(elements.topupStepInstructions.classList.contains('d-none'), false);
+        assert.strictEqual(elements.topupModalDialog.classList.contains('modal-topup-wide'), true);
         assert.strictEqual(elements.topupOrderAmountDisplay.textContent, '$30.00 USD');
+        assert.strictEqual(elements.topupOrderUsdtDisplay.textContent, '30.00 USDT (BEP-20)');
 
         // Before BEP-20 checkbox is toggled: blurred preview visible with overlay, copy & claim disabled
         assert.strictEqual(elements.bep20AckCheckbox.checked, false);
@@ -367,8 +377,13 @@ describe('Student Wallet Top-Up Modal Controller', () => {
             elements.topupDepositPreview.classList.contains('topup-deposit-blurred'),
             true
         );
+        assert.strictEqual(
+            elements.topupQrPreview.classList.contains('topup-deposit-blurred'),
+            true
+        );
         assert.strictEqual(elements.topupDepositPreview.getAttribute('aria-hidden'), 'true');
         assert.strictEqual(elements.topupDepositLockOverlay.classList.contains('d-none'), false);
+        assert.strictEqual(elements.topupQrLockOverlay.classList.contains('d-none'), false);
         assert.strictEqual(
             elements.topupDepositAddressText.value,
             '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed'
@@ -394,8 +409,13 @@ describe('Student Wallet Top-Up Modal Controller', () => {
             elements.topupDepositPreview.classList.contains('topup-deposit-blurred'),
             false
         );
+        assert.strictEqual(
+            elements.topupQrPreview.classList.contains('topup-deposit-blurred'),
+            false
+        );
         assert.strictEqual(elements.topupDepositPreview.getAttribute('aria-hidden'), 'false');
         assert.strictEqual(elements.topupDepositLockOverlay.classList.contains('d-none'), true);
+        assert.strictEqual(elements.topupQrLockOverlay.classList.contains('d-none'), true);
         assert.strictEqual(elements.topupDepositAddressText.tabIndex, 0);
         assert.strictEqual(elements.copyTopupAddressBtn.disabled, false);
         assert.strictEqual(elements.showClaimFormBtn.disabled, false);
@@ -721,6 +741,8 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         const refundConfirmationNotice = new MockEl('P', 'refundConfirmationNotice');
         const refundSubmittedMeta = new MockEl('DIV', 'refundSubmittedMeta');
         const studentPayoutsContainer = new MockEl('SECTION', 'studentPayoutsContainer');
+        const walletRefundsBadge = new MockEl('SPAN', 'walletRefundsBadge');
+        walletRefundsBadge.classList.add('d-none');
 
         Object.assign(elements, {
             refundModal,
@@ -735,6 +757,7 @@ describe('Student Wallet Top-Up Modal Controller', () => {
             refundConfirmationNotice,
             refundSubmittedMeta,
             studentPayoutsContainer,
+            walletRefundsBadge,
         });
 
         global.fetch = async (url, opts) => {
@@ -750,6 +773,7 @@ describe('Student Wallet Top-Up Modal Controller', () => {
                     currency: 'USD',
                     message: 'We have sent a confirmation link to your email. You must confirm this request within 24 hours.',
                     payouts_html: '<div id="payout-91">Pending</div>',
+                    active_payouts_count: 1,
                 }),
             };
         };
@@ -764,7 +788,7 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         assert.strictEqual(refundErrorAlert.classList.contains('d-none'), false);
         assert.match(refundErrorAlert.textContent, /cannot exceed/i);
 
-        // Valid submission posts to Stage 1 endpoint and shows 24h notice
+        // Valid submission posts to Stage 1 endpoint, shows 24h notice, and reveals Refunds tab badge
         refundAmountInput.value = '25.00';
         refundNotesInput.value = 'Returning unused credit';
         await refundRequestForm.dispatchEvent({ type: 'submit' });
@@ -775,6 +799,8 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         assert.strictEqual(refundStepSubmitted.classList.contains('d-none'), false);
         assert.match(refundConfirmationNotice.textContent, /24 hours/);
         assert.strictEqual(studentPayoutsContainer.innerHTML, '<div id="payout-91">Pending</div>');
+        assert.strictEqual(walletRefundsBadge.textContent, '1');
+        assert.strictEqual(walletRefundsBadge.classList.contains('d-none'), false);
     });
 
     test('payout cancellation updates balances and handles 409 conflict', async () => {
@@ -1151,7 +1177,10 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         await elements.topUpModal.dispatchEvent({ type: 'show.bs.modal' });
 
         assert.strictEqual(modalStates.topUpModal.shown, 1);
+        assert.strictEqual(elements.topupModalDialog.classList.contains('modal-topup-wide'), false);
         assert.strictEqual(elements.topupDepositDetails.classList.contains('d-none'), true);
+        assert.strictEqual(elements.topupQrAmountSurface.classList.contains('d-none'), true);
+        assert.strictEqual(elements.topupStep2Grid.classList.contains('topup-step2-grid-single'), true);
         assert.strictEqual(elements.txidInput.disabled, false);
         assert.strictEqual(elements.submitTxidBtn.disabled, false);
 

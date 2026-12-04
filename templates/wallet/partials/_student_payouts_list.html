@@ -1,13 +1,11 @@
 {% if active_student_payouts or past_student_payouts %}
 {% if active_student_payouts %}
 <div id="studentActivePayoutsSection" class="mb-3">
-    <div class="d-flex align-items-center justify-content-between mb-2">
-        <div class="d-flex align-items-center gap-2">
-            <h4 class="mb-0 fs-5">Refund Requests</h4>
-            <span class="badge bg-secondary-subtle text-dark tabular-nums">{{ active_student_payouts|length }}</span>
-        </div>
-    </div>
     {% include "wallet/partials/_student_payouts_table.html" with payouts=active_student_payouts show_actions=True %}
+</div>
+{% else %}
+<div class="empty-state mb-3" id="studentActivePayoutsEmptyState">
+    <p class="mb-0">No active refund requests right now.</p>
 </div>
 {% endif %}
 
@@ -19,4 +17,8 @@
     </div>
 </details>
 {% endif %}
+{% else %}
+<div class="empty-state" id="studentPayoutsEmptyState">
+    <p class="mb-0">No refund requests yet.</p>
+</div>
 {% endif %}

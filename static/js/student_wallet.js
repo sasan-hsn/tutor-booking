@@ -184,6 +184,7 @@
 
         const elements = {
             modalEl: modalEl,
+            modalDialog: documentRef.getElementById('topupModalDialog'),
             errorAlert: documentRef.getElementById('topupErrorAlert'),
             stepAmount: documentRef.getElementById('topupStepAmount'),
             stepInstructions: documentRef.getElementById('topupStepInstructions'),
@@ -193,11 +194,17 @@
             initiateBtn: documentRef.getElementById('initiateTopupBtn'),
             orderLabel: documentRef.getElementById('topupOrderLabel'),
             orderAmountDisplay: documentRef.getElementById('topupOrderAmountDisplay'),
+            orderUsdtDisplay: documentRef.getElementById('topupOrderUsdtDisplay'),
             orderExpiresDisplay: documentRef.getElementById('topupOrderExpiresDisplay'),
             orderReusedNote: documentRef.getElementById('topupOrderReusedNote'),
             changeAmountBtn: documentRef.getElementById('changeTopupAmountBtn'),
             copyAmountBtn: documentRef.getElementById('copyTopupAmountBtn'),
             bep20Checkbox: documentRef.getElementById('bep20AckCheckbox'),
+            step2Grid: documentRef.getElementById('topupStep2Grid'),
+            qrAmountSurface: documentRef.getElementById('topupQrAmountSurface'),
+            qrPreview: documentRef.getElementById('topupQrPreview'),
+            qrLockOverlay: documentRef.getElementById('topupQrLockOverlay'),
+            step2Divider: documentRef.getElementById('topupStep2Divider'),
             depositPreview: documentRef.getElementById('topupDepositPreview'),
             depositLockOverlay: documentRef.getElementById('topupDepositLockOverlay'),
             depositDetails: documentRef.getElementById('topupDepositDetails'),
@@ -557,6 +564,13 @@
             }, POLL_INTERVAL_MS);
         }
 
+        function isCurrentOrderLateExpired() {
+            return Boolean(
+                state.currentOrder
+                && (state.currentOrder.is_late_order || state.currentOrder.order_status === 'EXPIRED')
+            );
+        }
+
         function showOnlyStep(stepName) {
             if (elements.stepAmount) {
                 elements.stepAmount.classList.toggle('d-none', stepName !== 'amount');
@@ -569,6 +583,10 @@
             }
             if (elements.stepVerifying) {
                 elements.stepVerifying.classList.toggle('d-none', stepName !== 'verifying');
+            }
+            if (elements.modalDialog && elements.modalDialog.classList) {
+                const useWideLayout = stepName === 'instructions' && !isCurrentOrderLateExpired();
+                elements.modalDialog.classList.toggle('modal-topup-wide', useWideLayout);
             }
         }
 
@@ -604,11 +622,20 @@
             elements.txidValidationHint.classList.toggle('d-none', !message);
         }
 
+        function syncLockSurface(previewEl, overlayEl, unlocked) {
+            if (previewEl) {
+                previewEl.classList.toggle('topup-deposit-blurred', !unlocked);
+                if (typeof previewEl.setAttribute === 'function') {
+                    previewEl.setAttribute('aria-hidden', unlocked ? 'false' : 'true');
+                }
+            }
+            if (overlayEl) {
+                overlayEl.classList.toggle('d-none', unlocked);
+            }
+        }
+
         function syncBep20Gate() {
-            const isLateExpired = Boolean(
-                state.currentOrder
-                && (state.currentOrder.is_late_order || state.currentOrder.order_status === 'EXPIRED')
-            );
+            const isLateExpired = isCurrentOrderLateExpired();
             const isChecked = Boolean(elements.bep20Checkbox && elements.bep20Checkbox.checked);
             const hasOrder = Boolean(state.currentOrder && state.currentOrder.address);
             if (!isLateExpired && isChecked && state.currentOrder && !hasOrder) {
@@ -618,15 +645,8 @@
             const attemptsRemaining = getRemainingAttempts(state.currentOrder);
             const txidUnlocked = (isLateExpired || unlocked) && attemptsRemaining > 0;
 
-            if (elements.depositPreview) {
-                elements.depositPreview.classList.toggle('topup-deposit-blurred', !unlocked);
-                if (typeof elements.depositPreview.setAttribute === 'function') {
-                    elements.depositPreview.setAttribute('aria-hidden', unlocked ? 'false' : 'true');
-                }
-            }
-            if (elements.depositLockOverlay) {
-                elements.depositLockOverlay.classList.toggle('d-none', unlocked);
-            }
+            syncLockSurface(elements.depositPreview, elements.depositLockOverlay, unlocked);
+            syncLockSurface(elements.qrPreview, elements.qrLockOverlay, unlocked);
             if (elements.addressInput) {
                 elements.addressInput.tabIndex = unlocked ? 0 : -1;
             }
@@ -779,6 +799,9 @@
             if (elements.orderAmountDisplay) {
                 elements.orderAmountDisplay.textContent = `$${orderData.amount} ${orderData.currency}`;
             }
+            if (elements.orderUsdtDisplay) {
+                elements.orderUsdtDisplay.textContent = `${orderData.amount} USDT (BEP-20)`;
+            }
             if (elements.exactOrderAmountNote) {
                 elements.exactOrderAmountNote.textContent = `$${orderData.amount} ${orderData.currency || 'USD'}`;
             }
@@ -802,6 +825,15 @@
             }
             if (elements.withdrawalFeeNote) {
                 elements.withdrawalFeeNote.classList.toggle('d-none', isLateExpired);
+            }
+            if (elements.qrAmountSurface) {
+                elements.qrAmountSurface.classList.toggle('d-none', isLateExpired);
+            }
+            if (elements.step2Divider) {
+                elements.step2Divider.classList.toggle('d-none', isLateExpired);
+            }
+            if (elements.step2Grid && elements.step2Grid.classList) {
+                elements.step2Grid.classList.toggle('topup-step2-grid-single', isLateExpired);
             }
             if (elements.depositDetails) {
                 elements.depositDetails.classList.toggle('d-none', isLateExpired);
@@ -1674,9 +1706,30 @@
         const refundConfirmationNotice = documentRef.getElementById('refundConfirmationNotice');
         const refundSubmittedMeta = documentRef.getElementById('refundSubmittedMeta');
         const payoutsAlert = documentRef.getElementById('studentPayoutsAlert');
+        const refundsBadgeEl = documentRef.getElementById('walletRefundsBadge');
         const availValueEl = documentRef.getElementById('walletAvailableBalanceValue');
         const reservedValueEl = documentRef.getElementById('walletReservedBalanceValue');
         const settledValueEl = documentRef.getElementById('walletSettledBalanceValue');
+
+        function syncRefundsTabBadge(data) {
+            if (!refundsBadgeEl) return;
+            let count = null;
+            if (data && typeof data.active_payouts_count === 'number') {
+                count = Math.max(0, data.active_payouts_count);
+            } else if (payoutsContainer && typeof payoutsContainer.querySelectorAll === 'function') {
+                const activeSection = documentRef.getElementById('studentActivePayoutsSection');
+                if (activeSection && typeof activeSection.querySelectorAll === 'function') {
+                    count = activeSection.querySelectorAll('[data-student-payout-id]').length;
+                } else {
+                    count = 0;
+                }
+            }
+            if (count === null) return;
+            refundsBadgeEl.textContent = String(count);
+            if (refundsBadgeEl.classList) {
+                refundsBadgeEl.classList.toggle('d-none', count <= 0);
+            }
+        }
 
         function showRefundStep(stepName) {
             if (refundStepForm) {
@@ -1760,6 +1813,7 @@
             if (payoutsContainer && typeof result.data.payouts_html === 'string') {
                 payoutsContainer.innerHTML = result.data.payouts_html;
             }
+            syncRefundsTabBadge(result.data);
             if (refundAmountInput) refundAmountInput.value = '';
             if (refundNotesInput) refundNotesInput.value = '';
             showRefundStep('submitted');
@@ -1796,6 +1850,7 @@
             if (payoutsContainer && typeof result.data.payouts_html === 'string') {
                 payoutsContainer.innerHTML = result.data.payouts_html;
             }
+            syncRefundsTabBadge(result.data);
             if (availValueEl && result.data.available_balance !== undefined) {
                 availValueEl.textContent = `$${result.data.available_balance}`;
             }

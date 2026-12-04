@@ -3313,13 +3313,42 @@ h1, h2, h3, h4, h5, h6,
 }
 
 .topup-modal-dialog {
-    --bs-modal-width: 560px;
+    --bs-modal-width: 500px;
+    transition: max-width 0.18s ease;
+}
+
+@media (min-width: 768px) {
+    .topup-modal-dialog.modal-topup-wide {
+        --bs-modal-width: 740px;
+    }
+}
+
+.topup-step2-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
+    align-items: start;
+}
+
+@media (min-width: 768px) {
+    .topup-step2-grid:not(.topup-step2-grid-single) {
+        grid-template-columns: 42% 1fr;
+    }
+}
+
+.topup-qr-surface {
+    background-color: #FDFBF7;
+    border-radius: var(--radius-md);
+    padding: 1.25rem 1rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
 }
 
 .topup-qr-image {
-    width: 156px;
-    height: 156px;
-    padding: 8px;
+    width: 200px;
+    height: 200px;
+    padding: 10px;
     background-color: #ffffff;
     object-fit: contain;
 }

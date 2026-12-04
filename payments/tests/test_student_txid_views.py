@@ -578,6 +578,7 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         self.assertNotContains(resp, 'id="topupTxidForm"')
         self.assertNotContains(resp, 'id="showManualClaimFallbackBtn"')
         self.assertNotContains(resp, 'id="recentExpiredOrdersSection"')
+        self.assertNotContains(resp, 'id="walletExpiredOrdersTab"')
         self.assertNotContains(resp, "Submit Late TXID")
         self.assertContains(resp, "Payment Method")
         self.assertContains(resp, "USDT (BNB Smart Chain &middot; BEP-20)")
@@ -589,6 +590,10 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         self.assertContains(resp, "Amount (USD)")
         self.assertContains(resp, 'id="copyTopupAmountBtn"')
         self.assertContains(resp, 'id="copyTopupAddressBtn"')
+        self.assertContains(resp, 'id="topupModalDialog"')
+        self.assertContains(resp, 'id="topupQrAmountSurface"')
+        self.assertContains(resp, 'id="topupQrLockOverlay"')
+        self.assertContains(resp, "BEP-20 Deposit Address")
 
         html = resp.content.decode("utf-8")
         self.assertLess(
@@ -607,7 +612,7 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         self.assertContains(resp_default, 'data-amount="20.00"')
         self.assertContains(resp_default, 'data-amount="50.00"')
         self.assertContains(resp_default, 'data-amount="100.00"')
-        self.assertContains(resp_default, "topup-deposit-row")
+        self.assertContains(resp_default, "topup-step2-grid")
 
         # Raise min_topup_amount to 30.00 -> $20 chip omitted/not offered, $50 and $100 remain
         self.tenant.min_topup_amount = Decimal("30.00")
@@ -738,18 +743,14 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         # Receiving address still NOT exposed in initial HTML before BEP-20 ack
         self.assertNotContains(resp, self.VALID_ADDRESS)
 
-        # Recent expired orders section shows collapsed disclosure below Transaction History
+        # Recent expired orders tab & pane render when eligible/inflight expired orders exist
+        self.assertContains(resp, 'id="walletExpiredOrdersTab"')
+        self.assertContains(resp, 'id="walletExpiredOrdersBadge"')
         self.assertContains(resp, 'id="recentExpiredOrdersSection"')
-        self.assertContains(resp, 'id="recentExpiredOrdersDetails"')
-        self.assertContains(resp, "Recent Expired Orders (2)")
         html = resp.content.decode("utf-8")
         self.assertLess(
-            html.index('aria-label="Transaction Ledger History"'),
-            html.index('id="recentExpiredOrdersSection"'),
-        )
-        self.assertLess(
-            html.index('id="studentPayoutsContainer"'),
-            html.index('id="recentExpiredOrdersSection"'),
+            html.index('id="walletRefundsPane"'),
+            html.index('id="walletExpiredOrdersPane"'),
         )
         self.assertContains(resp, f"Order #{eligible_expired.id}")
         self.assertContains(resp, "Submit Late TXID")

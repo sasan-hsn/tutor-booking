@@ -408,10 +408,15 @@ class StudentWalletDashboardViewTests(RoleTestCase):
         self.assertContains(response, "Request Refund")
         self.assertContains(response, 'data-bs-target="#refundModal"')
         self.assertContains(response, 'id="refundModal"')
-        self.assertContains(response, "wallet-ghost-btn")
-        self.assertNotContains(
-            response,
-            'class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1"\n            id="requestRefundBtn"',
+        self.assertContains(response, "btn-outline-sage")
+        self.assertContains(response, 'id="walletWorkspaceTabs"')
+        self.assertContains(response, 'id="walletTransactionsTab"')
+        self.assertContains(response, 'id="walletRefundsTab"')
+        self.assertNotContains(response, 'id="walletExpiredOrdersTab"')
+        html = response.content.decode("utf-8")
+        self.assertLess(
+            html.index('id="walletWorkspaceTabs"'),
+            html.index('id="requestRefundBtn"'),
         )
         self.assertNotContains(response, 'id="activeTopupOrderSection"')
 
@@ -453,11 +458,11 @@ class StudentWalletDashboardViewTests(RoleTestCase):
         )
         self.assertLess(
             html1.index('id="activeTopupOrderSection"'),
-            html1.index('aria-label="Transaction Ledger History"'),
+            html1.index('id="walletWorkspaceTabs"'),
         )
         self.assertLess(
-            html1.index('aria-label="Transaction Ledger History"'),
-            html1.index('id="studentPayoutsContainer"'),
+            html1.index('id="walletTransactionsPane"'),
+            html1.index('id="walletRefundsPane"'),
         )
         self.assertIn(f"Pending Payment #{order.id}", html1)
         self.assertIn("$50.00 USD", html1)
