@@ -378,8 +378,13 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(elements.notificationToastContainer.children.length, 1);
     });
 
-    test('Complete Payout modal opens with target action and submits txhash cleanly', async () => {
+    test('Complete Refund modal opens with target action and updates queues, history, and badge', async () => {
         elements.financePayoutsContainer = new MockEl('DIV', 'financePayoutsContainer');
+        elements.financePayoutHistoryContainer = new MockEl('DIV', 'financePayoutHistoryContainer');
+        elements.financeNeedsActionBadge = new MockEl('SPAN', 'financeNeedsActionBadge');
+        elements.financeNeedsActionBadge.textContent = '1';
+        elements.financeNeedsActionEmptyState = new MockEl('DIV', 'financeNeedsActionEmptyState');
+        elements.financeNeedsActionEmptyState.classList.add('d-none');
         elements.completePayoutModal = new MockEl('DIV', 'completePayoutModal');
         elements.completePayoutForm = new MockEl('FORM', 'completePayoutForm');
         elements.completePayoutSummary = new MockEl('DIV', 'completePayoutSummary');
@@ -396,9 +401,11 @@ describe('Teacher Finance JS Controller', () => {
                 ok: true,
                 json: async () => ({
                     success: true,
-                    message: 'Payout #15 completed.',
+                    message: 'Refund #15 completed.',
+                    needs_action_count: 0,
                     overview_html: '<div id="ov">Settled</div>',
-                    payouts_html: '<div id="pq">Empty</div>',
+                    payouts_html: '',
+                    payout_history_html: '<div id="financePayoutHistorySection">Past Refund #15</div>',
                     ledger_html: '<div id="lg">PAYOUT_SETTLE</div>',
                 }),
             };
@@ -425,6 +432,7 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(elements.completePayoutForm.action, '/dashboard/finance/payouts/15/complete/');
         assert.ok(elements.completePayoutSummary.textContent.includes('Alice Student'));
         assert.ok(elements.completePayoutSummary.textContent.includes('30.00'));
+        assert.ok(elements.completePayoutSummary.textContent.includes('refund'));
 
         elements.completePayoutTxhash.value = '0xabc123';
         const submitHandler = elements.completePayoutForm.listeners.submit[0];
@@ -432,8 +440,15 @@ describe('Teacher Finance JS Controller', () => {
 
         assert.strictEqual(fetchedUrl, '/dashboard/finance/payouts/15/complete/');
         assert.strictEqual(modalHidden, true);
-        assert.strictEqual(elements.financePayoutsContainer.innerHTML, '<div id="pq">Empty</div>');
+        assert.strictEqual(elements.financePayoutsContainer.innerHTML, '');
+        assert.strictEqual(
+            elements.financePayoutHistoryContainer.innerHTML,
+            '<div id="financePayoutHistorySection">Past Refund #15</div>'
+        );
         assert.strictEqual(elements.financeLedgerContainer.innerHTML, '<div id="lg">PAYOUT_SETTLE</div>');
+        assert.strictEqual(elements.financeNeedsActionBadge.textContent, '0');
+        assert.strictEqual(elements.financeNeedsActionBadge.classList.contains('d-none'), true);
+        assert.strictEqual(elements.financeNeedsActionEmptyState.classList.contains('d-none'), false);
     });
 
     test('Reject Payout modal displays inline validation error without closing on 400', async () => {
@@ -527,7 +542,7 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(formatDisputeCountdown(pastDeadline, nowMs), 'Auto-expiring');
     });
 
-    test('Resolve Dispute modal opens for student/teacher favor, submits POST, and updates DOM', async () => {
+    test('Resolve Dispute modal opens for student/teacher favor, suppresses duplicate WS toast, and updates DOM', async () => {
         elements.financeDisputesContainer = new MockEl('DIV', 'financeDisputesContainer');
         elements.resolveDisputeModal = new MockEl('DIV', 'resolveDisputeModal');
         elements.resolveDisputeForm = new MockEl('FORM', 'resolveDisputeForm');
@@ -537,10 +552,19 @@ describe('Teacher Finance JS Controller', () => {
         elements.resolveDisputeErrorAlert.classList.add('d-none');
         elements.resolveDisputeSubmitBtn = new MockEl('BUTTON', 'resolveDisputeSubmitBtn');
 
+        const suppressEvents = [];
+        mockDoc.addEventListener('tutor:suppress-notification-toast', (e) => {
+            suppressEvents.push(e.detail);
+        });
+
         let fetchedUrl = null;
+        let sawPreSubmitSuppression = false;
         global.FormData = function (form) { return { _form: form }; };
         global.fetch = async (url) => {
             fetchedUrl = url;
+            sawPreSubmitSuppression = suppressEvents.some(
+                (d) => d && d.eventType === 'dispute_resolved' && d.durationMs > 0
+            );
             return {
                 ok: true,
                 json: async () => ({
@@ -581,13 +605,15 @@ describe('Teacher Finance JS Controller', () => {
         await submitHandler({ preventDefault: () => {} });
 
         assert.strictEqual(fetchedUrl, '/dashboard/finance/disputes/42/resolve/');
+        assert.strictEqual(sawPreSubmitSuppression, true);
         assert.strictEqual(modalHidden, true);
         assert.strictEqual(elements.financeDisputesContainer.innerHTML, '<div id="dq">Empty</div>');
         assert.strictEqual(elements.financeOverviewContainer.innerHTML, '<div id="ov">Released</div>');
         assert.strictEqual(elements.financeLedgerContainer.innerHTML, '<div id="lg">RELEASE</div>');
+        assert.strictEqual(elements.notificationToastContainer.children.length, 1);
     });
 
-    test('Resolve Dispute modal displays inline error on 409 without closing', async () => {
+    test('Resolve Dispute modal displays inline error on 409 without closing and clears toast suppression', async () => {
         elements.financeDisputesContainer = new MockEl('DIV', 'financeDisputesContainer');
         elements.resolveDisputeModal = new MockEl('DIV', 'resolveDisputeModal');
         elements.resolveDisputeForm = new MockEl('FORM', 'resolveDisputeForm');
@@ -596,6 +622,11 @@ describe('Teacher Finance JS Controller', () => {
         elements.resolveDisputeErrorAlert = new MockEl('DIV', 'resolveDisputeErrorAlert');
         elements.resolveDisputeErrorAlert.classList.add('d-none');
         elements.resolveDisputeSubmitBtn = new MockEl('BUTTON', 'resolveDisputeSubmitBtn');
+
+        const suppressEvents = [];
+        mockDoc.addEventListener('tutor:suppress-notification-toast', (e) => {
+            suppressEvents.push(e.detail);
+        });
 
         global.FormData = function () { return {}; };
         global.fetch = async () => ({
@@ -636,6 +667,10 @@ describe('Teacher Finance JS Controller', () => {
             elements.resolveDisputeErrorAlert.classList.contains('d-none'),
             false
         );
+        assert.deepStrictEqual(
+            suppressEvents[suppressEvents.length - 1],
+            { eventType: 'dispute_resolved', active: false }
+        );
     });
 
     test('formatAddressCountdown renders remaining hours/minutes or Activating soon', () => {
@@ -647,8 +682,9 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(formatAddressCountdown(pastIso, now), 'Activating soon');
     });
 
-    test('Receiving Address form submits POST, updates container, clears inputs, and shows toast', async () => {
+    test('Receiving Address form submits POST, updates container, collapses form, clears inputs, and shows toast', async () => {
         elements.financeReceivingAddressContainer = new MockEl('DIV', 'financeReceivingAddressContainer');
+        elements.receivingAddressFormContainer = new MockEl('DIV', 'receivingAddressFormContainer');
         elements.receivingAddressForm = new MockEl('FORM', 'receivingAddressForm');
         elements.receivingAddressForm.action = '/dashboard/finance/receiving-address/';
         elements.receivingAddressInput = new MockEl('INPUT', 'receivingAddressInput');
@@ -656,6 +692,13 @@ describe('Teacher Finance JS Controller', () => {
         elements.receivingAddressErrorAlert = new MockEl('DIV', 'receivingAddressErrorAlert');
         elements.receivingAddressErrorAlert.classList.add('d-none');
         elements.receivingAddressSubmitBtn = new MockEl('BUTTON', 'receivingAddressSubmitBtn');
+        elements.cancelChangeAddressBtn = new MockEl('BUTTON', 'cancelChangeAddressBtn');
+        elements.cancelChangeAddressBtn.classList.add('d-none');
+
+        const activeCard = new MockEl('DIV', 'activeReceivingAddressCard');
+        elements.financeReceivingAddressContainer.querySelector = (sel) => (
+            sel === '#activeReceivingAddressCard' ? activeCard : null
+        );
 
         elements.receivingAddressInput.value = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
         elements.receivingAddressPassword.value = 'password123';
@@ -668,8 +711,8 @@ describe('Teacher Finance JS Controller', () => {
                 ok: true,
                 json: async () => ({
                     success: true,
-                    message: 'Receiving address change scheduled.',
-                    receiving_address_html: '<div id="pendingReceivingAddressBanner">Pending</div>',
+                    message: 'Deposit wallet address change scheduled.',
+                    receiving_address_html: '<div id="pendingReceivingAddressBanner">Pending</div><div id="activeReceivingAddressCard">Active</div>',
                 }),
             };
         };
@@ -681,11 +724,61 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(fetchedUrl, '/dashboard/finance/receiving-address/');
         assert.strictEqual(
             elements.financeReceivingAddressContainer.innerHTML,
-            '<div id="pendingReceivingAddressBanner">Pending</div>'
+            '<div id="pendingReceivingAddressBanner">Pending</div><div id="activeReceivingAddressCard">Active</div>'
         );
         assert.strictEqual(elements.receivingAddressInput.value, '');
         assert.strictEqual(elements.receivingAddressPassword.value, '');
+        assert.strictEqual(elements.receivingAddressFormContainer.classList.contains('d-none'), true);
+        assert.strictEqual(elements.cancelChangeAddressBtn.classList.contains('d-none'), false);
         assert.strictEqual(elements.notificationToastContainer.children.length, 1);
+    });
+
+    test('Change Address and Cancel buttons toggle the collapsed Deposit Wallet Address form', () => {
+        elements.financeReceivingAddressContainer = new MockEl('DIV', 'financeReceivingAddressContainer');
+        elements.receivingAddressFormContainer = new MockEl('DIV', 'receivingAddressFormContainer');
+        elements.receivingAddressFormContainer.classList.add('d-none');
+        elements.receivingAddressForm = new MockEl('FORM', 'receivingAddressForm');
+        elements.receivingAddressInput = new MockEl('INPUT', 'receivingAddressInput');
+        elements.receivingAddressPassword = new MockEl('INPUT', 'receivingAddressPassword');
+        elements.receivingAddressErrorAlert = new MockEl('DIV', 'receivingAddressErrorAlert');
+        elements.receivingAddressErrorAlert.textContent = 'Old error';
+        elements.cancelChangeAddressBtn = new MockEl('BUTTON', 'cancelChangeAddressBtn');
+
+        let focused = false;
+        elements.receivingAddressInput.focus = () => { focused = true; };
+
+        const changeBtn = new MockEl('BUTTON', 'changeReceivingAddressBtn');
+        const attrs = {};
+        changeBtn.setAttribute = (k, v) => { attrs[k] = v; };
+        elements.financeReceivingAddressContainer.querySelector = (sel) => (
+            sel === '.btn-change-receiving-address' ? changeBtn : null
+        );
+
+        initTeacherFinance(mockDoc);
+
+        elements.financeReceivingAddressContainer.dispatchEvent({
+            type: 'click',
+            target: {
+                closest: (sel) => (sel === '.btn-change-receiving-address' ? changeBtn : null),
+            },
+        });
+
+        assert.strictEqual(elements.receivingAddressFormContainer.classList.contains('d-none'), false);
+        assert.strictEqual(elements.receivingAddressErrorAlert.classList.contains('d-none'), true);
+        assert.strictEqual(attrs['aria-expanded'], 'true');
+        assert.strictEqual(focused, true);
+
+        elements.receivingAddressInput.value = '0xabc';
+        elements.receivingAddressPassword.value = 'secret';
+        elements.receivingAddressErrorAlert.classList.remove('d-none');
+
+        elements.cancelChangeAddressBtn.dispatchEvent({ type: 'click' });
+
+        assert.strictEqual(elements.receivingAddressFormContainer.classList.contains('d-none'), true);
+        assert.strictEqual(elements.receivingAddressInput.value, '');
+        assert.strictEqual(elements.receivingAddressPassword.value, '');
+        assert.strictEqual(elements.receivingAddressErrorAlert.classList.contains('d-none'), true);
+        assert.strictEqual(attrs['aria-expanded'], 'false');
     });
 
     test('Receiving Address form displays inline error on 403/400 without clearing address input', async () => {
@@ -729,7 +822,19 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(elements.receivingAddressPassword.value, '');
     });
 
-    test('?claim_id query parameter pre-fills manual top-up modal from verified DOM claim button', () => {
+    test('?claim_id query parameter activates Needs Action tab and pre-fills manual top-up modal', () => {
+        let tabShown = false;
+        elements.financeNeedsActionTab = new MockEl('BUTTON', 'financeNeedsActionTab');
+        global.window.bootstrap.Tab = {
+            getOrCreateInstance: (el) => ({
+                show: () => {
+                    if (el === elements.financeNeedsActionTab) {
+                        tabShown = true;
+                    }
+                },
+            }),
+        };
+
         const claimBtn = new MockEl('BUTTON');
         claimBtn.dataset = {
             orderId: '99',
@@ -748,6 +853,7 @@ describe('Teacher Finance JS Controller', () => {
 
         initTeacherFinance(mockDoc);
 
+        assert.strictEqual(tabShown, true);
         assert.strictEqual(modalShown, true);
         assert.strictEqual(elements.manualTopupStudent.value, '14');
         assert.strictEqual(elements.manualTopupAmount.value, '55.00');
@@ -870,7 +976,7 @@ describe('Teacher Finance JS Controller', () => {
 
         initTeacherFinance(mockDoc);
 
-        // 1. Assign Student modal
+        // 1. Assign Student modal uses plain-English Unclaimed Deposit copy
         const assignBtn = new MockEl('BUTTON');
         assignBtn.dataset = {
             actionUrl: '/dashboard/finance/crypto-review/21/assign/',
@@ -883,18 +989,19 @@ describe('Teacher Finance JS Controller', () => {
         });
         assert.strictEqual(modalShown, true);
         assert.strictEqual(elements.assignCryptoForm.action, '/dashboard/finance/crypto-review/21/assign/');
+        assert.ok(elements.assignCryptoSummary.textContent.toLowerCase().includes('unclaimed deposit'));
         await elements.assignCryptoForm.listeners.submit[0]({ preventDefault: () => {} });
         assert.strictEqual(modalHidden, true);
         assert.strictEqual(elements.financeCryptoReviewContainer.innerHTML, '<div>Empty Queue</div>');
 
-        // 2. Manual Override modal (unassigned + warning shown)
+        // 2. Approve Manually modal (unassigned + warning shown, plain-English labels)
         modalShown = false;
         modalHidden = false;
         const overrideBtn = new MockEl('BUTTON');
         overrideBtn.dataset = {
             actionUrl: '/dashboard/finance/crypto-review/22/override/',
             paymentId: '22',
-            studentName: 'Unassigned / Unasserted',
+            studentName: 'Unclaimed Deposit',
             hasStudent: 'false',
         };
         elements.financeCryptoReviewContainer.dispatchEvent({
@@ -902,6 +1009,8 @@ describe('Teacher Finance JS Controller', () => {
             target: { closest: (sel) => (sel === '.btn-crypto-override' ? overrideBtn : null) },
         });
         assert.strictEqual(modalShown, true);
+        assert.strictEqual(elements.manualCryptoCreditModalLabel.textContent, 'Approve Deposit Manually');
+        assert.strictEqual(elements.manualCryptoCreditNotesLabel.textContent, 'Verification Notes');
         assert.strictEqual(elements.manualCryptoCreditWarning.classList.contains('d-none'), false);
         assert.strictEqual(elements.manualCryptoCreditStudentGroup.classList.contains('d-none'), false);
         assert.strictEqual(elements.manualCryptoCreditStudent.required, true);
@@ -926,5 +1035,82 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(modalHidden, false);
         assert.strictEqual(elements.rejectCryptoErrorAlert.textContent, 'Rejection reason is required.');
         assert.strictEqual(elements.rejectCryptoErrorAlert.classList.contains('d-none'), false);
+    });
+
+    test('resolving last crypto review item (1 -> 0) with active RPC outage keeps #cryptoRpcOutageBanner visible while hiding empty queue and badge', async () => {
+        elements.financeCryptoReviewContainer = new MockEl('DIV', 'financeCryptoReviewContainer');
+        elements.financeCryptoReviewContainer.innerHTML =
+            '<div id="cryptoRpcOutageBanner">Delayed</div><div id="financeCryptoReviewSection">1 item</div>';
+        elements.financeNeedsActionBadge = new MockEl('SPAN', 'financeNeedsActionBadge');
+        elements.financeNeedsActionBadge.textContent = '1';
+        elements.financeNeedsActionEmptyState = new MockEl('DIV', 'financeNeedsActionEmptyState');
+        elements.financeNeedsActionEmptyState.classList.add('d-none');
+
+        const approveBtn = new MockEl('BUTTON');
+        approveBtn.dataset = {
+            actionUrl: '/dashboard/finance/crypto-review/77/approve/',
+            paymentId: '77',
+        };
+
+        global.fetch = async () => ({
+            ok: true,
+            json: async () => ({
+                success: true,
+                message: 'Approved and credited $25.00 USD.',
+                needs_action_count: 0,
+                overview_html: '<div id="financeNeedsAttentionValue" data-needs-action-count="0">0</div>',
+                crypto_review_html: '<div id="cryptoRpcOutageBanner">Automatic deposit check is temporarily delayed</div>',
+                claims_html: '',
+                ledger_html: '<div>CREDIT $25.00</div>',
+            }),
+        });
+
+        initTeacherFinance(mockDoc);
+
+        await elements.financeCryptoReviewContainer.listeners.click[0]({
+            target: {
+                closest: (sel) => (sel === '.btn-crypto-approve' ? approveBtn : null),
+            },
+        });
+
+        assert.strictEqual(elements.financeCryptoReviewContainer.classList.contains('d-none'), false);
+        assert.ok(elements.financeCryptoReviewContainer.innerHTML.includes('id="cryptoRpcOutageBanner"'));
+        assert.ok(!elements.financeCryptoReviewContainer.innerHTML.includes('id="financeCryptoReviewSection"'));
+        assert.strictEqual(elements.financeNeedsActionBadge.textContent, '0');
+        assert.strictEqual(elements.financeNeedsActionBadge.classList.contains('d-none'), true);
+        assert.strictEqual(elements.financeNeedsActionEmptyState.classList.contains('d-none'), false);
+    });
+
+    test('non-queue AJAX update (e.g. Receiving Address) preserves existing Needs Action badge state when needs_action_count is absent', async () => {
+        elements.financeReceivingAddressContainer = new MockEl('DIV', 'financeReceivingAddressContainer');
+        elements.receivingAddressForm = new MockEl('FORM', 'receivingAddressForm');
+        elements.receivingAddressForm.action = '/dashboard/finance/receiving-address/';
+        elements.receivingAddressInput = new MockEl('INPUT', 'receivingAddressInput');
+        elements.receivingAddressPassword = new MockEl('INPUT', 'receivingAddressPassword');
+        elements.receivingAddressErrorAlert = new MockEl('DIV', 'receivingAddressErrorAlert');
+        elements.receivingAddressErrorAlert.classList.add('d-none');
+        elements.receivingAddressSubmitBtn = new MockEl('BUTTON', 'receivingAddressSubmitBtn');
+        elements.financeNeedsActionBadge = new MockEl('SPAN', 'financeNeedsActionBadge');
+        elements.financeNeedsActionBadge.textContent = '2';
+        elements.financeNeedsActionEmptyState = new MockEl('DIV', 'financeNeedsActionEmptyState');
+        elements.financeNeedsActionEmptyState.classList.add('d-none');
+
+        global.FormData = function () { return {}; };
+        global.fetch = async () => ({
+            ok: true,
+            json: async () => ({
+                success: true,
+                message: 'Deposit wallet address updated.',
+                receiving_address_html: '<div id="activeReceivingAddressCard">0x5aAe</div>',
+            }),
+        });
+
+        initTeacherFinance(mockDoc);
+        const submitHandler = elements.receivingAddressForm.listeners.submit[0];
+        await submitHandler({ preventDefault: () => {} });
+
+        assert.strictEqual(elements.financeNeedsActionBadge.textContent, '2');
+        assert.strictEqual(elements.financeNeedsActionBadge.classList.contains('d-none'), false);
+        assert.strictEqual(elements.financeNeedsActionEmptyState.classList.contains('d-none'), true);
     });
 });

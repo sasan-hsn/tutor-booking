@@ -1,38 +1,50 @@
 {% if rpc_outage_advisory %}
-<div class="alert alert-warning d-flex align-items-start gap-2 mb-3" id="cryptoRpcOutageBanner" role="alert">
+<div class="alert alert-warning d-flex align-items-start gap-2 mb-4" id="cryptoRpcOutageBanner" role="alert">
     <i class="bi bi-exclamation-triangle-fill fs-5 mt-1"></i>
-    <div>
-        <div class="fw-semibold">BSC RPC Outage / Sync Lag Advisory</div>
+    <div class="flex-grow-1">
+        <div class="fw-semibold">Automatic deposit check is temporarily delayed</div>
         <div class="small mb-0">
-            {% if rpc_outage_advisory.is_failing %}
-            Block sweeper has recorded {{ rpc_outage_advisory.consecutive_failures }} consecutive RPC failures.
-            {% endif %}
-            {% if rpc_outage_advisory.is_lagging %}
-            Last finalized block scanned was {{ rpc_outage_advisory.lag_minutes }} minute{{ rpc_outage_advisory.lag_minutes|pluralize }} ago.
-            {% endif %}
-            Automated verification may be delayed; use <strong>Re-verify On-Chain</strong> once nodes recover or audited <strong>Manual Override &amp; Credit</strong> if urgently confirmed on BscScan.
+            Automatic deposit check is temporarily delayed — student transfers are safe on BNB Smart Chain. Pending transfers will appear once the network catches up, or you can check a transfer again or approve it manually after verifying it on BscScan.
         </div>
+        <details class="technical-details">
+            <summary>Technical details</summary>
+            <div class="technical-details-body">
+                {% if rpc_outage_advisory.is_failing %}
+                <div>Consecutive RPC failures: <strong>{{ rpc_outage_advisory.consecutive_failures }}</strong></div>
+                {% endif %}
+                {% if rpc_outage_advisory.is_lagging %}
+                <div>
+                    Last finalized block scanned: <strong>{{ rpc_outage_advisory.lag_minutes }} minute{{ rpc_outage_advisory.lag_minutes|pluralize }} ago</strong>
+                    {% if rpc_outage_advisory.local_last_scanned_block_time %}
+                    ({{ rpc_outage_advisory.local_last_scanned_block_time|date:"M d, Y H:i" }})
+                    {% endif %}
+                </div>
+                {% endif %}
+                {% if rpc_outage_advisory.last_error %}
+                <div class="text-break mt-1">Last node error: <code>{{ rpc_outage_advisory.last_error }}</code></div>
+                {% endif %}
+            </div>
+        </details>
     </div>
 </div>
 {% endif %}
 
-{% if crypto_review_queue or crypto_ingestion_enabled or rpc_outage_advisory %}
-<div id="financeCryptoReviewSection">
+{% if crypto_review_queue %}
+<div class="mb-4" id="financeCryptoReviewSection">
     <div class="d-flex align-items-center justify-content-between mb-3">
         <div class="d-flex align-items-center gap-2">
-            <h4 class="mb-0">Crypto Deposit Review Queue</h4>
-            <span class="badge bg-secondary-subtle text-dark">{{ crypto_review_queue_count }}</span>
+            <h4 class="mb-0">Deposits Needing Review</h4>
+            <span class="badge bg-secondary-subtle text-dark tabular-nums" id="financeCryptoReviewCountBadge">{{ crypto_review_queue_count }}</span>
         </div>
     </div>
 
-    {% if crypto_review_queue %}
     <div class="table-responsive">
         <table class="student-roster-table">
             <thead>
                 <tr>
                     <th>Student &amp; Order</th>
                     <th>Verified Amount</th>
-                    <th>Review Reason &amp; Status</th>
+                    <th>Reason &amp; Status</th>
                     <th>Transaction (BscScan)</th>
                     <th>Actions</th>
                 </tr>
@@ -58,7 +70,7 @@
                         </div>
                         {% endif %}
                         {% else %}
-                        <div class="fw-semibold">${{ item.net_amount|floatformat:2 }} {{ item.currency }}</div>
+                        <div class="fw-semibold tabular-nums">${{ item.net_amount|floatformat:2 }} {{ item.currency }}</div>
                         {% endif %}
                         {% if item.local_created_at %}
                         <div class="small text-muted">{{ item.local_created_at|date:"M d, Y H:i" }}</div>
@@ -73,7 +85,7 @@
                             </span>
                             {% else %}
                             <span class="badge finance-crypto-unverified-badge">
-                                <i class="bi bi-hourglass-split me-1"></i>Verification Pending
+                                <i class="bi bi-hourglass-split me-1"></i>Waiting on Network Check
                             </span>
                             {% endif %}
                         </div>
@@ -83,7 +95,7 @@
                         <div class="d-inline-flex align-items-center gap-1">
                             <a href="{{ item.bscscan_url }}"
                                 target="_blank" rel="noopener noreferrer"
-                                class="small font-monospace text-decoration-none finance-ledger-ref d-inline-block text-truncate"
+                                class="small font-monospace text-decoration-none finance-mono-chip finance-ledger-ref d-inline-block text-truncate"
                                 title="{{ item.txhash }}">
                                 {{ item.txhash }}
                                 <i class="bi bi-box-arrow-up-right ms-1"></i>
@@ -133,7 +145,7 @@
                                 class="btn finance-payout-action-btn finance-payout-btn-process btn-crypto-reverify"
                                 data-action-url="{% url 'payments:crypto_review_reverify' item.id %}"
                                 data-payment-id="{{ item.id }}">
-                                <i class="bi bi-arrow-repeat"></i>Re-verify On-Chain
+                                <i class="bi bi-arrow-repeat"></i>Check Network Again
                             </button>
                             {% endif %}
                             {% if item.can_manual_override %}
@@ -143,7 +155,7 @@
                                 data-payment-id="{{ item.id }}"
                                 data-student-name="{{ item.student_display_name }}"
                                 data-has-student="{% if item.has_assigned_student %}true{% else %}false{% endif %}">
-                                <i class="bi bi-shield-exclamation"></i>Manual Override &amp; Credit
+                                <i class="bi bi-shield-exclamation"></i>Approve Manually
                             </button>
                             {% endif %}
                             {% endif %}
@@ -161,10 +173,5 @@
             </tbody>
         </table>
     </div>
-    {% else %}
-    <div class="empty-state">
-        <p class="mb-0">No crypto deposits awaiting review.</p>
-    </div>
-    {% endif %}
 </div>
 {% endif %}

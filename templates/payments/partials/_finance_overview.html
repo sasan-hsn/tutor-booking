@@ -19,11 +19,9 @@
     </div>
     <div class="col-md-4">
         <div class="finance-summary-card">
-            <div class="finance-summary-label">Pending Payment Claims</div>
-            <div class="finance-summary-value">{{ claims_count }}</div>
-            <div class="finance-summary-sub">
-                Awaiting verification
-            </div>
+            <div class="finance-summary-label">Needs Attention</div>
+            <div class="finance-summary-value tabular-nums" id="financeNeedsAttentionValue" data-needs-action-count="{{ needs_action_count }}">{{ needs_action_count }}</div>
+            <div class="finance-summary-sub">{{ needs_action_subline }}</div>
         </div>
     </div>
 </div>

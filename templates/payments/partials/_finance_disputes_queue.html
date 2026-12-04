@@ -1,12 +1,12 @@
-<div id="financeActiveDisputesSection">
+{% if disputes_queue %}
+<div class="mb-4" id="financeActiveDisputesSection">
     <div class="d-flex align-items-center justify-content-between mb-3">
         <div class="d-flex align-items-center gap-2">
-            <h4 class="mb-0">Dispute Review Queue</h4>
-            <span class="badge bg-secondary-subtle text-dark">{{ disputes_queue_count }}</span>
+            <h4 class="mb-0">Lesson Disputes</h4>
+            <span class="badge bg-secondary-subtle text-dark tabular-nums" id="financeDisputesCountBadge">{{ disputes_queue_count }}</span>
         </div>
     </div>
 
-    {% if disputes_queue %}
     <div class="table-responsive">
         <table class="student-roster-table finance-disputes-table">
             <thead>
@@ -33,7 +33,7 @@
                             Opened: {{ booking.local_dispute_opened_at|date:"M d, Y H:i" }}
                         </div>
                     </td>
-                    <td class="text-nowrap fw-semibold">
+                    <td class="text-nowrap fw-semibold tabular-nums">
                         ${{ booking.price|default:booking.held_amount|floatformat:2 }} {{ tenant.default_currency }}
                     </td>
                     <td class="text-nowrap">
@@ -77,9 +77,5 @@
             </tbody>
         </table>
     </div>
-    {% else %}
-    <div class="empty-state">
-        <p class="mb-0">No active lesson disputes awaiting review.</p>
-    </div>
-    {% endif %}
 </div>
+{% endif %}

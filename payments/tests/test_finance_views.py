@@ -75,6 +75,151 @@ class TeacherFinanceOverviewAndClaimsTests(RoleTestCase):
             teacher_profile=cls.other_teacher_user.teacher_profile
         )
 
+    def test_tabbed_workspace_renders_three_sage_tabs_and_all_caught_up_when_empty(
+        self,
+    ):
+        response = self.teacher_client.get(reverse("payments:teacher_finance"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        # 3 pinned KPI cards with Needs Attention at 0
+        self.assertIn("Total Student Balances", html)
+        self.assertIn("Active Booking Holds", html)
+        self.assertIn("Needs Attention", html)
+        self.assertNotIn("Pending Payment Claims", html)
+
+        # 3 Sage pill tabs with Needs Action active by default
+        self.assertIn("sage-pill-tabs", html)
+        self.assertIn('id="financeNeedsActionTab"', html)
+        self.assertIn('id="financeHistoryTab"', html)
+        self.assertIn('id="financeSettingsTab"', html)
+        self.assertIn("Needs Action", html)
+        self.assertIn("History &amp; Activity", html)
+        self.assertIn("Payment Settings", html)
+
+        # Badge is hidden (d-none) when total open items == 0
+        self.assertRegex(
+            html,
+            r'<span(?=[^>]*\bid="financeNeedsActionBadge")(?=[^>]*\bclass="[^"]*\bd-none\b[^"]*")',
+        )
+        self.assertIn('id="financeNeedsActionEmptyState"', html)
+        self.assertIn("All caught up", html)
+        self.assertNotRegex(
+            html,
+            r'<div(?=[^>]*\bid="financeNeedsActionEmptyState")(?=[^>]*\bclass="[^"]*\bd-none\b[^"]*")',
+        )
+        # Empty queues are automatically hidden inside Needs Action
+        self.assertNotIn('id="financeCryptoReviewSection"', html)
+        self.assertNotIn('id="financeClaimsSection"', html)
+        self.assertNotIn('id="financeActivePayoutsSection"', html)
+        self.assertNotIn('id="financeActiveDisputesSection"', html)
+
+    def test_needs_attention_card_and_tab_badge_sum_all_four_action_queues(self):
+        self.tenant.payments_enabled = True
+        self.tenant.save(update_fields=["payments_enabled"])
+        now = timezone.now()
+        Order.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("25.00"),
+            currency="USD",
+            status=Order.Status.PENDING,
+            idempotency_key="attn-claim-1",
+            expires_at=now + timedelta(hours=12),
+            claimed_at=now - timedelta(minutes=5),
+            claimed_paid_at=now - timedelta(minutes=5),
+            claimed_txhash="0xattnclaim1",
+        )
+        Payment.objects.create(
+            tenant=self.tenant,
+            claimed_by=self.student_user,
+            provider="crypto_usdt",
+            external_id="bsc_usdt:0x" + "1a" * 32 + ":0",
+            txhash="0x" + "1a" * 32,
+            log_index=0,
+            gross_amount=Decimal("20.00"),
+            fee_amount=Decimal("0.00"),
+            net_amount=Decimal("20.00"),
+            currency="USD",
+            status=Payment.Status.NEEDS_REVIEW,
+            raw_metadata={
+                "review_reason": "overpayment",
+                "verified_at": "2026-12-01T12:00:00+00:00",
+            },
+        )
+        wallet = get_or_create_wallet(self.tenant, self.student_user)
+        credit_wallet(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("100.00"),
+            idempotency_key="attn-seed-100",
+            reference_id="attn_seed",
+            description="Seed for attention summary",
+        )
+        payout = create_payout_request(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount_gross=Decimal("15.00"),
+            destination="0x1111111111111111111111111111111111111111",
+        )
+        verify_and_reserve_payout(
+            tenant=self.tenant,
+            payout=payout,
+            raw_token=payout.raw_token,
+        )
+        booking = Booking.objects.create(
+            student=self.student_user,
+            teacher=self.teacher,
+            start_at=now - timedelta(hours=3),
+            end_at=now - timedelta(hours=2),
+            duration_minutes=50,
+            lesson_type=Booking.LessonType.REGULAR,
+            status=Booking.Status.CONFIRMED,
+            price=Decimal("20.00"),
+            payment_status=Booking.PaymentStatus.RESERVED,
+            held_amount=Decimal("20.00"),
+        )
+        reserve_funds(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("20.00"),
+            idempotency_key=f"attn-booking-{booking.id}",
+            reference_id=f"booking_{booking.id}",
+            description=f"Booking hold: booking #{booking.id}",
+        )
+        open_dispute(
+            booking=booking,
+            student=self.student_user,
+            reason="Audio issue",
+            now=now - timedelta(hours=1),
+        )
+
+        response = self.teacher_client.get(reverse("payments:teacher_finance"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        self.assertRegex(
+            html,
+            r'id="financeNeedsAttentionValue"[^>]*>\s*4\s*</div>',
+        )
+        self.assertIn("1 deposit", html)
+        self.assertIn("1 claim", html)
+        self.assertIn("1 refund", html)
+        self.assertIn("1 dispute", html)
+
+        self.assertRegex(
+            html,
+            r'id="financeNeedsActionBadge"[^>]*>\s*4\s*</span>',
+        )
+        self.assertNotRegex(
+            html,
+            r'<span(?=[^>]*\bid="financeNeedsActionBadge")(?=[^>]*\bclass="[^"]*\bd-none\b[^"]*")',
+        )
+        self.assertRegex(
+            html,
+            r'<div(?=[^>]*\bid="financeNeedsActionEmptyState")(?=[^>]*\bclass="[^"]*\bd-none\b[^"]*")',
+        )
+
     def test_overview_displays_student_balances_holds_and_recent_ledger(self):
         wallet = get_or_create_wallet(self.tenant, self.student_user)
         credit_wallet(
@@ -118,13 +263,113 @@ class TeacherFinanceOverviewAndClaimsTests(RoleTestCase):
 
         response = self.teacher_client.get(reverse("payments:teacher_finance"))
         self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
         self.assertContains(response, "$80.00")
         self.assertContains(response, "$55.00")
         self.assertContains(response, "$25.00")
+        self.assertContains(response, "Activity History")
+        self.assertNotIn("Recent Ledger Entries", html)
+        self.assertContains(response, 'id="historyExportLedgerCsvBtn"')
+        self.assertContains(response, "Export CSV")
+        self.assertContains(response, "Wallet Top-Up")
+        self.assertContains(response, "Lesson Hold")
         self.assertContains(response, "Initial manual credit")
         self.assertContains(response, "ref_seed_80")
         self.assertNotContains(response, "Other tenant credit")
         self.assertNotContains(response, "500.00")
+
+    def test_activity_history_displays_plain_english_labels_colors_and_copyable_refs(
+        self,
+    ):
+        wallet = get_or_create_wallet(self.tenant, self.student_user)
+        long_tx = "0x" + "ab" * 32
+        process_manual_topup(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("90.00"),
+            reference_id=long_tx,
+            admin_user=self.teacher_user,
+            notes="Verified transfer",
+        )
+        now = timezone.now()
+        booking = Booking.objects.create(
+            student=self.student_user,
+            teacher=self.teacher,
+            start_at=now - timedelta(hours=2),
+            end_at=now - timedelta(hours=1),
+            duration_minutes=50,
+            lesson_type=Booking.LessonType.REGULAR,
+            status=Booking.Status.CONFIRMED,
+            price=Decimal("30.00"),
+            payment_status=Booking.PaymentStatus.RESERVED,
+            held_amount=Decimal("30.00"),
+        )
+        reserve_funds(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("30.00"),
+            idempotency_key="act-reserve-30",
+            reference_id=f"booking_{booking.id}",
+            description=f"Lesson hold: booking #{booking.id}",
+        )
+        from wallet.services import settle_booking
+
+        settle_booking(
+            tenant=self.tenant,
+            booking=booking,
+            action="consume",
+            actor=self.teacher_user,
+            reason=Booking.SettlementReason.COMPLETED,
+        )
+        payout = create_payout_request(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount_gross=Decimal("20.00"),
+            destination="0x1111111111111111111111111111111111111111",
+        )
+        verify_and_reserve_payout(
+            tenant=self.tenant,
+            payout=payout,
+            raw_token=payout.raw_token,
+        )
+        mark_payout_processing(
+            tenant=self.tenant,
+            payout=payout,
+            admin_user=self.teacher_user,
+        )
+        settle_payout(
+            tenant=self.tenant,
+            payout=payout,
+            external_ref="0xrefundsettled",
+            admin_user=self.teacher_user,
+        )
+
+        response = self.teacher_client.get(reverse("payments:teacher_finance"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        for badge_label in (
+            "Wallet Top-Up",
+            "Lesson Hold",
+            "Lesson Payment",
+            "Refund Hold",
+            "Refund Sent",
+        ):
+            self.assertIn(badge_label, html)
+
+        # Soft green inflows & neutral dark normal debits (no red danger amount classes)
+        self.assertIn("finance-amount-credit", html)
+        self.assertIn("+$90.00", html)
+        self.assertIn("finance-amount-debit", html)
+        self.assertIn("-$30.00", html)
+        self.assertIn("-$20.00", html)
+        self.assertNotIn("finance-amount-danger", html)
+        self.assertIn("tabular-nums", html)
+
+        # Short traceable reference chip + full value on copy button
+        self.assertIn("0xabababab...ababab", html)
+        self.assertIn(f'data-copy-text="{long_tx}"', html)
+        self.assertIn(f'data-copy-text="booking_{booking.id}"', html)
 
     def test_claims_queue_displays_only_pending_claimed_orders_for_tenant(self):
         now = timezone.now()
@@ -197,6 +442,9 @@ class TeacherFinanceOverviewAndClaimsTests(RoleTestCase):
 
         response = self.teacher_client.get(reverse("payments:teacher_finance"))
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="financeClaimsSection"')
+        self.assertContains(response, "Payment Claims")
+        self.assertContains(response, 'id="financeClaimsCountBadge">1</span>')
         self.assertContains(response, "Alice Claimer")
         self.assertContains(response, "$45.00")
         self.assertContains(response, "0xclaimedhash123")
@@ -600,6 +848,9 @@ class TeacherPayoutReviewQueueTests(RoleTestCase):
         html = response.content.decode("utf-8")
 
         # Active queue shows REQUESTED and PROCESSING with full details
+        self.assertContains(response, "Refund Requests")
+        self.assertNotIn("Payout Review Queue", html)
+        self.assertNotIn("crypto_usdt", html)
         self.assertContains(response, "Alice Refund")
         self.assertContains(response, "alice.refund@example.com")
         self.assertContains(response, "$25.00")
@@ -608,11 +859,14 @@ class TeacherPayoutReviewQueueTests(RoleTestCase):
         self.assertContains(response, "0xBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB")
         self.assertContains(response, f'data-payout-id="{requested_payout.id}"')
         self.assertContains(response, f'data-payout-id="{processing_payout.id}"')
-        self.assertContains(response, "Mark Processing")
-        self.assertContains(response, "Complete Payout")
-        self.assertContains(response, "Reject Payout")
+        self.assertContains(response, "Start Processing")
+        self.assertContains(response, "Complete Refund")
+        self.assertContains(response, "Decline Refund")
 
-        # Historical table displays COMPLETED and REJECTED, excluded from active queue
+        # Historical table lives under History & Activity as Past Refund Requests
+        self.assertIn("Past Refund Requests", html)
+        self.assertNotIn("Historical Payouts", html)
+        self.assertIn('id="financePayoutHistoryContainer"', html)
         self.assertIn("0xcompletedref999", html)
         self.assertIn("$15.00", html)
         self.assertIn("$18.00", html)
@@ -620,6 +874,17 @@ class TeacherPayoutReviewQueueTests(RoleTestCase):
         self.assertIn(f'data-history-payout-id="{rejected_payout.id}"', html)
         self.assertNotIn(f'data-payout-id="{completed_payout.id}"', html)
         self.assertNotIn(f'data-payout-id="{rejected_payout.id}"', html)
+        history_split = html.split('id="financeHistoryPane"', 1)[1]
+        self.assertIn("Past Refund Requests (2)", history_split)
+        self.assertRegex(
+            history_split,
+            r"<details(?![^>]*\bopen\b)[^>]*>\s*<summary>Past Refund Requests \(2\)</summary>",
+        )
+        self.assertLess(
+            history_split.index("Activity History"),
+            history_split.index("Past Refund Requests (2)"),
+        )
+        self.assertIn(f'data-history-payout-id="{completed_payout.id}"', history_split)
 
         # Unconfirmed and other-tenant payouts must be absent
         self.assertNotIn("0xEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE", html)
@@ -638,10 +903,11 @@ class TeacherPayoutReviewQueueTests(RoleTestCase):
         data = response.json()
         self.assertTrue(data["success"])
         self.assertEqual(data["payout_status"], Payout.Status.PROCESSING)
+        self.assertEqual(data["needs_action_count"], 1)
         self.assertIn("payouts_html", data)
         self.assertIn("overview_html", data)
         self.assertIn("ledger_html", data)
-        self.assertIn("Complete Payout", data["payouts_html"])
+        self.assertIn("Complete Refund", data["payouts_html"])
 
         payout.refresh_from_db()
         self.assertEqual(payout.status, Payout.Status.PROCESSING)
@@ -678,10 +944,16 @@ class TeacherPayoutReviewQueueTests(RoleTestCase):
         data = response.json()
         self.assertTrue(data["success"])
         self.assertEqual(data["payout_status"], Payout.Status.COMPLETED)
+        self.assertEqual(data["needs_action_count"], 0)
         self.assertNotIn(f'data-payout-id="{payout.id}"', data["payouts_html"])
-        self.assertIn(f'data-history-payout-id="{payout.id}"', data["payouts_html"])
-        self.assertIn(txhash, data["payouts_html"])
+        self.assertNotIn(f'data-history-payout-id="{payout.id}"', data["payouts_html"])
+        self.assertIn("payout_history_html", data)
+        self.assertIn(
+            f'data-history-payout-id="{payout.id}"', data["payout_history_html"]
+        )
+        self.assertIn(txhash, data["payout_history_html"])
         self.assertIn(txhash, data["ledger_html"])
+        self.assertIn("Refund Sent", data["ledger_html"])
 
         payout.refresh_from_db()
         self.assertEqual(payout.status, Payout.Status.COMPLETED)
@@ -775,8 +1047,13 @@ class TeacherPayoutReviewQueueTests(RoleTestCase):
         data = valid_resp.json()
         self.assertTrue(data["success"])
         self.assertEqual(data["payout_status"], Payout.Status.REJECTED)
+        self.assertEqual(data["needs_action_count"], 0)
         self.assertNotIn(f'data-payout-id="{payout.id}"', data["payouts_html"])
-        self.assertIn(f'data-history-payout-id="{payout.id}"', data["payouts_html"])
+        self.assertNotIn(f'data-history-payout-id="{payout.id}"', data["payouts_html"])
+        self.assertIn("payout_history_html", data)
+        self.assertIn(
+            f'data-history-payout-id="{payout.id}"', data["payout_history_html"]
+        )
 
         payout.refresh_from_db()
         self.assertEqual(payout.status, Payout.Status.REJECTED)
@@ -956,7 +1233,8 @@ class TeacherDisputeReviewQueueTests(RoleTestCase):
         self.assertEqual(response.status_code, 200)
         html = response.content.decode("utf-8")
 
-        self.assertIn("Dispute Review Queue", html)
+        self.assertIn("Lesson Disputes", html)
+        self.assertNotIn("Dispute Review Queue", html)
         self.assertIn(f'data-dispute-booking-id="{active_dispute.id}"', html)
         self.assertIn("Alice Disputer", html)
         self.assertIn("$32.50", html)
@@ -1113,7 +1391,11 @@ class TeacherLedgerCsvExportTests(RoleTestCase):
         self.assertEqual(student_resp.status_code, 403)
 
         finance_resp = self.teacher_client.get(reverse("payments:teacher_finance"))
-        self.assertContains(finance_resp, "Export Ledger CSV")
+        self.assertNotContains(finance_resp, 'id="exportLedgerCsvBtn"')
+        self.assertNotContains(finance_resp, "Export Ledger CSV")
+        self.assertContains(finance_resp, 'id="openManualTopupBtn"')
+        self.assertContains(finance_resp, 'id="historyExportLedgerCsvBtn"')
+        self.assertContains(finance_resp, "Export CSV")
         self.assertContains(finance_resp, f'href="{export_url}"')
 
     def test_csv_export_includes_tenant_ledger_entries_and_sanitizes_formula_injection(
@@ -1246,7 +1528,8 @@ class TeacherReceivingAddressViewTests(RoleTestCase):
         self.assertEqual(response.status_code, 200)
         html = response.content.decode("utf-8")
 
-        self.assertIn("Receiving Address &amp; Payout Destination", html)
+        self.assertIn("Deposit Wallet Address", html)
+        self.assertNotIn("Receiving Address &amp; Payout Destination", html)
         self.assertIn("BNB Smart Chain (BEP-20)", html)
         self.assertIn(self.ADDR_1, html)
         self.assertIn(self.ADDR_2, html)
@@ -1255,6 +1538,47 @@ class TeacherReceivingAddressViewTests(RoleTestCase):
         self.assertIn('id="receivingAddressPassword"', html)
         self.assertIn('id="pendingReceivingAddressBanner"', html)
         self.assertIn(f'data-address-activates-at="{pending_at.isoformat()}"', html)
+        settings_split = html.split('id="financeSettingsPane"', 1)[1].split(
+            '<div class="modal fade"', 1
+        )[0]
+        self.assertIn("finance-settings-section", settings_split)
+        self.assertEqual(settings_split.count("BNB Smart Chain (BEP-20)"), 1)
+        self.assertNotIn("bg-secondary-subtle text-dark", settings_split)
+        self.assertIn('id="changeReceivingAddressBtn"', settings_split)
+        self.assertIn("Change Address", settings_split)
+        self.assertIn("New BEP-20 Wallet Address", settings_split)
+        self.assertNotIn("col-lg-6", settings_split)
+        self.assertNotIn("col-lg-4", settings_split)
+        self.assertNotIn("col-lg-2", settings_split)
+        self.assertRegex(
+            settings_split,
+            r'<div(?=[^>]*\bid="receivingAddressFormContainer")(?=[^>]*\bclass="[^"]*\bd-none\b[^"]*")',
+        )
+        self.assertNotRegex(
+            settings_split,
+            r'<button(?=[^>]*\bid="cancelChangeAddressBtn")(?=[^>]*\bclass="[^"]*\bd-none\b[^"]*")',
+        )
+        self.assertRegex(settings_split, r"<details(?![^>]*\bopen\b)[^>]*>")
+        self.assertIn("<summary>Technical details</summary>", settings_split)
+        self.assertIn("EIP-55", settings_split)
+
+    def test_finance_tab_shows_open_deposit_address_form_when_unconfigured(self):
+        response = self.teacher_client.get(reverse("payments:teacher_finance"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+        settings_split = html.split('id="financeSettingsPane"', 1)[1].split(
+            '<div class="modal fade"', 1
+        )[0]
+        self.assertIn('id="activeReceivingAddressEmptyState"', settings_split)
+        self.assertNotIn('id="changeReceivingAddressBtn"', settings_split)
+        self.assertNotRegex(
+            settings_split,
+            r'<div(?=[^>]*\bid="receivingAddressFormContainer")(?=[^>]*\bclass="[^"]*\bd-none\b[^"]*")',
+        )
+        self.assertRegex(
+            settings_split,
+            r'<button(?=[^>]*\bid="cancelChangeAddressBtn")(?=[^>]*\bclass="[^"]*\bd-none\b[^"]*")',
+        )
 
     def test_incorrect_password_returns_403_without_altering_database(self):
         PaymentAddress.objects.create(

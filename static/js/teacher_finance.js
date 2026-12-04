@@ -48,6 +48,30 @@
         errorAlertEl.classList.remove('d-none');
     }
 
+    function setReceivingAddressFormExpanded(elements, expanded, options) {
+        if (elements.receivingAddressFormContainer) {
+            elements.receivingAddressFormContainer.classList.toggle('d-none', !expanded);
+        }
+        const changeBtn = (options && options.triggerBtn) || (
+            elements.financeReceivingAddressContainer
+            && typeof elements.financeReceivingAddressContainer.querySelector === 'function'
+                ? elements.financeReceivingAddressContainer.querySelector('.btn-change-receiving-address')
+                : null
+        );
+        if (changeBtn && typeof changeBtn.setAttribute === 'function') {
+            changeBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        }
+        clearErrorAlert(elements.receivingAddressErrorAlert);
+        if (expanded) {
+            if (elements.receivingAddressInput && typeof elements.receivingAddressInput.focus === 'function') {
+                elements.receivingAddressInput.focus();
+            }
+        } else if (options && options.clearInputs) {
+            if (elements.receivingAddressInput) elements.receivingAddressInput.value = '';
+            if (elements.receivingAddressPassword) elements.receivingAddressPassword.value = '';
+        }
+    }
+
     function setFormValues(elements, values) {
         if (elements.manualTopupStudent) elements.manualTopupStudent.value = String(values.studentId || '');
         if (elements.manualTopupAmount) elements.manualTopupAmount.value = String(values.amount || '');
@@ -67,18 +91,39 @@
         setFormValues(elements, claimData || {});
     }
 
-    function toggleModal(modalEl, action) {
+    function callBootstrapMethod(el, componentName, methodName) {
         if (
-            modalEl
+            el
             && typeof window !== 'undefined'
             && window.bootstrap
-            && window.bootstrap.Modal
+            && window.bootstrap[componentName]
+            && typeof window.bootstrap[componentName].getOrCreateInstance === 'function'
         ) {
-            const modalInstance = window.bootstrap.Modal.getOrCreateInstance(modalEl);
-            if (typeof modalInstance[action] === 'function') {
-                modalInstance[action]();
+            const instance = window.bootstrap[componentName].getOrCreateInstance(el);
+            if (instance && typeof instance[methodName] === 'function') {
+                instance[methodName]();
             }
         }
+    }
+
+    function toggleModal(modalEl, action) {
+        callBootstrapMethod(modalEl, 'Modal', action);
+    }
+
+    function activateTab(tabEl) {
+        callBootstrapMethod(tabEl, 'Tab', 'show');
+    }
+
+    function setNotificationToastSuppression(documentRef, eventType, options) {
+        if (
+            !documentRef
+            || typeof documentRef.dispatchEvent !== 'function'
+            || typeof CustomEvent !== 'function'
+        ) {
+            return;
+        }
+        const detail = Object.assign({ eventType: eventType }, options || {});
+        documentRef.dispatchEvent(new CustomEvent('tutor:suppress-notification-toast', { detail: detail }));
     }
 
     function showFinanceToast(message, containerEl, doc, options) {
@@ -216,6 +261,42 @@
         );
     }
 
+    function resolveNeedsActionCount(elements, data) {
+        if (
+            data
+            && typeof data.needs_action_count === 'number'
+            && Number.isFinite(data.needs_action_count)
+        ) {
+            return Math.max(0, data.needs_action_count);
+        }
+        if (
+            elements.financeOverviewContainer
+            && typeof elements.financeOverviewContainer.querySelector === 'function'
+        ) {
+            const countEl = elements.financeOverviewContainer.querySelector(
+                '[data-needs-action-count]'
+            );
+            const rawCount = countEl && countEl.dataset ? countEl.dataset.needsActionCount : '';
+            if (/^\d+$/.test(String(rawCount).trim())) {
+                return parseInt(rawCount, 10);
+            }
+        }
+        return null;
+    }
+
+    function syncNeedsActionState(elements, data) {
+        const count = resolveNeedsActionCount(elements, data);
+        if (count === null) return;
+
+        if (elements.financeNeedsActionBadge) {
+            elements.financeNeedsActionBadge.textContent = String(count);
+            elements.financeNeedsActionBadge.classList.toggle('d-none', count <= 0);
+        }
+        if (elements.financeNeedsActionEmptyState) {
+            elements.financeNeedsActionEmptyState.classList.toggle('d-none', count > 0);
+        }
+    }
+
     function applyFinanceHtmlUpdates(elements, data) {
         if (!data) return;
         if (elements.financeOverviewContainer && typeof data.overview_html === 'string') {
@@ -229,6 +310,12 @@
         }
         if (elements.financePayoutsContainer && typeof data.payouts_html === 'string') {
             elements.financePayoutsContainer.innerHTML = data.payouts_html;
+        }
+        if (
+            elements.financePayoutHistoryContainer
+            && typeof data.payout_history_html === 'string'
+        ) {
+            elements.financePayoutHistoryContainer.innerHTML = data.payout_history_html;
         }
         if (elements.financeDisputesContainer && typeof data.disputes_html === 'string') {
             elements.financeDisputesContainer.innerHTML = data.disputes_html;
@@ -244,6 +331,7 @@
             elements.financeReceivingAddressContainer.innerHTML = data.receiving_address_html;
             updateAddressCountdowns(elements.financeReceivingAddressContainer);
         }
+        syncNeedsActionState(elements, data);
     }
 
     async function postFinanceRequest(url, documentRef, body) {
@@ -323,6 +411,9 @@
                 );
             } catch (_) {
                 showErrorAlert(errorAlert, 'Network error. Please try again.');
+                if (typeof onError === 'function') {
+                    onError(null);
+                }
             } finally {
                 if (submitBtn) {
                     submitBtn.disabled = false;
@@ -349,7 +440,7 @@
             const studentName = triggerBtn.dataset.studentName || 'Student';
             const amount = triggerBtn.dataset.amount || '0.00';
             const payoutId = triggerBtn.dataset.payoutId || '';
-            summaryEl.textContent = `${verb} payout #${payoutId} ($${amount}) for ${studentName}.`;
+            summaryEl.textContent = `${verb} refund request #${payoutId} ($${amount}) for ${studentName}.`;
         }
         if (inputEl) {
             inputEl.value = '';
@@ -391,12 +482,12 @@
         elements.manualCryptoCreditForm.action = triggerBtn.dataset.actionUrl || '';
         if (elements.manualCryptoCreditModalLabel) {
             elements.manualCryptoCreditModalLabel.textContent = isOverride
-                ? 'Manual Override & Credit (RPC Pending)'
-                : 'Manual USD Credit (Wrong Token)';
+                ? 'Approve Deposit Manually'
+                : 'Manual USD Credit';
         }
         if (elements.manualCryptoCreditSummary) {
             elements.manualCryptoCreditSummary.textContent = isOverride
-                ? `Override on-chain verification and credit deposit #${paymentId} (${studentName}).`
+                ? `Approve deposit #${paymentId} (${studentName}) manually after verifying the transfer on BscScan.`
                 : `Enter agreed USD value for ${tokenSymbol} deposit #${paymentId} (${studentName}).`;
         }
         if (elements.manualCryptoCreditWarning) {
@@ -417,7 +508,7 @@
         }
         if (elements.manualCryptoCreditNotesLabel) {
             elements.manualCryptoCreditNotesLabel.textContent = isOverride
-                ? 'RPC-Bypass Justification'
+                ? 'Verification Notes'
                 : 'Audit Notes';
         }
         clearErrorAlert(elements.manualCryptoCreditErrorAlert);
@@ -492,6 +583,7 @@
             },
             elements
         );
+        activateTab(elements.financeNeedsActionTab);
         toggleModal(elements.manualTopupModal, 'show');
     }
 
@@ -530,9 +622,13 @@
             resolveDisputeErrorAlert: documentRef.getElementById('resolveDisputeErrorAlert'),
             resolveDisputeSubmitBtn: documentRef.getElementById('resolveDisputeSubmitBtn'),
             financeOverviewContainer: documentRef.getElementById('financeOverviewContainer'),
+            financeNeedsActionTab: documentRef.getElementById('financeNeedsActionTab'),
+            financeNeedsActionBadge: documentRef.getElementById('financeNeedsActionBadge'),
+            financeNeedsActionEmptyState: documentRef.getElementById('financeNeedsActionEmptyState'),
             financeCryptoReviewContainer: documentRef.getElementById('financeCryptoReviewContainer'),
             financeClaimsContainer: documentRef.getElementById('financeClaimsContainer'),
             financePayoutsContainer: documentRef.getElementById('financePayoutsContainer'),
+            financePayoutHistoryContainer: documentRef.getElementById('financePayoutHistoryContainer'),
             financeDisputesContainer: documentRef.getElementById('financeDisputesContainer'),
             financeLedgerContainer: documentRef.getElementById('financeLedgerContainer'),
             financeReceivingAddressContainer: documentRef.getElementById('financeReceivingAddressContainer'),
@@ -560,11 +656,13 @@
             rejectCryptoReason: documentRef.getElementById('rejectCryptoReason'),
             rejectCryptoErrorAlert: documentRef.getElementById('rejectCryptoErrorAlert'),
             rejectCryptoSubmitBtn: documentRef.getElementById('rejectCryptoSubmitBtn'),
+            receivingAddressFormContainer: documentRef.getElementById('receivingAddressFormContainer'),
             receivingAddressForm: documentRef.getElementById('receivingAddressForm'),
             receivingAddressInput: documentRef.getElementById('receivingAddressInput'),
             receivingAddressPassword: documentRef.getElementById('receivingAddressPassword'),
             receivingAddressErrorAlert: documentRef.getElementById('receivingAddressErrorAlert'),
             receivingAddressSubmitBtn: documentRef.getElementById('receivingAddressSubmitBtn'),
+            cancelChangeAddressBtn: documentRef.getElementById('cancelChangeAddressBtn'),
             notificationToastContainer: documentRef.getElementById('notificationToastContainer'),
         };
 
@@ -626,8 +724,8 @@
                     await handleDirectFinanceAction(processingBtn, {
                         elements: elements,
                         documentRef: documentRef,
-                        defaultSuccessMessage: 'Payout marked as processing.',
-                        fallbackError: 'Unable to mark payout as processing.',
+                        defaultSuccessMessage: 'Refund request marked as processing.',
+                        fallbackError: 'Unable to mark refund request as processing.',
                     });
                     return;
                 }
@@ -655,7 +753,7 @@
                         inputEl: elements.rejectPayoutReason,
                         errorAlert: elements.rejectPayoutErrorAlert,
                         modal: elements.rejectPayoutModal,
-                        verb: 'Reject',
+                        verb: 'Decline',
                     });
                 }
             });
@@ -671,8 +769,8 @@
                     await handleDirectFinanceAction(approveBtn, {
                         elements: elements,
                         documentRef: documentRef,
-                        defaultSuccessMessage: 'Crypto deposit approved and credited.',
-                        fallbackError: 'Unable to approve crypto deposit.',
+                        defaultSuccessMessage: 'Deposit approved and credited.',
+                        fallbackError: 'Unable to approve deposit.',
                     });
                     return;
                 }
@@ -682,8 +780,8 @@
                     await handleDirectFinanceAction(reverifyBtn, {
                         elements: elements,
                         documentRef: documentRef,
-                        defaultSuccessMessage: 'Deposit re-verified on-chain.',
-                        fallbackError: 'Unable to complete on-chain re-verification.',
+                        defaultSuccessMessage: 'Deposit network check completed.',
+                        fallbackError: 'Unable to complete network check.',
                     });
                     return;
                 }
@@ -699,7 +797,7 @@
                         inputEl: elements.assignCryptoStudent,
                         errorAlert: elements.assignCryptoErrorAlert,
                         modal: elements.assignCryptoModal,
-                        summaryText: `Assign an active student to unasserted deposit #${paymentId} ($${amount}) and credit their wallet.`,
+                        summaryText: `Assign an active student to unclaimed deposit #${paymentId} ($${amount}) and credit their wallet.`,
                     });
                     return;
                 }
@@ -727,7 +825,7 @@
                         inputEl: elements.rejectCryptoReason,
                         errorAlert: elements.rejectCryptoErrorAlert,
                         modal: elements.rejectCryptoModal,
-                        summaryText: `Permanently reject crypto deposit #${paymentId} (${studentName}).`,
+                        summaryText: `Permanently reject deposit #${paymentId} (${studentName}).`,
                     });
                 }
             });
@@ -810,9 +908,9 @@
             modal: elements.completePayoutModal,
             errorAlert: elements.completePayoutErrorAlert,
             submitBtn: elements.completePayoutSubmitBtn,
-            defaultLabel: 'Confirm & Complete Payout',
-            fallbackError: 'Unable to complete payout. Please check the transaction hash.',
-            defaultSuccessMessage: 'Payout completed successfully.',
+            defaultLabel: 'Confirm & Complete Refund',
+            fallbackError: 'Unable to complete refund. Please check the payment reference.',
+            defaultSuccessMessage: 'Refund completed successfully.',
             elements: elements,
             documentRef: documentRef,
             onSuccess: function () {
@@ -825,9 +923,9 @@
             modal: elements.rejectPayoutModal,
             errorAlert: elements.rejectPayoutErrorAlert,
             submitBtn: elements.rejectPayoutSubmitBtn,
-            defaultLabel: 'Reject & Release Funds',
-            fallbackError: 'Unable to reject payout. Please provide a rejection reason.',
-            defaultSuccessMessage: 'Payout rejected and funds released.',
+            defaultLabel: 'Decline & Return Funds',
+            fallbackError: 'Unable to decline refund. Please provide a reason.',
+            defaultSuccessMessage: 'Refund declined and funds returned.',
             elements: elements,
             documentRef: documentRef,
             onSuccess: function () {
@@ -845,7 +943,38 @@
             defaultSuccessMessage: 'Dispute resolved successfully.',
             elements: elements,
             documentRef: documentRef,
+            beforeSubmit: function () {
+                setNotificationToastSuppression(documentRef, 'dispute_resolved', {
+                    durationMs: 10000,
+                });
+            },
+            onSuccess: function () {
+                setNotificationToastSuppression(documentRef, 'dispute_resolved', {
+                    durationMs: 5000,
+                });
+            },
+            onError: function () {
+                setNotificationToastSuppression(documentRef, 'dispute_resolved', {
+                    active: false,
+                });
+            },
         });
+
+        if (elements.financeReceivingAddressContainer) {
+            elements.financeReceivingAddressContainer.addEventListener('click', function (e) {
+                const changeBtn = e.target && typeof e.target.closest === 'function'
+                    ? e.target.closest('.btn-change-receiving-address')
+                    : null;
+                if (!changeBtn) return;
+                setReceivingAddressFormExpanded(elements, true, { triggerBtn: changeBtn });
+            });
+        }
+
+        if (elements.cancelChangeAddressBtn) {
+            elements.cancelChangeAddressBtn.addEventListener('click', function () {
+                setReceivingAddressFormExpanded(elements, false, { clearInputs: true });
+            });
+        }
 
         bindFinanceFormSubmit({
             form: elements.receivingAddressForm,
@@ -853,13 +982,24 @@
             errorAlert: elements.receivingAddressErrorAlert,
             submitBtn: elements.receivingAddressSubmitBtn,
             defaultLabel: 'Save Address',
-            fallbackError: 'Unable to update receiving address. Please check your inputs.',
-            defaultSuccessMessage: 'Receiving address updated.',
+            fallbackError: 'Unable to update deposit wallet address. Please check your inputs.',
+            defaultSuccessMessage: 'Deposit wallet address updated.',
             elements: elements,
             documentRef: documentRef,
             onSuccess: function () {
                 if (elements.receivingAddressInput) elements.receivingAddressInput.value = '';
                 if (elements.receivingAddressPassword) elements.receivingAddressPassword.value = '';
+                const hasActiveAddress = Boolean(
+                    elements.financeReceivingAddressContainer
+                    && typeof elements.financeReceivingAddressContainer.querySelector === 'function'
+                    && elements.financeReceivingAddressContainer.querySelector('#activeReceivingAddressCard')
+                );
+                if (hasActiveAddress) {
+                    if (elements.cancelChangeAddressBtn) {
+                        elements.cancelChangeAddressBtn.classList.remove('d-none');
+                    }
+                    setReceivingAddressFormExpanded(elements, false);
+                }
             },
             onError: function () {
                 if (elements.receivingAddressPassword) elements.receivingAddressPassword.value = '';
@@ -905,7 +1045,7 @@
             submitBtn: elements.rejectCryptoSubmitBtn,
             defaultLabel: 'Reject Deposit',
             fallbackError: 'Unable to reject deposit. Please provide a rejection reason.',
-            defaultSuccessMessage: 'Crypto deposit rejected.',
+            defaultSuccessMessage: 'Deposit rejected.',
             elements: elements,
             documentRef: documentRef,
             onSuccess: function () {

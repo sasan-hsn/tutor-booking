@@ -3110,6 +3110,10 @@ h1, h2, h3, h4, h5, h6,
     border-color: var(--primary-blue-hover);
 }
 
+.finance-settings-section {
+    max-width: 720px;
+}
+
 .finance-address-card {
     background-color: var(--bg-card);
     border: 1px solid var(--border-soft);
@@ -3642,5 +3646,12 @@ details.technical-disclosure > summary:focus-visible {
     border-radius: 8px;
     font-size: 0.8125rem;
     color: var(--text-muted);
+}
+
+details.finance-history-disclosure > summary {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-main);
+    font-variant-numeric: tabular-nums;
 }
 

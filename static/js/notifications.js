@@ -437,7 +437,25 @@
         let recentTopupNotificationAt = 0;
         let recentWalletCreditToast = null;
         const toastedNotificationIds = new Set();
+        const suppressedToastUntilByEvent = new Map();
         const TOPUP_TOAST_DEDUP_WINDOW_MS = 5000;
+
+        function handleSuppressToastEvent(event) {
+            const detail = event && event.detail;
+            if (!detail || !detail.eventType) return;
+            if (detail.active === false) {
+                suppressedToastUntilByEvent.delete(detail.eventType);
+                return;
+            }
+            const durationMs = typeof detail.durationMs === 'number' && detail.durationMs > 0
+                ? detail.durationMs
+                : TOPUP_TOAST_DEDUP_WINDOW_MS;
+            suppressedToastUntilByEvent.set(detail.eventType, Date.now() + durationMs);
+        }
+
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            document.addEventListener('tutor:suppress-notification-toast', handleSuppressToastEvent);
+        }
 
         function dismissToastElement(toastEl) {
             if (!toastEl) return;
@@ -513,7 +531,11 @@
                                     recentWalletCreditToast = null;
                                 }
                             }
-                            if (!alreadyToasted) {
+                            const suppressUntil = data.event_type
+                                ? (suppressedToastUntilByEvent.get(data.event_type) || 0)
+                                : 0;
+                            const isSuppressedByPageAction = suppressUntil > Date.now();
+                            if (!alreadyToasted && !isSuppressedByPageAction) {
                                 if (typeof data.id !== 'undefined' && data.id !== null) {
                                     toastedNotificationIds.add(data.id);
                                 }
@@ -584,6 +606,9 @@
             },
             disconnect: function () {
                 isExplicitlyClosed = true;
+                if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+                    document.removeEventListener('tutor:suppress-notification-toast', handleSuppressToastEvent);
+                }
                 if (reconnectTimer) {
                     clearTimeout(reconnectTimer);
                     reconnectTimer = null;
