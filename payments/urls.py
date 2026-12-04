@@ -8,6 +8,11 @@ urlpatterns = [
     path("", views.teacher_finance_dashboard, name="teacher_finance"),
     path("manual-topup/", views.manual_topup, name="manual_topup"),
     path(
+        "claims/<int:order_id>/decline/",
+        views.claim_decline,
+        name="claim_decline",
+    ),
+    path(
         "payouts/<int:payout_id>/processing/",
         views.payout_mark_processing,
         name="payout_mark_processing",

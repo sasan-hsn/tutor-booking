@@ -264,6 +264,7 @@
                 && !orderData.is_late_order
                 && orderData.order_status !== 'EXPIRED'
                 && orderData.order_status !== 'CANCELLED'
+                && orderData.order_status !== 'REJECTED'
                 && orderData.payment_status !== 'COMPLETED'
             );
         }
@@ -1271,10 +1272,17 @@
                         return;
                     }
                 }
+                if (result.status === 429) {
+                    const rateLimitMsg = (result.data && result.data.error)
+                        ? result.data.error
+                        : 'Too many declined manual claims. Please wait before submitting another manual claim or use automated TXID verification.';
+                    setAlert(elements.errorAlert, rateLimitMsg, 'alert-warning');
+                    return;
+                }
                 const errorMsg = (result.data && result.data.error)
                     ? result.data.error
                     : 'Unable to submit your payment claim. Please try again.';
-                setAlert(elements.errorAlert, errorMsg);
+                setAlert(elements.errorAlert, errorMsg, 'alert-danger');
                 return;
             }
 
@@ -1654,6 +1662,30 @@
                 const matchedCurrent = eventMatchesOrder(detail, state.currentOrder);
                 const matchedActive = eventMatchesOrder(detail, state.activePendingOrder);
                 if (!matchedCurrent && !matchedActive) return;
+
+                if (detail.order_status === 'REJECTED') {
+                    stopPolling();
+                    if (matchedActive) {
+                        syncActiveOrderSection(null);
+                    }
+                    if (matchedCurrent) {
+                        resetModalToAmountStep();
+                        const hasActiveAddress = modalEl.dataset.hasActiveAddress === 'true';
+                        if (elements.amountInput) {
+                            elements.amountInput.disabled = !hasActiveAddress;
+                        }
+                        if (elements.initiateBtn) {
+                            elements.initiateBtn.disabled = !hasActiveAddress;
+                        }
+                        const declineMsg =
+                            detail.message
+                            || (detail.reason
+                                ? `Your payment claim was declined: ${detail.reason}`
+                                : 'Your payment claim was declined. You may start a new top-up order.');
+                        setAlert(elements.errorAlert, declineMsg, 'alert-danger');
+                    }
+                    return;
+                }
 
                 if (detail.status && detail.status !== 'PENDING_VERIFICATION') {
                     stopPolling();

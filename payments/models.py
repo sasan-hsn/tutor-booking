@@ -74,6 +74,7 @@ class Order(models.Model):
         COMPLETED = "COMPLETED", "Completed"
         EXPIRED = "EXPIRED", "Expired"
         CANCELLED = "CANCELLED", "Cancelled"
+        REJECTED = "REJECTED", "Rejected"
 
     tenant = models.ForeignKey(
         "accounts.Tenant",
@@ -103,6 +104,17 @@ class Order(models.Model):
     claimed_txhash = models.CharField(max_length=128, blank=True)
     claimed_paid_at = models.DateTimeField(null=True, blank=True)
     txid_attempt_count = models.PositiveIntegerField(default=0)
+
+    # Claim decline audit fields
+    claim_declined_at = models.DateTimeField(null=True, blank=True)
+    claim_declined_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="declined_order_claims",
+    )
+    claim_decline_reason = models.CharField(max_length=200, blank=True, default="")
 
     def clean(self):
         super().clean()

@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import io
 import logging
+import math
 import re
 import secrets
 import uuid
@@ -24,11 +25,13 @@ from booking.models import Booking
 from notifications.models import Notification
 from notifications.services import (
     create_and_send_notification,
+    mark_order_notifications_as_read,
     mark_payment_notifications_as_read,
     schedule_user_ws_event,
 )
 from payments.eip55 import validate_bep20_address
 from payments.exceptions import (
+    ClaimRateLimitError,
     PayoutConflictError,
     PayoutInsufficientBalanceError,
     TopupOrderConflictError,
@@ -384,6 +387,59 @@ def _lock_owned_pending_order(
     return locked_order
 
 
+def _enforce_manual_claim_rate_limit(
+    *,
+    tenant: "Tenant",
+    student: "User",
+    now: datetime,
+) -> None:
+    """
+    Enforce a per-(tenant, student) sliding-window cap and cooldown on manual
+    Payment Claims after repeated declined claims (default: 2+ declines -> 30m
+    cooldown; 3 declines in 24h -> block for remainder of 24h window).
+    """
+    window_hours = int(getattr(settings, "CLAIM_DECLINE_WINDOW_HOURS", 24))
+    max_per_window = int(getattr(settings, "CLAIM_DECLINE_MAX_PER_WINDOW", 3))
+    cooldown_threshold = int(getattr(settings, "CLAIM_DECLINE_COOLDOWN_THRESHOLD", 2))
+    cooldown_minutes = int(getattr(settings, "CLAIM_DECLINE_COOLDOWN_MINUTES", 30))
+
+    window_cutoff = now - timedelta(hours=window_hours)
+    recent_declined_ats = list(
+        Order.objects.filter(
+            tenant=tenant,
+            student=student,
+            status=Order.Status.REJECTED,
+            claim_declined_at__gte=window_cutoff,
+        )
+        .order_by("-claim_declined_at")
+        .values_list("claim_declined_at", flat=True)
+    )
+    if not recent_declined_ats:
+        return
+
+    if len(recent_declined_ats) >= max_per_window:
+        oldest_in_window = recent_declined_ats[max_per_window - 1]
+        reset_at = oldest_in_window + timedelta(hours=window_hours)
+        retry_after = max(1, int((reset_at - now).total_seconds()))
+        raise ClaimRateLimitError(
+            "You have reached the 24-hour limit for manual payment claims after multiple declined submissions. "
+            "Please wait before submitting another manual claim or use automated TXID verification.",
+            retry_after_seconds=retry_after,
+        )
+
+    if len(recent_declined_ats) >= cooldown_threshold and cooldown_minutes > 0:
+        cooldown_until = recent_declined_ats[0] + timedelta(minutes=cooldown_minutes)
+        if now < cooldown_until:
+            retry_after = max(1, int((cooldown_until - now).total_seconds()))
+            remaining_minutes = max(1, math.ceil(retry_after / 60))
+            unit = "minute" if remaining_minutes == 1 else "minutes"
+            raise ClaimRateLimitError(
+                f"Please wait {remaining_minutes} {unit} before submitting another manual payment claim, "
+                "or use automated TXID verification.",
+                retry_after_seconds=retry_after,
+            )
+
+
 def submit_topup_claim(
     *,
     tenant: "Tenant",
@@ -420,6 +476,12 @@ def submit_topup_claim(
             raise TopupOrderConflictError(
                 "This top-up order has expired. Please start a new top-up."
             )
+
+        _enforce_manual_claim_rate_limit(
+            tenant=tenant,
+            student=student,
+            now=now,
+        )
 
         effective_paid_at = paid_at if paid_at is not None else now
         locked_order.claimed_at = now
@@ -499,6 +561,156 @@ def cancel_pending_topup_order(
             locked_order.id,
             tenant.id,
             student.id,
+        )
+        return locked_order
+
+
+def schedule_topup_claim_declined_notification(
+    *,
+    order: Order,
+    reason: str,
+) -> None:
+    """
+    Auto-mark the teacher's unread TOPUP_CLAIM_SUBMITTED notification for `order`
+    as read, create a deduplicated student TOPUP_REJECTED notification, emit a
+    live topup_status_updated (order_status=REJECTED) WS event, and enqueue the
+    declined-claim email on transaction commit.
+    """
+    teacher_profile = getattr(order.tenant, "teacher_profile", None)
+    teacher_user = getattr(teacher_profile, "user", None) if teacher_profile else None
+    if teacher_user is not None:
+        mark_order_notifications_as_read(
+            recipient=teacher_user,
+            order_id=order.id,
+            event_types=[Notification.EventType.TOPUP_CLAIM_SUBMITTED],
+        )
+
+    clean_reason = (reason or order.claim_decline_reason or "").strip()
+    dedup_key = f"claim_declined:{order.id}"
+    reason_suffix = f" Reason: {clean_reason}" if clean_reason else ""
+    ws_message = (
+        f"Your payment claim for Order #{order.id} was declined: {clean_reason}"
+        if clean_reason
+        else f"Your payment claim for Order #{order.id} was declined."
+    )
+
+    _create_dedup_notification(
+        recipient=order.student,
+        event_type=Notification.EventType.TOPUP_REJECTED,
+        level=Notification.Level.WARNING,
+        title="Payment Claim Declined",
+        message=(
+            f"Your ${order.amount:.2f} {order.currency} payment claim for "
+            f"Order #{order.id} was declined.{reason_suffix}"
+        ),
+        action_url=reverse("wallet:student_wallet"),
+        dedup_key=dedup_key,
+        metadata={
+            "order_id": order.id,
+            "claimed_txhash": order.claimed_txhash or "",
+            "reason": clean_reason,
+        },
+    )
+
+    schedule_user_ws_event(
+        user_id=order.student_id,
+        label="top-up claim declined update",
+        payload={
+            "type": "topup_status_updated",
+            "payment_id": None,
+            "order_id": order.id,
+            "tenant_id": order.tenant_id,
+            "txhash": order.claimed_txhash or "",
+            "order_status": Order.Status.REJECTED,
+            "status": Order.Status.REJECTED,
+            "reason": clean_reason,
+            "message": ws_message,
+        },
+    )
+
+    import payments.tasks as payment_tasks
+
+    transaction.on_commit(
+        lambda oid=order.id: payment_tasks.safe_send_topup_claim_declined_email(oid)
+    )
+
+
+def decline_topup_claim(
+    *,
+    tenant: "Tenant",
+    order: Order,
+    reason: str,
+    admin_user: "User",
+) -> Order:
+    """
+    Formally decline a student's manual Payment Claim on a PENDING Order with a
+    mandatory reason (<= 200 chars), transitioning the Order to terminal REJECTED
+    under Order.objects.select_for_update() while preserving claimed_* audit fields.
+    """
+    clean_reason = (reason or "").strip()
+    if not clean_reason:
+        raise ValidationError(
+            "Please provide a reason for declining this payment claim."
+        )
+    if len(clean_reason) > 200:
+        raise ValidationError("Decline reason must be 200 characters or fewer.")
+
+    with transaction.atomic():
+        locked_order = (
+            Order.objects.select_for_update()
+            .select_related("student", "tenant__teacher_profile__user")
+            .get(pk=order.pk)
+        )
+
+        if locked_order.tenant_id != tenant.id:
+            raise PermissionDenied(
+                "This top-up order does not belong to this workspace."
+            )
+        if locked_order.status != Order.Status.PENDING:
+            raise TopupOrderConflictError("Only pending top-up claims can be declined.")
+        if locked_order.claimed_at is None:
+            raise TopupOrderConflictError(
+                "This top-up order does not have a submitted payment claim."
+            )
+        if Payment.objects.filter(
+            order=locked_order,
+            status__in=ACTIVE_ORDER_LOCKING_PAYMENT_STATUSES,
+        ).exists():
+            raise TopupOrderConflictError(
+                "An active or completed payment is already linked to this order."
+            )
+
+        now = timezone.now()
+        locked_order.status = Order.Status.REJECTED
+        locked_order.claim_declined_at = now
+        locked_order.claim_declined_by = admin_user
+        locked_order.claim_decline_reason = clean_reason
+        locked_order.save(
+            update_fields=[
+                "status",
+                "claim_declined_at",
+                "claim_declined_by",
+                "claim_decline_reason",
+            ]
+        )
+
+        schedule_topup_claim_declined_notification(
+            order=locked_order,
+            reason=clean_reason,
+        )
+
+        order.status = locked_order.status
+        order.claim_declined_at = locked_order.claim_declined_at
+        order.claim_declined_by = locked_order.claim_declined_by
+        order.claim_declined_by_id = locked_order.claim_declined_by_id
+        order.claim_decline_reason = locked_order.claim_decline_reason
+
+        logger.info(
+            "Top-up claim declined: order_id=%s tenant_id=%s student_id=%s admin_user_id=%s",
+            locked_order.id,
+            tenant.id,
+            locked_order.student_id,
+            getattr(admin_user, "id", None),
         )
         return locked_order
 
@@ -592,9 +804,12 @@ def mark_payment_successful(
                 f"Cannot mark payment in '{locked_payment.status}' status as successful."
             )
 
-        if locked_order is not None and locked_order.status == Order.Status.CANCELLED:
+        if locked_order is not None and locked_order.status in (
+            Order.Status.CANCELLED,
+            Order.Status.REJECTED,
+        ):
             raise TopupOrderConflictError(
-                "Cancelled top-up orders cannot be completed."
+                "Cancelled or declined top-up orders cannot be completed."
             )
 
         student = locked_order.student if locked_order else locked_payment.claimed_by

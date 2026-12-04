@@ -1113,4 +1113,117 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(elements.financeNeedsActionBadge.classList.contains('d-none'), false);
         assert.strictEqual(elements.financeNeedsActionEmptyState.classList.contains('d-none'), true);
     });
+
+    test('Decline Claim modal opens, submits reason, refreshes overview, claims, empty state, and badge', async () => {
+        elements.financeClaimsContainer = new MockEl('DIV', 'financeClaimsContainer');
+        elements.financeNeedsActionBadge = new MockEl('SPAN', 'financeNeedsActionBadge');
+        elements.financeNeedsActionBadge.textContent = '1';
+        elements.financeNeedsActionEmptyState = new MockEl('DIV', 'financeNeedsActionEmptyState');
+        elements.financeNeedsActionEmptyState.classList.add('d-none');
+
+        elements.declineClaimModal = new MockEl('DIV', 'declineClaimModal');
+        elements.declineClaimForm = new MockEl('FORM', 'declineClaimForm');
+        elements.declineClaimSummary = new MockEl('P', 'declineClaimSummary');
+        elements.declineClaimReason = new MockEl('TEXTAREA', 'declineClaimReason');
+        elements.declineClaimReason.value = 'stale text';
+        elements.declineClaimErrorAlert = new MockEl('DIV', 'declineClaimErrorAlert');
+        elements.declineClaimErrorAlert.classList.add('d-none');
+        elements.declineClaimSubmitBtn = new MockEl('BUTTON', 'declineClaimSubmitBtn');
+
+        let fetchedUrl = null;
+        global.FormData = function (form) { return { _form: form }; };
+        global.fetch = async (url) => {
+            fetchedUrl = url;
+            return {
+                ok: true,
+                json: async () => ({
+                    success: true,
+                    message: 'Declined payment claim for Order #55 (Alice Student).',
+                    needs_action_count: 0,
+                    overview_html: '<div id="ov">0 needing attention</div>',
+                    claims_html: '',
+                }),
+            };
+        };
+
+        initTeacherFinance(mockDoc);
+
+        const declineBtn = new MockEl('BUTTON');
+        declineBtn.dataset = {
+            actionUrl: '/dashboard/finance/claims/55/decline/',
+            orderId: '55',
+            studentName: 'Alice Student',
+            amount: '45.00',
+        };
+
+        await elements.financeClaimsContainer.dispatchEvent({
+            type: 'click',
+            target: {
+                closest: (sel) => (sel === '.btn-decline-claim' ? declineBtn : null),
+            },
+        });
+
+        assert.strictEqual(modalShown, true);
+        assert.strictEqual(elements.declineClaimForm.action, '/dashboard/finance/claims/55/decline/');
+        assert.ok(elements.declineClaimSummary.textContent.includes('#55'));
+        assert.ok(elements.declineClaimSummary.textContent.includes('Alice Student'));
+        assert.strictEqual(elements.declineClaimReason.value, '');
+
+        elements.declineClaimReason.value = 'Transfer not found on BscScan';
+        const submitHandler = elements.declineClaimForm.listeners.submit[0];
+        await submitHandler({ preventDefault: () => {} });
+
+        assert.strictEqual(fetchedUrl, '/dashboard/finance/claims/55/decline/');
+        assert.strictEqual(modalHidden, true);
+        assert.strictEqual(elements.declineClaimReason.value, '');
+        assert.strictEqual(elements.financeOverviewContainer.innerHTML, '<div id="ov">0 needing attention</div>');
+        assert.strictEqual(elements.financeClaimsContainer.innerHTML, '');
+        assert.strictEqual(elements.financeNeedsActionBadge.textContent, '0');
+        assert.strictEqual(elements.financeNeedsActionBadge.classList.contains('d-none'), true);
+        assert.strictEqual(elements.financeNeedsActionEmptyState.classList.contains('d-none'), false);
+        assert.strictEqual(elements.notificationToastContainer.children.length, 1);
+    });
+
+    test('Decline Claim modal displays inline error on 400/409 without closing', async () => {
+        elements.financeClaimsContainer = new MockEl('DIV', 'financeClaimsContainer');
+        elements.declineClaimModal = new MockEl('DIV', 'declineClaimModal');
+        elements.declineClaimForm = new MockEl('FORM', 'declineClaimForm');
+        elements.declineClaimSummary = new MockEl('P', 'declineClaimSummary');
+        elements.declineClaimReason = new MockEl('TEXTAREA', 'declineClaimReason');
+        elements.declineClaimErrorAlert = new MockEl('DIV', 'declineClaimErrorAlert');
+        elements.declineClaimErrorAlert.classList.add('d-none');
+        elements.declineClaimSubmitBtn = new MockEl('BUTTON', 'declineClaimSubmitBtn');
+
+        global.FormData = function () { return {}; };
+        global.fetch = async () => ({
+            ok: false,
+            json: async () => ({
+                success: false,
+                error: 'Only pending top-up claims can be declined.',
+            }),
+        });
+
+        initTeacherFinance(mockDoc);
+
+        const declineBtn = new MockEl('BUTTON');
+        declineBtn.dataset = {
+            actionUrl: '/dashboard/finance/claims/55/decline/',
+            orderId: '55',
+            studentName: 'Alice Student',
+            amount: '45.00',
+        };
+        await elements.financeClaimsContainer.dispatchEvent({
+            type: 'click',
+            target: {
+                closest: (sel) => (sel === '.btn-decline-claim' ? declineBtn : null),
+            },
+        });
+
+        const submitHandler = elements.declineClaimForm.listeners.submit[0];
+        await submitHandler({ preventDefault: () => {} });
+
+        assert.strictEqual(modalHidden, false);
+        assert.strictEqual(elements.declineClaimErrorAlert.textContent, 'Only pending top-up claims can be declined.');
+        assert.strictEqual(elements.declineClaimErrorAlert.classList.contains('d-none'), false);
+    });
 });

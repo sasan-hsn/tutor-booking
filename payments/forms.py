@@ -534,3 +534,31 @@ class RejectCryptoDepositForm(forms.Form):
         if not reason:
             raise ValidationError("Rejection reason is required.")
         return reason
+
+
+class DeclineTopUpClaimForm(forms.Form):
+    """Validates mandatory reason when declining a manual Payment Claim."""
+
+    reason = forms.CharField(
+        max_length=200,
+        required=True,
+        label="Decline Reason",
+        widget=forms.Textarea(
+            attrs={
+                "class": "form-control",
+                "id": "declineClaimReason",
+                "rows": 3,
+                "maxlength": 200,
+                "placeholder": "Explain why this payment claim is being declined...",
+                "required": True,
+            }
+        ),
+    )
+
+    def clean_reason(self) -> str:
+        reason = (self.cleaned_data.get("reason") or "").strip()
+        if not reason:
+            raise ValidationError(
+                "Please provide a reason for declining this payment claim."
+            )
+        return reason
