@@ -41,8 +41,8 @@ A written summary, homework assignment, or feedback provided by the teacher for 
 _Avoid_: Completion note, teacher remark, class memo, lesson comment
 
 **Lesson Option**:
-A selectable booking package presented to the student on the booking page (`trial`, `regular_25`, `regular_50`) defining a lesson type, duration, and price.
-_Avoid_: Booking tier, product plan, package variant
+A selectable lesson configuration presented on the booking page (`trial`, `regular_25`, `regular_50`) defining a lesson type, duration, and funding source (an active Lesson Package or Available Balance).
+_Avoid_: Booking tier, product plan, package variant, booking package
 
 **Trial Lesson**:
 An introductory, discounted or free 25-minute lesson offered to first-time students who have no prior bookings (`pending`, `confirmed`, `completed`, or `disputing`) with the teacher.
