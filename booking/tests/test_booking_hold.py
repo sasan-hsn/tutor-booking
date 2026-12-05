@@ -330,6 +330,9 @@ class BookingZeroPriceAndLegacyNoOpTests(TestCase):
         self.assertEqual(Wallet.objects.filter(user=self.student_user).count(), 0)
 
     def test_teacher_without_tenant_graceful_fallback_sets_unpaid(self):
+        from packages.models import PackageOffer
+
+        PackageOffer.objects.filter(tenant=self.tenant).delete()
         self.tenant.delete()
         self.teacher.refresh_from_db()
 

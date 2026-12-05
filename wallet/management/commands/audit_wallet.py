@@ -47,6 +47,21 @@ class Command(BaseCommand):
         self.stdout.write(
             f"Reserved Discrepancy:{audit_res['reserved_discrepancy']:>12}"
         )
+        self.stdout.write("-" * 60)
+        self.stdout.write(f"Cached Package:      {audit_res['cached_package']:>12}")
+        self.stdout.write(f"Expected Package:    {audit_res['expected_package']:>12}")
+        self.stdout.write(
+            f"Package Discrepancy: {audit_res['package_discrepancy']:>12}"
+        )
+        self.stdout.write(
+            f"Contract Package Sum:{audit_res['contract_package_total']:>12}"
+        )
+        self.stdout.write(
+            f"Contract Discrepancy:{audit_res['package_contract_discrepancy']:>12}"
+        )
+        self.stdout.write(
+            f"Booking Mismatches:  {len(audit_res['package_booking_discrepancies']):>12}"
+        )
         self.stdout.write("=" * 60)
 
         if audit_res["has_discrepancy"]:
@@ -54,7 +69,10 @@ class Command(BaseCommand):
                 self.style.ERROR(
                     f"DISCREPANCY DETECTED on Wallet {wallet.id}! "
                     f"Settled delta: {audit_res['settled_discrepancy']}, "
-                    f"Reserved delta: {audit_res['reserved_discrepancy']}. "
+                    f"Reserved delta: {audit_res['reserved_discrepancy']}, "
+                    f"Package delta: {audit_res['package_discrepancy']}, "
+                    f"Contract delta: {audit_res['package_contract_discrepancy']}, "
+                    f"Booking mismatches: {len(audit_res['package_booking_discrepancies'])}. "
                     "Run 'repair_wallet_cache --commit' to remediate."
                 )
             )

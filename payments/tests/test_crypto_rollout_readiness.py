@@ -197,13 +197,16 @@ class CryptoDatabaseIntegrityAndSchemaCompatibilityTests(TestCase):
                 FROM pg_constraint
                 WHERE conname IN (
                     'payments_blockchainscanstate_pkey',
-                    'wallet_settled_gte_reserved'
+                    'wallet_settled_gte_reserved_plus_package'
                 )
                 """)
             constraints = {row[0] for row in cursor.fetchall()}
             self.assertEqual(
                 constraints,
-                {"payments_blockchainscanstate_pkey", "wallet_settled_gte_reserved"},
+                {
+                    "payments_blockchainscanstate_pkey",
+                    "wallet_settled_gte_reserved_plus_package",
+                },
             )
 
 

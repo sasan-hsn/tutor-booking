@@ -1630,6 +1630,7 @@ def verify_and_reserve_payout(
                 amount=locked_payout.amount_gross,
                 settled_after=locked_wallet.settled_balance,
                 reserved_after=locked_wallet.reserved_balance,
+                package_after=locked_wallet.package_balance,
                 idempotency_key=idempotency_key,
                 reference_id=f"payout_{locked_payout.id}",
                 description=f"Payout hold: payout #{locked_payout.id}",
@@ -1699,6 +1700,7 @@ def _execute_payout_hold_release(
         amount=locked_payout.amount_gross,
         settled_after=locked_wallet.settled_balance,
         reserved_after=locked_wallet.reserved_balance,
+        package_after=locked_wallet.package_balance,
         idempotency_key=idempotency_key,
         reference_id=f"payout_{locked_payout.id}",
         description=description,
@@ -1995,6 +1997,7 @@ def settle_payout(
             amount=locked_payout.amount_gross,
             settled_after=locked_wallet.settled_balance,
             reserved_after=locked_wallet.reserved_balance,
+            package_after=locked_wallet.package_balance,
             idempotency_key=idempotency_key,
             reference_id=clean_ref,
             description=f"Payout settled: {clean_ref} for payout #{locked_payout.id}"[

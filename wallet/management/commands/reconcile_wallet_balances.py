@@ -55,7 +55,10 @@ class Command(BaseCommand):
                         f"settled cached={item['cached_settled']} expected={item['expected_settled']} "
                         f"(delta={item['settled_discrepancy']}), "
                         f"reserved cached={item['cached_reserved']} expected={item['expected_reserved']} "
-                        f"(delta={item['reserved_discrepancy']})"
+                        f"(delta={item['reserved_discrepancy']}), "
+                        f"package cached={item['cached_package']} expected={item['expected_package']} "
+                        f"(delta={item['package_discrepancy']}, contract={item['contract_package_total']}, "
+                        f"booking_mismatches={len(item['package_booking_discrepancies'])})"
                     )
                 )
             raise CommandError(

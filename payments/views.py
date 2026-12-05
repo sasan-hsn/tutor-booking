@@ -332,6 +332,24 @@ _TEACHER_ACTIVITY_SPECS: dict[str, TeacherActivitySpec] = {
     LedgerEntry.EntryType.ADJUSTMENT_DEBIT: TeacherActivitySpec(
         "Balance Debit", "-", "finance-amount-debit"
     ),
+    LedgerEntry.EntryType.PACKAGE_LOCK: TeacherActivitySpec(
+        "Package Lock", "", "finance-amount-neutral"
+    ),
+    LedgerEntry.EntryType.PACKAGE_CONSUME: TeacherActivitySpec(
+        "Package Lesson", "-", "finance-amount-debit"
+    ),
+    LedgerEntry.EntryType.PACKAGE_CLAWBACK: TeacherActivitySpec(
+        "Package Clawback", "-", "finance-amount-debit"
+    ),
+    LedgerEntry.EntryType.PACKAGE_RELEASE: TeacherActivitySpec(
+        "Package Release", "", "finance-amount-neutral"
+    ),
+    LedgerEntry.EntryType.PACKAGE_WAIVER: TeacherActivitySpec(
+        "Package Waiver", "+", "finance-amount-credit"
+    ),
+    LedgerEntry.EntryType.PACKAGE_EXPIRE_FORFEIT: TeacherActivitySpec(
+        "Package Forfeit", "-", "finance-amount-debit"
+    ),
 }
 
 
@@ -405,14 +423,17 @@ def _build_finance_context(tenant: Tenant, teacher, viewer_tz: ZoneInfo) -> dict
     ).aggregate(
         total_settled=Sum("settled_balance"),
         total_reserved=Sum("reserved_balance"),
+        total_package=Sum("package_balance"),
     )
     total_settled = wallet_aggs["total_settled"] or Decimal("0.00")
     total_reserved = wallet_aggs["total_reserved"] or Decimal("0.00")
-    total_available = total_settled - total_reserved
+    total_package = wallet_aggs["total_package"] or Decimal("0.00")
+    total_available = total_settled - total_reserved - total_package
 
     hold_aggs = Booking.objects.filter(
         teacher=teacher,
         payment_status=Booking.PaymentStatus.RESERVED,
+        student_package__isnull=True,
     ).aggregate(
         active_holds_total=Sum("held_amount"),
         active_holds_count=Count("id"),
@@ -517,6 +538,7 @@ def _build_finance_context(tenant: Tenant, teacher, viewer_tz: ZoneInfo) -> dict
         "tenant": tenant,
         "total_settled": total_settled,
         "total_reserved": total_reserved,
+        "total_package": total_package,
         "total_available": total_available,
         "active_holds_total": active_holds_total,
         "active_holds_count": active_holds_count,
