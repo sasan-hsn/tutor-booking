@@ -773,11 +773,12 @@ def credit_wallet(
     reference_id: str,
     description: str,
     entry_type: str = LedgerEntry.EntryType.CREDIT,
+    emit_ws_event: bool = True,
 ) -> LedgerEntry:
     """
     Credits a wallet's settled_balance atomically under select_for_update lock.
     Creates an immutable LedgerEntry audit record and pushes a live balance update
-    to the wallet owner's private Channels group upon transaction commit.
+    to the wallet owner's private Channels group upon transaction commit when emit_ws_event=True.
     Allowed even if wallet.is_frozen is True.
     """
     _validate_positive_decimal(amount)
@@ -807,12 +808,13 @@ def credit_wallet(
             description=description,
         )
 
-        schedule_wallet_balance_updated(
-            locked_wallet,
-            entry_id=entry.id,
-            entry_type=entry_type,
-            amount=amount,
-        )
+        if emit_ws_event:
+            schedule_wallet_balance_updated(
+                locked_wallet,
+                entry_id=entry.id,
+                entry_type=entry_type,
+                amount=amount,
+            )
 
         _sync_wallet_instance(wallet, locked_wallet)
         return entry

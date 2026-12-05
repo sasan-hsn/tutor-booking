@@ -1,15 +1,26 @@
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import Tenant
-from packages.models import PackageOffer
+from notifications.models import Notification
+from notifications.services import create_and_send_notification
+from packages.exceptions import PackageOfferNotFoundError
+from packages.models import PackageOffer, StudentPackage
+from wallet.exceptions import InsufficientBalanceError, WalletFrozenError
+from wallet.models import LedgerEntry, Wallet
+from wallet.services import get_or_create_wallet, lock_package_funds
 
 if TYPE_CHECKING:
+    from accounts.models import User
+    from payments.models import Order, Payment
     from portfolio.models import TeacherProfile
 
 
@@ -179,3 +190,578 @@ def seed_standard_package_offers(teacher: "TeacherProfile") -> list[PackageOffer
             offer = PackageOffer.objects.get(**lookup)
         seeded.append(offer)
     return seeded
+
+
+def get_authorized_package_offer(
+    *,
+    tenant: Tenant,
+    student: "User",
+    offer_id: int,
+) -> PackageOffer:
+    """
+    Resolve an active, tenant-scoped PackageOffer authorized for `student`.
+    Raises PackageOfferNotFoundError (HTTP 404) when missing, cross-tenant,
+    inactive, or PRIVATE without student membership to prevent ID enumeration.
+    """
+    offer = (
+        PackageOffer.objects.select_related("teacher", "tenant")
+        .filter(pk=offer_id, tenant=tenant, is_active=True)
+        .first()
+    )
+    if offer is None:
+        raise PackageOfferNotFoundError("Package offer not found.")
+
+    if offer.visibility == PackageOffer.Visibility.PRIVATE:
+        if (
+            student is None
+            or not offer.eligible_students.filter(pk=student.pk).exists()
+        ):
+            raise PackageOfferNotFoundError("Package offer not found.")
+
+    return offer
+
+
+def build_checkout_snapshot(
+    *,
+    offer: PackageOffer,
+    resolved: ResolvedOfferPrice,
+    currency: str,
+    prior_available_balance: Decimal,
+    expected_shortfall: Decimal,
+) -> dict:
+    """Build the immutable Order.locked_checkout_snapshot dictionary for a package offer."""
+    return {
+        "offer_id": offer.id,
+        "title": offer.title,
+        "lesson_format": offer.lesson_format,
+        "duration_minutes": offer.duration_minutes,
+        "lesson_count": offer.lesson_count,
+        "total_price": f"{resolved.total_price:.2f}",
+        "unit_price": f"{resolved.unit_price:.2f}",
+        "regular_unit_price": f"{resolved.regular_unit_price:.2f}",
+        "validity_days": offer.validity_days,
+        "currency": currency,
+        "prior_available_balance": f"{prior_available_balance:.2f}",
+        "expected_shortfall": f"{expected_shortfall:.2f}",
+        "pricing_mode": offer.pricing_mode,
+        "discount_percent": (
+            f"{offer.discount_percent:.2f}"
+            if offer.discount_percent is not None
+            else None
+        ),
+        "captured_at": timezone.now().isoformat(),
+    }
+
+
+def _compute_hybrid_shortfall_order_amount(
+    *,
+    total_price: Decimal,
+    available_balance: Decimal,
+    use_quick_fill_20: bool,
+    already_covered_msg: str,
+) -> tuple[Decimal, Decimal]:
+    """
+    Compute (shortfall, order_amount) for hybrid Wallet + USDT checkouts.
+    Rejects zero/negative shortfalls (when available_balance covers total_price)
+    and floors positive sub-$1.00 shortfalls to DUST_THRESHOLD ($1.00).
+    """
+    shortfall = (total_price - available_balance).quantize(Decimal("0.01"))
+    if shortfall <= Decimal("0.00"):
+        raise ValidationError(already_covered_msg)
+
+    order_amount = max(shortfall, _dust_threshold())
+    if use_quick_fill_20 and shortfall < Decimal("10.00"):
+        order_amount = max(order_amount, Decimal("20.00"))
+    return shortfall, order_amount
+
+
+def initiate_package_checkout(
+    *,
+    tenant: Tenant,
+    student: "User",
+    offer_id: int,
+    use_quick_fill_20: bool = False,
+) -> "Order":
+    """
+    Validate offer access, wallet state, and shortfall, snapshot offer pricing,
+    and create a PACKAGE_CHECKOUT top-up Order (superseding any unclaimed pending order).
+    """
+    from payments.models import Order
+    from payments.services import create_topup_order
+
+    if not tenant.payments_enabled:
+        raise ValidationError("Payments are not enabled for this workspace.")
+
+    offer = get_authorized_package_offer(
+        tenant=tenant,
+        student=student,
+        offer_id=offer_id,
+    )
+    resolved = resolve_offer_price(offer)
+
+    wallet = get_or_create_wallet(
+        tenant=tenant,
+        user=student,
+        currency=tenant.default_currency,
+    )
+    if wallet.is_frozen:
+        raise WalletFrozenError(
+            "Your wallet is currently frozen; package checkout is paused."
+        )
+
+    available_balance = wallet.available_balance
+    shortfall, order_amount = _compute_hybrid_shortfall_order_amount(
+        total_price=resolved.total_price,
+        available_balance=available_balance,
+        use_quick_fill_20=use_quick_fill_20,
+        already_covered_msg=(
+            "Your available wallet balance already covers this package. "
+            "Complete the purchase directly from your wallet."
+        ),
+    )
+
+    snapshot = build_checkout_snapshot(
+        offer=offer,
+        resolved=resolved,
+        currency=tenant.default_currency,
+        prior_available_balance=available_balance,
+        expected_shortfall=shortfall,
+    )
+    return create_topup_order(
+        tenant=tenant,
+        student=student,
+        amount=order_amount,
+        currency=tenant.default_currency,
+        order_purpose=Order.Purpose.PACKAGE_CHECKOUT,
+        target_offer=offer,
+        locked_checkout_snapshot=snapshot,
+    )
+
+
+def initiate_single_lesson_checkout(
+    *,
+    tenant: Tenant,
+    student: "User",
+    target_lesson_option: str,
+    use_quick_fill_20: bool = False,
+) -> "Order":
+    """
+    Validate single-lesson option (including trial eligibility), wallet state,
+    and shortfall, and create a SINGLE_LESSON_TOPUP Order bypassing min_topup_amount.
+    """
+    from booking.services import is_trial_eligible
+    from payments.models import Order
+    from payments.services import create_topup_order
+
+    if not tenant.payments_enabled:
+        raise ValidationError("Payments are not enabled for this workspace.")
+
+    option = (target_lesson_option or "").strip()
+    if option not in Order.ALLOWED_SINGLE_LESSON_OPTIONS:
+        raise ValidationError("Invalid single-lesson checkout option.")
+
+    teacher = tenant.teacher_profile
+    if option == "trial":
+        if not teacher.offers_trial:
+            raise ValidationError(
+                "This teacher does not currently offer trial lessons."
+            )
+        if teacher.trial_price is None or teacher.trial_price <= Decimal("0.00"):
+            raise ValidationError(
+                "Paid trial checkout requires a positive trial price."
+            )
+        if not is_trial_eligible(teacher, student):
+            raise ValidationError("You are not eligible for a trial lesson.")
+        lesson_price = teacher.trial_price.quantize(Decimal("0.01"))
+        duration_minutes = 25
+    elif option == "regular_25":
+        if teacher.lesson_price_25 is None or teacher.lesson_price_25 <= Decimal(
+            "0.00"
+        ):
+            raise ValidationError("25-minute lesson rate is not configured.")
+        lesson_price = teacher.lesson_price_25.quantize(Decimal("0.01"))
+        duration_minutes = 25
+    else:
+        if teacher.lesson_price is None or teacher.lesson_price <= Decimal("0.00"):
+            raise ValidationError("50-minute lesson rate is not configured.")
+        lesson_price = teacher.lesson_price.quantize(Decimal("0.01"))
+        duration_minutes = 50
+
+    wallet = get_or_create_wallet(
+        tenant=tenant,
+        user=student,
+        currency=tenant.default_currency,
+    )
+    if wallet.is_frozen:
+        raise WalletFrozenError(
+            "Your wallet is currently frozen; single-lesson checkout is paused."
+        )
+
+    available_balance = wallet.available_balance
+    shortfall, order_amount = _compute_hybrid_shortfall_order_amount(
+        total_price=lesson_price,
+        available_balance=available_balance,
+        use_quick_fill_20=use_quick_fill_20,
+        already_covered_msg=(
+            "Your available wallet balance already covers this lesson. "
+            "Proceed directly to booking."
+        ),
+    )
+
+    snapshot = {
+        "target_lesson_option": option,
+        "duration_minutes": duration_minutes,
+        "lesson_price": f"{lesson_price:.2f}",
+        "currency": tenant.default_currency,
+        "prior_available_balance": f"{available_balance:.2f}",
+        "expected_shortfall": f"{shortfall:.2f}",
+        "captured_at": timezone.now().isoformat(),
+    }
+    return create_topup_order(
+        tenant=tenant,
+        student=student,
+        amount=order_amount,
+        currency=tenant.default_currency,
+        order_purpose=Order.Purpose.SINGLE_LESSON_TOPUP,
+        target_lesson_option=option,
+        locked_checkout_snapshot=snapshot,
+    )
+
+
+@dataclass(frozen=True)
+class PackageSpec:
+    title: str
+    lesson_format: str
+    duration_minutes: int
+    currency: str
+    total_credits: int
+    total_paid: Decimal
+    regular_unit_price: Decimal
+    validity_days: Optional[int]
+
+
+@dataclass(frozen=True)
+class PackageFulfillmentResult:
+    outcome: str
+    student_package: Optional[StudentPackage] = None
+    fallback_reason: str = ""
+    lock_entry: Optional[LedgerEntry] = None
+
+
+def validate_manual_topup_offer_eligibility(
+    *,
+    tenant: Tenant,
+    student: "User",
+    target_offer: PackageOffer,
+) -> ResolvedOfferPrice:
+    """
+    Validate tenant ownership, active status, PRIVATE student eligibility, and
+    resolvable pricing for a teacher manual top-up target_offer.
+    """
+    if target_offer.tenant_id != tenant.id:
+        raise ValidationError("Package offer does not belong to this workspace.")
+    if not target_offer.is_active:
+        raise ValidationError("Selected package offer is no longer active.")
+    if (
+        target_offer.visibility == PackageOffer.Visibility.PRIVATE
+        and not target_offer.eligible_students.filter(pk=student.pk).exists()
+    ):
+        raise ValidationError(
+            "Selected private package offer is not available for this student."
+        )
+    return resolve_offer_price(target_offer)
+
+
+def _spec_from_offer(
+    offer: PackageOffer,
+    *,
+    currency: str,
+    resolved: ResolvedOfferPrice,
+) -> PackageSpec:
+    return PackageSpec(
+        title=offer.title,
+        lesson_format=offer.lesson_format,
+        duration_minutes=offer.duration_minutes,
+        currency=currency,
+        total_credits=offer.lesson_count,
+        total_paid=resolved.total_price,
+        regular_unit_price=resolved.regular_unit_price,
+        validity_days=offer.validity_days,
+    )
+
+
+def _mint_student_package_and_lock(
+    *,
+    tenant: Tenant,
+    student: "User",
+    locked_wallet: Wallet,
+    source_offer: PackageOffer,
+    source_order: Optional["Order"],
+    spec: PackageSpec,
+    now: datetime,
+) -> tuple[StudentPackage, LedgerEntry]:
+    """
+    Create a StudentPackage and lock its funds from locked_wallet.available_balance
+    into locked_wallet.package_balance via PACKAGE_LOCK under an active Wallet lock.
+    """
+    expires_at = (
+        now + timedelta(days=int(spec.validity_days))
+        if spec.validity_days is not None
+        else None
+    )
+    student_pkg = StudentPackage.objects.create(
+        tenant=tenant,
+        student=student,
+        teacher=source_offer.teacher,
+        source_offer=source_offer,
+        source_order=source_order,
+        title=spec.title[:120],
+        lesson_format=spec.lesson_format,
+        duration_minutes=spec.duration_minutes,
+        currency=spec.currency,
+        total_credits=spec.total_credits,
+        total_paid=spec.total_paid,
+        regular_unit_price_snapshot=spec.regular_unit_price,
+        status=StudentPackage.Status.ACTIVE,
+        expires_at=expires_at,
+    )
+    lock_entry = lock_package_funds(
+        locked_wallet,
+        spec.total_paid,
+        idempotency_key=f"tenant:{tenant.id}:package:{student_pkg.id}:lock",
+        description=(
+            f"Package purchase: {student_pkg.title} "
+            f"({spec.total_credits}x{spec.duration_minutes}m)"
+        ),
+        metadata={
+            "package_id": student_pkg.id,
+            "reference_id": f"package_{student_pkg.id}",
+        },
+        emit_ws_event=True,
+    )
+    return student_pkg, lock_entry
+
+
+def purchase_package_from_wallet(
+    *,
+    tenant: Tenant,
+    student: "User",
+    offer_id: int,
+) -> StudentPackage:
+    """
+    Purchase an authorized PackageOffer directly from Wallet.available_balance
+    under Wallet -> (create StudentPackage) lock ordering.
+    """
+    if not tenant.payments_enabled:
+        raise ValidationError("Payments are not enabled for this workspace.")
+
+    authorized_offer = get_authorized_package_offer(
+        tenant=tenant,
+        student=student,
+        offer_id=offer_id,
+    )
+    resolved = resolve_offer_price(authorized_offer)
+    spec = _spec_from_offer(
+        authorized_offer,
+        currency=tenant.default_currency,
+        resolved=resolved,
+    )
+
+    with transaction.atomic():
+        wallet = get_or_create_wallet(
+            tenant=tenant,
+            user=student,
+            currency=tenant.default_currency,
+        )
+        locked_wallet = Wallet.objects.select_for_update().get(pk=wallet.pk)
+
+        if locked_wallet.is_frozen:
+            raise WalletFrozenError(
+                f"Wallet {locked_wallet.pk} is frozen; cannot purchase packages."
+            )
+        if locked_wallet.available_balance < spec.total_paid:
+            raise InsufficientBalanceError(
+                f"Insufficient available balance: required {spec.total_paid}, "
+                f"available {locked_wallet.available_balance}."
+            )
+
+        now = timezone.now()
+        student_pkg, _ = _mint_student_package_and_lock(
+            tenant=tenant,
+            student=student,
+            locked_wallet=locked_wallet,
+            source_offer=authorized_offer,
+            source_order=None,
+            spec=spec,
+            now=now,
+        )
+
+        create_and_send_notification(
+            recipient=student,
+            event_type=Notification.EventType.PACKAGE_ACTIVATED,
+            level=Notification.Level.SUCCESS,
+            title="Package Activated",
+            message=(
+                f"Your {student_pkg.title} package "
+                f"({student_pkg.total_credits} lessons) is now active."
+            ),
+            action_url=reverse("booking:student_booking"),
+            metadata={
+                "student_package_id": student_pkg.id,
+                "offer_id": authorized_offer.id,
+                "dedup_key": f"package_activated:{student_pkg.id}",
+            },
+        )
+        return student_pkg
+
+
+def _extract_order_package_spec(locked_order: "Order") -> PackageSpec:
+    snapshot = locked_order.locked_checkout_snapshot or {}
+    offer = locked_order.target_offer
+    if "total_price" in snapshot and "lesson_count" in snapshot:
+        raw_validity = snapshot.get("validity_days")
+        return PackageSpec(
+            title=str(snapshot.get("title") or offer.title),
+            lesson_format=str(snapshot.get("lesson_format") or offer.lesson_format),
+            duration_minutes=int(
+                snapshot.get("duration_minutes") or offer.duration_minutes
+            ),
+            currency=str(snapshot.get("currency") or locked_order.currency),
+            total_credits=int(snapshot["lesson_count"]),
+            total_paid=Decimal(str(snapshot["total_price"])).quantize(Decimal("0.01")),
+            regular_unit_price=Decimal(str(snapshot["regular_unit_price"])).quantize(
+                Decimal("0.01")
+            ),
+            validity_days=int(raw_validity) if raw_validity is not None else None,
+        )
+
+    resolved = resolve_offer_price(offer)
+    return _spec_from_offer(
+        offer,
+        currency=locked_order.currency,
+        resolved=resolved,
+    )
+
+
+def fulfill_package_order(
+    *,
+    locked_order: Optional["Order"],
+    locked_payment: "Payment",
+    locked_wallet: Wallet,
+    now: Optional[datetime] = None,
+    target_offer: Optional[PackageOffer] = None,
+) -> PackageFulfillmentResult:
+    """
+    Atomically fulfill a PACKAGE_CHECKOUT Order (minting strictly from
+    Order.locked_checkout_snapshot) or a teacher Manual Top-Up target_offer
+    under already-acquired Order -> Payment -> Wallet locks.
+
+    Never raises for async fallback conditions (late order past grace, frozen
+    wallet, insufficient available_balance, or already-fulfilled order); instead
+    returns PackageFulfillmentResult(outcome="package_fallback") so confirmed
+    deposits stay safely in Wallet.available_balance.
+    """
+    current_time = now or timezone.now()
+
+    if locked_order is not None and (
+        locked_order.order_purpose == locked_order.Purpose.PACKAGE_CHECKOUT
+    ):
+        existing_pkg = StudentPackage.objects.filter(source_order=locked_order).first()
+        if existing_pkg is not None:
+            return PackageFulfillmentResult(
+                outcome="package_fallback",
+                student_package=existing_pkg,
+                fallback_reason="order_already_fulfilled",
+            )
+
+        if locked_order.target_offer_id is None:
+            return PackageFulfillmentResult(
+                outcome="package_fallback",
+                fallback_reason="missing_target_offer",
+            )
+
+        grace_hours = int(getattr(settings, "ORDER_GRACE_HOURS", 24))
+        deadline = locked_order.expires_at + timedelta(hours=grace_hours)
+        if current_time > deadline:
+            return PackageFulfillmentResult(
+                outcome="package_fallback",
+                fallback_reason="order_grace_expired",
+            )
+
+        if locked_wallet.is_frozen:
+            return PackageFulfillmentResult(
+                outcome="package_fallback",
+                fallback_reason="wallet_frozen",
+            )
+
+        spec = _extract_order_package_spec(locked_order)
+        if locked_wallet.available_balance < spec.total_paid:
+            return PackageFulfillmentResult(
+                outcome="package_fallback",
+                fallback_reason="insufficient_balance",
+            )
+
+        try:
+            with transaction.atomic():
+                student_pkg, lock_entry = _mint_student_package_and_lock(
+                    tenant=locked_payment.tenant,
+                    student=locked_order.student,
+                    locked_wallet=locked_wallet,
+                    source_offer=locked_order.target_offer,
+                    source_order=locked_order,
+                    spec=spec,
+                    now=current_time,
+                )
+        except IntegrityError:
+            existing_pkg = StudentPackage.objects.filter(
+                source_order=locked_order
+            ).first()
+            if existing_pkg is not None:
+                return PackageFulfillmentResult(
+                    outcome="package_fallback",
+                    student_package=existing_pkg,
+                    fallback_reason="order_already_fulfilled",
+                )
+            raise
+
+        return PackageFulfillmentResult(
+            outcome="package_activated",
+            student_package=student_pkg,
+            lock_entry=lock_entry,
+        )
+
+    if target_offer is not None:
+        resolved = resolve_offer_price(target_offer)
+        spec = _spec_from_offer(
+            target_offer,
+            currency=locked_wallet.currency,
+            resolved=resolved,
+        )
+        if locked_wallet.is_frozen:
+            raise WalletFrozenError(
+                f"Wallet {locked_wallet.pk} is frozen; cannot fulfill package."
+            )
+        if locked_wallet.available_balance < spec.total_paid:
+            raise ValidationError(
+                f"Combined balance (${locked_wallet.available_balance:.2f}) "
+                f"is less than the package total (${spec.total_paid:.2f})."
+            )
+        student_pkg, lock_entry = _mint_student_package_and_lock(
+            tenant=locked_payment.tenant,
+            student=locked_wallet.user,
+            locked_wallet=locked_wallet,
+            source_offer=target_offer,
+            source_order=None,
+            spec=spec,
+            now=current_time,
+        )
+        return PackageFulfillmentResult(
+            outcome="package_activated",
+            student_package=student_pkg,
+            lock_entry=lock_entry,
+        )
+
+    return PackageFulfillmentResult(
+        outcome="package_fallback",
+        fallback_reason="no_package_target",
+    )

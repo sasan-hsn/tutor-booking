@@ -222,10 +222,13 @@ def send_topup_claim_alert_email(order) -> bool:
 def send_topup_credited_email(payment) -> bool:
     """
     Send a branded deposit receipt email to the student confirming a credited
-    manual or on-chain top-up, updated available balance, and ledger reference.
+    manual or on-chain top-up (or unified package activation / fallback receipt),
+    updated balances, and ledger reference.
     """
+    from packages.models import StudentPackage
     from payments.services import (
         DEFAULT_RECEIVING_ADDRESS_PROVIDER,
+        _describe_package_fallback_reason,
         extract_payment_notes,
         resolve_payment_student,
         strip_manual_prefix,
@@ -249,10 +252,12 @@ def send_topup_credited_email(payment) -> bool:
     available_balance = (
         wallet.available_balance if wallet is not None else payment.net_amount
     )
+    package_balance = wallet.package_balance if wallet is not None else None
 
     site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
     site_name = getattr(settings, "SITE_NAME", "Tutor Booking")
     wallet_url = f"{site_url}{reverse('wallet:student_wallet')}"
+    booking_url = f"{site_url}{reverse('booking:student_booking')}"
     notes = extract_payment_notes(payment)
     if payment.provider == DEFAULT_RECEIVING_ADDRESS_PROVIDER:
         reference_display = (
@@ -267,27 +272,65 @@ def send_topup_credited_email(payment) -> bool:
         )
         deposit_method = ""
 
+    meta = payment.raw_metadata if isinstance(payment.raw_metadata, dict) else {}
+    fulfillment_outcome = str(meta.get("fulfillment_outcome") or "").strip()
+    student_package = None
+    fallback_reason_text = ""
+
+    if fulfillment_outcome == "package_activated":
+        pkg_id = meta.get("student_package_id")
+        if pkg_id:
+            student_package = StudentPackage.objects.filter(pk=pkg_id).first()
+        pkg_title = (
+            student_package.title
+            if student_package is not None
+            else str(meta.get("student_package_title") or "Lesson Package")
+        )
+        subject = (
+            f"Deposit Verified & Package Activated ({pkg_title}) – {site_name}"
+            if payment.provider == DEFAULT_RECEIVING_ADDRESS_PROVIDER
+            else f"Top-Up Credited & Package Activated ({pkg_title}) – {site_name}"
+        )
+        header_subtitle = "Package Activated"
+    elif fulfillment_outcome == "package_fallback":
+        fallback_reason_text = _describe_package_fallback_reason(
+            str(meta.get("fallback_reason") or "")
+        )
+        subject = (
+            f"Deposit Credited to Available Balance (+${payment.net_amount:.2f} "
+            f"{payment.currency}) – {site_name}"
+        )
+        header_subtitle = "Top-Up Credited"
+    else:
+        subject = (
+            f"Wallet Top-Up Credited (+${payment.net_amount:.2f} {payment.currency}) – "
+            f"{site_name}"
+        )
+        header_subtitle = "Top-Up Credited"
+
     return send_dedup_multipart_email(
         recipient_email=recipient_email,
         dedup_key=build_dedup_key(f"payment_{payment.id}", "topup_credited"),
-        subject=(
-            f"Wallet Top-Up Credited (+${payment.net_amount:.2f} {payment.currency}) – "
-            f"{site_name}"
-        ),
+        subject=subject,
         text_template="payments/emails/topup_credited.txt",
         html_template="payments/emails/topup_credited.html",
-        header_subtitle="Top-Up Credited",
+        header_subtitle=header_subtitle,
         extra_context={
             "payment": payment,
             "student_name": student.first_name or student.username,
             "amount_credited": payment.net_amount,
             "currency": payment.currency,
             "available_balance": available_balance,
+            "package_balance": package_balance,
             "deposit_method": deposit_method,
             "reference_display": reference_display,
             "order_id": payment.order_id,
             "notes": notes,
             "wallet_url": wallet_url,
+            "booking_url": booking_url,
+            "fulfillment_outcome": fulfillment_outcome,
+            "student_package": student_package,
+            "fallback_reason_text": fallback_reason_text,
         },
     )
 

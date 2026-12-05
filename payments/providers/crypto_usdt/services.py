@@ -204,6 +204,18 @@ def get_user_safe_payment_messages(payment: Payment) -> tuple[str, str]:
         )
 
     if payment.status == Payment.Status.COMPLETED:
+        outcome = str(meta.get("fulfillment_outcome") or "").strip()
+        if outcome == "package_activated":
+            pkg_title = str(meta.get("student_package_title") or "lesson package")
+            return (
+                f"Deposit verified! Your {pkg_title} package is now active.",
+                "",
+            )
+        if outcome == "package_fallback":
+            return (
+                f"Deposit verified! ${payment.net_amount:.2f} {payment.currency} has been credited to your available balance.",
+                "",
+            )
         return (
             f"Deposit verified! ${payment.net_amount:.2f} {payment.currency} has been credited to your wallet.",
             "",
@@ -386,7 +398,14 @@ def _evaluate_matched_usdt_review_reason(
     if amount_usd > order.amount:
         return ReviewReason.OVERPAYMENT
 
-    if amount_usd < tenant.min_topup_amount:
+    if (
+        order.order_purpose
+        not in (
+            Order.Purpose.PACKAGE_CHECKOUT,
+            Order.Purpose.SINGLE_LESSON_TOPUP,
+        )
+        and amount_usd < tenant.min_topup_amount
+    ):
         return ReviewReason.BELOW_MINIMUM
 
     ceiling = Decimal(str(getattr(settings, "CEILING_THRESHOLD", Decimal("150.00"))))

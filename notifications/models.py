@@ -30,6 +30,7 @@ class Notification(models.Model):
         TOPUP_CREDITED = "topup_credited", "Top-Up Credited"
         TOPUP_REJECTED = "topup_rejected", "Top-Up Rejected"
         TOPUP_SECURITY_ALERT = "topup_security_alert", "Top-Up Security Alert"
+        PACKAGE_ACTIVATED = "package_activated", "Package Activated"
 
     class Level(models.TextChoices):
         INFO = "info", "Info"

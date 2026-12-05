@@ -28,6 +28,7 @@ from notifications.services import (
     mark_order_notifications_as_read,
     mark_payment_notifications_as_read,
     schedule_user_ws_event,
+    schedule_wallet_balance_updated,
 )
 from payments.eip55 import validate_bep20_address
 from payments.exceptions import (
@@ -57,6 +58,7 @@ from wallet.services import (
 
 if TYPE_CHECKING:
     from accounts.models import User
+    from packages.models import PackageOffer
 
 logger = logging.getLogger(__name__)
 
@@ -67,14 +69,26 @@ ACTIVE_ORDER_LOCKING_PAYMENT_STATUSES = (
 )
 
 
+def _dust_threshold() -> Decimal:
+    return Decimal(str(getattr(settings, "DUST_THRESHOLD", Decimal("1.00")))).quantize(
+        Decimal("0.01")
+    )
+
+
 def _validate_topup_amount(
     tenant: "Tenant",
     amount: Decimal,
     currency: str,
+    *,
+    bypass_min_topup: bool = False,
 ) -> None:
     if not isinstance(amount, Decimal) or amount <= Decimal("0.00"):
         raise ValidationError("Amount must be a positive Decimal.")
-    if amount < tenant.min_topup_amount:
+    if bypass_min_topup:
+        dust_floor = _dust_threshold()
+        if amount < dust_floor:
+            raise ValidationError(f"Amount must be at least {dust_floor} {currency}.")
+    elif amount < tenant.min_topup_amount:
         raise ValidationError(
             f"Amount must be at least {tenant.min_topup_amount} {currency}."
         )
@@ -244,6 +258,10 @@ def build_topup_order_payload(
     payload = {
         "order_id": order.id,
         "order_status": order.status,
+        "order_purpose": order.order_purpose,
+        "target_offer_id": order.target_offer_id,
+        "target_lesson_option": order.target_lesson_option,
+        "locked_checkout_snapshot": order.locked_checkout_snapshot or {},
         "is_late_order": is_late_order,
         "amount": f"{order.amount:.2f}",
         "currency": order.currency,
@@ -293,6 +311,15 @@ def build_topup_order_payload(
     return payload
 
 
+def _has_active_order_payment_or_claim(order: Order) -> bool:
+    if order.claimed_at is not None:
+        return True
+    return Payment.objects.filter(
+        order=order,
+        status__in=ACTIVE_ORDER_LOCKING_PAYMENT_STATUSES,
+    ).exists()
+
+
 def create_topup_order(
     *,
     tenant: "Tenant",
@@ -300,56 +327,133 @@ def create_topup_order(
     amount: Decimal,
     currency: str = "USD",
     idempotency_key: Optional[str] = None,
+    order_purpose: str = Order.Purpose.WALLET_TOPUP,
+    target_offer: Optional["PackageOffer"] = None,
+    target_lesson_option: str = "",
+    locked_checkout_snapshot: Optional[dict] = None,
 ) -> Order:
     """
     Creates or returns an active unexpired pending top-up Order for the given student and tenant.
-    Validates minimum top-up amount and snapshots active payment instructions.
+    Validates purpose invariants and minimum amount (min_topup_amount for WALLET_TOPUP,
+    DUST_THRESHOLD for PACKAGE_CHECKOUT / SINGLE_LESSON_TOPUP).
+    On replacement checkout, auto-cancels unclaimed payment-less PENDING orders and raises
+    TopupOrderConflictError (409) when an active manual claim or crypto payment is in flight.
     """
-    _validate_topup_amount(tenant, amount, currency)
+    if order_purpose not in Order.Purpose.values:
+        raise ValidationError(f"Unsupported order purpose: {order_purpose!r}.")
+
+    is_checkout = order_purpose in (
+        Order.Purpose.PACKAGE_CHECKOUT,
+        Order.Purpose.SINGLE_LESSON_TOPUP,
+    )
+    _validate_topup_amount(
+        tenant,
+        amount,
+        currency,
+        bypass_min_topup=is_checkout,
+    )
+
+    if order_purpose == Order.Purpose.PACKAGE_CHECKOUT:
+        if target_offer is None:
+            raise ValidationError(
+                "Target package offer is required for package checkout."
+            )
+        if target_offer.tenant_id != tenant.id:
+            raise ValidationError("Target offer does not belong to this workspace.")
+        if target_lesson_option:
+            raise ValidationError(
+                "Lesson option must be empty for package checkout orders."
+            )
+    elif order_purpose == Order.Purpose.SINGLE_LESSON_TOPUP:
+        if target_lesson_option not in Order.ALLOWED_SINGLE_LESSON_OPTIONS:
+            raise ValidationError(
+                "Valid target_lesson_option is required for single-lesson checkout."
+            )
+        if target_offer is not None:
+            raise ValidationError(
+                "Target offer must be empty for single-lesson checkout orders."
+            )
+    else:
+        if target_offer is not None or target_lesson_option:
+            raise ValidationError(
+                "Wallet top-up orders cannot specify a target offer or lesson option."
+            )
 
     now = timezone.now()
-    existing_order = get_active_pending_order(tenant, student)
-    if existing_order is not None:
-        return existing_order
-
-    # Prioritize crypto_usdt active address, fallback to any active address for the tenant
-    active_address = get_active_crypto_receiving_address(tenant)
-    if active_address is None:
-        active_address = (
-            PaymentAddress.objects.filter(
+    with transaction.atomic():
+        pending_orders = list(
+            Order.objects.select_for_update()
+            .filter(
                 tenant=tenant,
-                status=PaymentAddress.Status.ACTIVE,
+                student=student,
+                status=Order.Status.PENDING,
+                expires_at__gt=now,
             )
-            .order_by("id")
-            .first()
+            .order_by("-created_at", "-id")
         )
+        if pending_orders:
+            existing_order = pending_orders[0]
+            if (
+                order_purpose == Order.Purpose.WALLET_TOPUP
+                and existing_order.order_purpose == Order.Purpose.WALLET_TOPUP
+            ):
+                return existing_order
 
-    if active_address is None:
-        raise ValidationError("No active payment address configured for this tenant.")
+            for stale in pending_orders:
+                if _has_active_order_payment_or_claim(stale):
+                    raise TopupOrderConflictError(
+                        "An active payment claim or verification is already in progress "
+                        "for your current order. Please wait for it to finish before "
+                        "starting a new checkout."
+                    )
+            for stale in pending_orders:
+                stale.status = Order.Status.CANCELLED
+                stale.save(update_fields=["status"])
 
-    snapshot = {
-        "provider": active_address.provider,
-        "address": active_address.address,
-        "receiving_address": active_address.address,
-    }
+        # Prioritize crypto_usdt active address, fallback to any active address for the tenant
+        active_address = get_active_crypto_receiving_address(tenant)
+        if active_address is None:
+            active_address = (
+                PaymentAddress.objects.filter(
+                    tenant=tenant,
+                    status=PaymentAddress.Status.ACTIVE,
+                )
+                .order_by("id")
+                .first()
+            )
 
-    expiry_hours = getattr(settings, "ORDER_EXPIRY_HOURS", 24)
-    expires_at = now + timedelta(hours=expiry_hours)
+        if active_address is None:
+            raise ValidationError(
+                "No active payment address configured for this tenant."
+            )
 
-    if not idempotency_key:
-        idempotency_key = f"tenant_{tenant.id}:order_{uuid.uuid4().hex}"
+        snapshot = {
+            "provider": active_address.provider,
+            "address": active_address.address,
+            "receiving_address": active_address.address,
+        }
 
-    order = Order.objects.create(
-        tenant=tenant,
-        student=student,
-        amount=amount,
-        currency=currency,
-        status=Order.Status.PENDING,
-        payment_instructions_snapshot=snapshot,
-        idempotency_key=idempotency_key,
-        expires_at=expires_at,
-    )
-    return order
+        expiry_hours = getattr(settings, "ORDER_EXPIRY_HOURS", 24)
+        expires_at = now + timedelta(hours=expiry_hours)
+
+        if not idempotency_key:
+            idempotency_key = f"tenant_{tenant.id}:order_{uuid.uuid4().hex}"
+
+        order = Order.objects.create(
+            tenant=tenant,
+            student=student,
+            amount=amount,
+            currency=currency,
+            status=Order.Status.PENDING,
+            order_purpose=order_purpose,
+            target_offer=target_offer,
+            target_lesson_option=target_lesson_option,
+            locked_checkout_snapshot=dict(locked_checkout_snapshot or {}),
+            payment_instructions_snapshot=snapshot,
+            idempotency_key=idempotency_key,
+            expires_at=expires_at,
+        )
+        return order
 
 
 def _lock_owned_pending_order(
@@ -781,18 +885,186 @@ def _build_topup_ledger_description(payment: Payment) -> str:
     return f"Manual top-up: {payment.external_id}"[:255]
 
 
+_PACKAGE_FALLBACK_REASON_TEXT: dict[str, str] = {
+    "order_grace_expired": "your checkout order expired past the auto-activation grace window",
+    "wallet_frozen": "your wallet is currently frozen",
+    "insufficient_balance": (
+        "your available balance after the deposit was less than the package total"
+    ),
+    "order_already_fulfilled": "this package checkout order was already fulfilled",
+}
+
+
+def _describe_package_fallback_reason(reason: str) -> str:
+    return _PACKAGE_FALLBACK_REASON_TEXT.get(
+        reason,
+        "automatic package activation could not be completed",
+    )
+
+
+def _dispatch_post_credit_outcomes(
+    *,
+    locked_payment: Payment,
+    locked_order: Optional[Order],
+    locked_wallet: Wallet,
+    credit_entry: LedgerEntry,
+    student: "User",
+    fulfillment_result,
+) -> None:
+    is_crypto = locked_payment.provider == DEFAULT_RECEIVING_ADDRESS_PROVIDER
+    if is_crypto:
+        resolve_topup_needs_review_notifications(payment=locked_payment)
+
+    if fulfillment_result is not None:
+        if fulfillment_result.outcome == "package_activated":
+            pkg = fulfillment_result.student_package
+            redirect_url = reverse("booking:student_booking")
+            title = (
+                "Deposit Verified & Package Activated"
+                if is_crypto
+                else "Top-Up Credited & Package Activated"
+            )
+            verb = "verified" if is_crypto else "credited"
+            _create_dedup_notification(
+                recipient=student,
+                event_type=Notification.EventType.PACKAGE_ACTIVATED,
+                level=Notification.Level.SUCCESS,
+                title=title,
+                message=(
+                    f"Your ${locked_payment.net_amount:.2f} {locked_payment.currency} "
+                    f"deposit was {verb} and your {pkg.title} package "
+                    f"({pkg.total_credits} lessons) is now active."
+                ),
+                action_url=redirect_url,
+                dedup_key=f"package_activated_payment:{locked_payment.id}",
+                metadata={
+                    "payment_id": locked_payment.id,
+                    "order_id": locked_payment.order_id,
+                    "student_package_id": pkg.id,
+                    "fulfillment_outcome": "package_activated",
+                },
+            )
+            if is_crypto:
+                schedule_payment_topup_status_updated(
+                    payment=locked_payment,
+                    student_id=student.id,
+                    message=f"Deposit verified & {pkg.title} package activated.",
+                    extra_payload={
+                        "fulfillment_outcome": "package_activated",
+                        "student_package_id": pkg.id,
+                        "redirect_url": redirect_url,
+                    },
+                )
+        else:
+            schedule_wallet_balance_updated(
+                locked_wallet,
+                entry_id=credit_entry.id,
+                entry_type=credit_entry.entry_type,
+                amount=credit_entry.amount,
+            )
+            reason_text = _describe_package_fallback_reason(
+                fulfillment_result.fallback_reason
+            )
+            redirect_url = reverse("wallet:student_wallet")
+            _create_dedup_notification(
+                recipient=student,
+                event_type=Notification.EventType.TOPUP_CREDITED,
+                level=Notification.Level.INFO,
+                title="Deposit Credited to Available Balance",
+                message=(
+                    f"+${locked_payment.net_amount:.2f} {locked_payment.currency} has been "
+                    f"credited to your available balance ({reason_text})."
+                ),
+                action_url=redirect_url,
+                dedup_key=f"topup_credited:{locked_payment.id}",
+                metadata={
+                    "payment_id": locked_payment.id,
+                    "order_id": locked_payment.order_id,
+                    "txhash": locked_payment.txhash or "",
+                    "amount": f"{locked_payment.net_amount:.2f}",
+                    "currency": locked_payment.currency,
+                    "fulfillment_outcome": "package_fallback",
+                    "fallback_reason": fulfillment_result.fallback_reason,
+                },
+            )
+            if is_crypto:
+                schedule_payment_topup_status_updated(
+                    payment=locked_payment,
+                    student_id=student.id,
+                    message=(f"Deposit credited to available balance ({reason_text})."),
+                    extra_payload={
+                        "fulfillment_outcome": "package_fallback",
+                        "fallback_reason": fulfillment_result.fallback_reason,
+                        "redirect_url": redirect_url,
+                    },
+                )
+    elif (
+        locked_order is not None
+        and locked_order.order_purpose == Order.Purpose.SINGLE_LESSON_TOPUP
+    ):
+        redirect_url = (
+            f"{reverse('booking:student_booking')}"
+            f"?lesson_option={locked_order.target_lesson_option}"
+        )
+        if is_crypto:
+            _create_dedup_notification(
+                recipient=student,
+                event_type=Notification.EventType.TOPUP_CREDITED,
+                level=Notification.Level.SUCCESS,
+                title="Deposit Credited – Ready to Book",
+                message=(
+                    f"+${locked_payment.net_amount:.2f} {locked_payment.currency} from your "
+                    "BEP-20 USDT deposit has been credited to your wallet. "
+                    "You can now book your lesson."
+                ),
+                action_url=redirect_url,
+                dedup_key=f"topup_credited:{locked_payment.id}",
+                metadata={
+                    "payment_id": locked_payment.id,
+                    "order_id": locked_payment.order_id,
+                    "txhash": locked_payment.txhash or "",
+                    "amount": f"{locked_payment.net_amount:.2f}",
+                    "currency": locked_payment.currency,
+                    "fulfillment_outcome": "single_lesson_ready",
+                    "target_lesson_option": locked_order.target_lesson_option,
+                },
+            )
+            schedule_payment_topup_status_updated(
+                payment=locked_payment,
+                student_id=student.id,
+                message="Deposit verified! Redirecting to book your lesson.",
+                extra_payload={
+                    "fulfillment_outcome": "single_lesson_ready",
+                    "target_lesson_option": locked_order.target_lesson_option,
+                    "redirect_url": redirect_url,
+                },
+            )
+    elif is_crypto:
+        schedule_topup_credited_notification(
+            payment=locked_payment,
+            student=student,
+        )
+        schedule_payment_topup_status_updated(
+            payment=locked_payment,
+            student_id=student.id,
+        )
+
+
 def mark_payment_successful(
     *,
     payment: Payment,
     raw_metadata: Optional[dict] = None,
+    target_offer: Optional["PackageOffer"] = None,
 ) -> Payment:
     """
     Marks a payment as COMPLETED and credits the student's wallet atomically.
-    Executes under transaction.atomic() with consistent lock ordering:
-    Order (if linked) -> Payment -> Wallet (or Payment -> Wallet when order is None).
-    Idempotent: does nothing if payment is already COMPLETED.
-    Strictly rejects REJECTED/FAILED payments and CANCELLED orders.
+    For PACKAGE_CHECKOUT orders or explicit manual target_offer fulfillment,
+    executes atomic Auto-Fulfill under Order -> Payment -> Wallet -> StudentPackage
+    locks while suppressing intermediate balance WS flicker and sending a single
+    unified notification, status frame, and receipt email on commit.
     """
+    from packages.services import fulfill_package_order
+
     with transaction.atomic():
         locked_order, locked_payment = lock_order_then_payment(payment=payment)
 
@@ -823,23 +1095,54 @@ def mark_payment_successful(
         )
         locked_wallet = Wallet.objects.select_for_update().get(pk=wallet.pk)
 
+        is_package_checkout = (
+            locked_order is not None
+            and locked_order.order_purpose == Order.Purpose.PACKAGE_CHECKOUT
+        ) or (target_offer is not None)
+
         idempotency_key = (
             f"tenant:{locked_payment.tenant_id}:payment:{locked_payment.id}:credit"
         )
-        credit_wallet(
+        credit_entry = credit_wallet(
             tenant=locked_payment.tenant,
             wallet=locked_wallet,
             amount=locked_payment.net_amount,
             idempotency_key=idempotency_key,
             reference_id=locked_payment.external_id,
             description=_build_topup_ledger_description(locked_payment),
+            emit_ws_event=not is_package_checkout,
         )
 
         now = timezone.now()
+        fulfillment_result = None
+        if is_package_checkout:
+            fulfillment_result = fulfill_package_order(
+                locked_order=locked_order,
+                locked_payment=locked_payment,
+                locked_wallet=locked_wallet,
+                now=now,
+                target_offer=target_offer,
+            )
+
         locked_payment.status = Payment.Status.COMPLETED
         locked_payment.completed_at = now
+        meta = dict(locked_payment.raw_metadata or {})
         if raw_metadata:
-            locked_payment.raw_metadata.update(raw_metadata)
+            meta.update(raw_metadata)
+        if fulfillment_result is not None:
+            meta["fulfillment_outcome"] = fulfillment_result.outcome
+            if fulfillment_result.student_package is not None:
+                meta["student_package_id"] = fulfillment_result.student_package.id
+                meta["student_package_title"] = fulfillment_result.student_package.title
+            if fulfillment_result.fallback_reason:
+                meta["fallback_reason"] = fulfillment_result.fallback_reason
+        elif (
+            locked_order is not None
+            and locked_order.order_purpose == Order.Purpose.SINGLE_LESSON_TOPUP
+        ):
+            meta["fulfillment_outcome"] = "single_lesson_ready"
+            meta["target_lesson_option"] = locked_order.target_lesson_option
+        locked_payment.raw_metadata = meta
         locked_payment.save(update_fields=["status", "completed_at", "raw_metadata"])
 
         if locked_order and locked_order.status in (
@@ -850,18 +1153,16 @@ def mark_payment_successful(
             locked_order.completed_at = now
             locked_order.save(update_fields=["status", "completed_at"])
 
-        import payments.tasks as payment_tasks
+        _dispatch_post_credit_outcomes(
+            locked_payment=locked_payment,
+            locked_order=locked_order,
+            locked_wallet=locked_wallet,
+            credit_entry=credit_entry,
+            student=student,
+            fulfillment_result=fulfillment_result,
+        )
 
-        if locked_payment.provider == DEFAULT_RECEIVING_ADDRESS_PROVIDER:
-            resolve_topup_needs_review_notifications(payment=locked_payment)
-            schedule_topup_credited_notification(
-                payment=locked_payment,
-                student=student,
-            )
-            schedule_payment_topup_status_updated(
-                payment=locked_payment,
-                student_id=student.id,
-            )
+        import payments.tasks as payment_tasks
 
         transaction.on_commit(
             lambda pid=locked_payment.id: payment_tasks.safe_send_topup_credited_email(
@@ -922,6 +1223,7 @@ def schedule_payment_topup_status_updated(
     payment: Payment,
     student_id: Optional[int] = None,
     message: str = "",
+    extra_payload: Optional[dict] = None,
 ) -> None:
     """
     Emit a live topup_status_updated WebSocket frame on transaction commit so the
@@ -936,20 +1238,23 @@ def schedule_payment_topup_status_updated(
         return
 
     meta = payment.raw_metadata or {}
+    payload = {
+        "type": "topup_status_updated",
+        "payment_id": payment.id,
+        "order_id": payment.order_id,
+        "tenant_id": payment.tenant_id,
+        "txhash": payment.txhash or "",
+        "status": payment.status,
+        "review_reason": meta.get("review_reason") or "",
+        "failure_reason": meta.get("failure_reason") or "",
+        "message": message,
+    }
+    if extra_payload:
+        payload.update(extra_payload)
     schedule_user_ws_event(
         user_id=resolved_student,
         label="top-up status update",
-        payload={
-            "type": "topup_status_updated",
-            "payment_id": payment.id,
-            "order_id": payment.order_id,
-            "tenant_id": payment.tenant_id,
-            "txhash": payment.txhash or "",
-            "status": payment.status,
-            "review_reason": meta.get("review_reason") or "",
-            "failure_reason": meta.get("failure_reason") or "",
-            "message": message,
-        },
+        payload=payload,
     )
 
 
@@ -1227,14 +1532,26 @@ def process_manual_topup(
     admin_user: "User",
     notes: str = "",
     idempotency_key: Optional[str] = None,
+    target_offer: Optional["PackageOffer"] = None,
 ) -> Payment:
     """
     Ingests and fulfills an offline manual deposit from a student verified by an admin/teacher.
-    Enforces tenant minimum top-up, prefixes external_id with tenant_{id}:manual_{reference_id},
-    creates the Payment initially in INITIATED status, and marks it successful via mark_payment_successful.
-    Records structured audit log.
+    When `target_offer` is provided, bypasses tenant min_topup_amount (still requiring
+    amount > $0.00), validates active offer + PRIVATE eligibility + combined balance under
+    Payment -> Wallet lock order, credits the full amount, and atomically locks StudentPackage.
     """
-    _validate_topup_amount(tenant, amount, tenant.default_currency)
+    from packages.services import validate_manual_topup_offer_eligibility
+
+    if target_offer is not None:
+        if not isinstance(amount, Decimal) or amount <= Decimal("0.00"):
+            raise ValidationError("Amount must be greater than zero.")
+        validate_manual_topup_offer_eligibility(
+            tenant=tenant,
+            student=student,
+            target_offer=target_offer,
+        )
+    else:
+        _validate_topup_amount(tenant, amount, tenant.default_currency)
 
     if not reference_id or not reference_id.strip():
         raise ValidationError("Reference ID cannot be empty.")
@@ -1251,20 +1568,27 @@ def process_manual_topup(
             if txhash is not None and existing_payment.txhash is None:
                 existing_payment.txhash = txhash
                 existing_payment.save(update_fields=["txhash"])
-            return mark_payment_successful(payment=existing_payment)
-
-        # Look for matching active, unexpired pending Order with the same amount
-        matching_order = (
-            Order.objects.filter(
-                tenant=tenant,
-                student=student,
-                amount=amount,
-                status=Order.Status.PENDING,
-                expires_at__gt=timezone.now(),
+            return mark_payment_successful(
+                payment=existing_payment,
+                target_offer=target_offer,
             )
-            .order_by("-created_at")
-            .first()
-        )
+
+        if target_offer is not None:
+            matching_order = None
+        else:
+            # Look for matching active, unexpired pending WALLET_TOPUP Order with the same amount
+            matching_order = (
+                Order.objects.filter(
+                    tenant=tenant,
+                    student=student,
+                    amount=amount,
+                    order_purpose=Order.Purpose.WALLET_TOPUP,
+                    status=Order.Status.PENDING,
+                    expires_at__gt=timezone.now(),
+                )
+                .order_by("-created_at")
+                .first()
+            )
 
         raw_metadata = {
             "reference_id": clean_ref,
@@ -1274,6 +1598,8 @@ def process_manual_topup(
         }
         if idempotency_key:
             raw_metadata["idempotency_key"] = idempotency_key
+        if target_offer is not None:
+            raw_metadata["target_offer_id"] = target_offer.id
 
         payment = Payment.objects.create(
             tenant=tenant,
@@ -1293,6 +1619,7 @@ def process_manual_topup(
         completed_payment = mark_payment_successful(
             payment=payment,
             raw_metadata=raw_metadata,
+            target_offer=target_offer,
         )
 
         logger.info(

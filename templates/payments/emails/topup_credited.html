@@ -10,17 +10,33 @@
 </div>
 
 <h1 style="margin: 0 0 16px; font-size: 22px; font-weight: 700; color: #2F3E32; line-height: 1.3;">
-    Your Wallet Has Been Credited!
+    {% if fulfillment_outcome == "package_activated" and student_package %}Deposit Verified &amp; Package Activated!{% else %}Your Wallet Has Been Credited!{% endif %}
 </h1>
 
 <p style="margin: 0 0 20px; font-size: 15px; color: #5C6E61; line-height: 1.6;">
+    {% if fulfillment_outcome == "package_activated" and student_package %}
+    Hello <strong>{{ student_name }}</strong>, your deposit of <strong>${{ amount_credited|floatformat:2 }} {{ currency }}</strong> has been verified and your <strong>{{ student_package.title }}</strong> package ({{ student_package.total_credits }} lessons) is now active.
+    {% elif fulfillment_outcome == "package_fallback" %}
+    Hello <strong>{{ student_name }}</strong>, your deposit of <strong>${{ amount_credited|floatformat:2 }} {{ currency }}</strong> has been verified and credited to your Available Balance. Automatic package activation did not run because {{ fallback_reason_text }}.
+    {% else %}
     Hello <strong>{{ student_name }}</strong>, your deposit of <strong>${{ amount_credited|floatformat:2 }} {{ currency }}</strong> has been verified and credited to your prepaid lesson wallet.
+    {% endif %}
 </p>
 
 <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #F8FAF9; border-radius: 12px; border: 1px solid #E8F0EA; margin-bottom: 24px;">
     <tr>
         <td style="padding: 20px;">
             <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+                {% if fulfillment_outcome == "package_activated" and student_package %}
+                <tr>
+                    <td style="padding: 6px 0; font-size: 13px; color: #5C6E61; width: 40%; font-weight: 500;">Active Package</td>
+                    <td style="padding: 6px 0; font-size: 14px; color: #2F3E32; font-weight: 700;">{{ student_package.title }} ({{ student_package.total_credits }} &times; {{ student_package.duration_minutes }} min)</td>
+                </tr>
+                <tr>
+                    <td style="padding: 6px 0; font-size: 13px; color: #5C6E61; font-weight: 500;">Package Total</td>
+                    <td style="padding: 6px 0; font-size: 14px; color: #2F3E32; font-weight: 600;">${{ student_package.total_paid|floatformat:2 }} {{ currency }}</td>
+                </tr>
+                {% endif %}
                 <tr>
                     <td style="padding: 6px 0; font-size: 13px; color: #5C6E61; width: 40%; font-weight: 500;">Amount Credited</td>
                     <td style="padding: 6px 0; font-size: 14px; color: #065F46; font-weight: 700;">+${{ amount_credited|floatformat:2 }} {{ currency }}</td>
@@ -29,6 +45,12 @@
                     <td style="padding: 6px 0; font-size: 13px; color: #5C6E61; font-weight: 500;">Updated Available Balance</td>
                     <td style="padding: 6px 0; font-size: 14px; color: #2F3E32; font-weight: 600;">${{ available_balance|floatformat:2 }} {{ currency }}</td>
                 </tr>
+                {% if package_balance %}
+                <tr>
+                    <td style="padding: 6px 0; font-size: 13px; color: #5C6E61; font-weight: 500;">Package Balance</td>
+                    <td style="padding: 6px 0; font-size: 14px; color: #2F3E32; font-weight: 600;">${{ package_balance|floatformat:2 }} {{ currency }}</td>
+                </tr>
+                {% endif %}
                 {% if deposit_method %}
                 <tr>
                     <td style="padding: 6px 0; font-size: 13px; color: #5C6E61; font-weight: 500;">Deposit Method</td>
