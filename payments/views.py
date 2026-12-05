@@ -342,7 +342,7 @@ _TEACHER_ACTIVITY_SPECS: dict[str, TeacherActivitySpec] = {
         "Package Clawback", "-", "finance-amount-debit"
     ),
     LedgerEntry.EntryType.PACKAGE_RELEASE: TeacherActivitySpec(
-        "Package Refund", "", "finance-amount-neutral"
+        "Package Release", "", "finance-amount-neutral"
     ),
     LedgerEntry.EntryType.PACKAGE_WAIVER: TeacherActivitySpec(
         "Package Waiver", "+", "finance-amount-credit"

@@ -249,7 +249,7 @@ _STATIC_STUDENT_DESCRIPTIONS: dict[str, str] = {
     LedgerEntry.EntryType.PAYOUT_SETTLE: "Refund Completed",
     LedgerEntry.EntryType.PACKAGE_LOCK: "Lesson Package Purchase",
     LedgerEntry.EntryType.PACKAGE_CLAWBACK: "Package Discount Clawback",
-    LedgerEntry.EntryType.PACKAGE_RELEASE: "Package Cancellation Refund",
+    LedgerEntry.EntryType.PACKAGE_RELEASE: "Package Cancellation Release",
     LedgerEntry.EntryType.PACKAGE_EXPIRE_FORFEIT: "Expired Package Settlement",
 }
 

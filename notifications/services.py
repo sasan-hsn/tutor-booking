@@ -153,6 +153,7 @@ class WalletToastSpec(NamedTuple):
     level: str
     title: str
     message_suffix: str
+    sign: str = "+"
 
 
 _WALLET_CREDIT_TOAST_SPECS: dict[str, WalletToastSpec] = {
@@ -175,31 +176,37 @@ _WALLET_CREDIT_TOAST_SPECS: dict[str, WalletToastSpec] = {
         "info",
         "Lesson Package Purchased",
         "has been locked into your package balance.",
+        sign="",
     ),
     "PACKAGE_CONSUME": WalletToastSpec(
         "info",
         "Package Credit Settled",
         "package credit has been settled.",
+        sign="",
     ),
     "PACKAGE_CLAWBACK": WalletToastSpec(
         "info",
         "Package Discount Clawback",
         "clawback applied on package cancellation.",
+        sign="",
     ),
     "PACKAGE_RELEASE": WalletToastSpec(
         "success",
-        "Package Refund Released",
+        "Package Funds Released",
         "has been released to your available balance.",
+        sign="+",
     ),
     "PACKAGE_WAIVER": WalletToastSpec(
         "success",
         "Package Penalty Waived",
         "package credit has been restored.",
+        sign="",
     ),
     "PACKAGE_EXPIRE_FORFEIT": WalletToastSpec(
         "info",
         "Expired Package Settled",
         "expired package balance settled.",
+        sign="",
     ),
 }
 
@@ -271,7 +278,7 @@ def schedule_wallet_balance_updated(
         "settled_balance": f"{wallet.settled_balance:.2f}",
         "level": spec.level,
         "title": spec.title,
-        "message": f"+${amount:.2f} {wallet.currency} {spec.message_suffix}",
+        "message": f"{spec.sign}${amount:.2f} {wallet.currency} {spec.message_suffix}",
         "action_url": reverse("wallet:student_wallet"),
     }
     schedule_user_ws_event(

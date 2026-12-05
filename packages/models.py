@@ -159,7 +159,12 @@ class PackageOffer(models.Model):
                     }
                 )
 
-        if self.teacher_id and self.duration_minutes in (25, 50) and self.lesson_count:
+        if (
+            self.is_active
+            and self.teacher_id
+            and self.duration_minutes in (25, 50)
+            and self.lesson_count
+        ):
             from packages.services import get_teacher_base_rate, resolve_offer_price
 
             base_rate = get_teacher_base_rate(self.teacher, self.duration_minutes)

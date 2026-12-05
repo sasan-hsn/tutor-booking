@@ -193,6 +193,27 @@ class PackageOfferModelAndPricingTests(TestCase):
         c2 = self._make_offer(duration_minutes=50, lesson_count=7, title="Custom 7b")
         self.assertNotEqual(c1.pk, c2.pk)
 
+    def test_inactive_offer_can_be_cleaned_even_if_teacher_lowers_base_rate(self):
+        offer = self._make_offer(
+            duration_minutes=50,
+            lesson_count=2,
+            pricing_mode=PackageOffer.PricingMode.FIXED_PRICE,
+            discount_percent=None,
+            fixed_total_price=Decimal("30.00"),
+            is_active=True,
+        )
+        # Teacher lowers regular 50m rate from 19.00 -> 10.00 (2 * 10 = 20 < 30)
+        self.teacher.lesson_price = Decimal("10.00")
+        self.teacher.save()
+        try:
+            with self.assertRaises(ValidationError):
+                offer.full_clean()
+            offer.is_active = False
+            offer.full_clean()
+        finally:
+            self.teacher.lesson_price = Decimal("19.00")
+            self.teacher.save()
+
 
 class StudentPackageAndExpiryLogTests(TestCase):
     @classmethod

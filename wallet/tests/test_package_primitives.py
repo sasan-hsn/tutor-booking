@@ -289,6 +289,17 @@ class WalletPackagePrimitivesTests(TestCase):
         self.assertEqual(lock_entry.student_display.category, "PACKAGE")
         self.assertEqual(lock_entry.student_display.impact_direction, "negative")
         self.assertEqual(lock_entry.student_display.formatted_impact, "-$40.00")
+        self.assertEqual(lock_entry.student_description, "Lesson Package Purchase")
+
+        rel_entry = release_package_funds(
+            self.wallet,
+            Decimal("10.00"),
+            idempotency_key="disp-rel-10",
+            description="Release 10",
+            metadata={"package_id": 1},
+        )
+        attach_student_ledger_display_fields([rel_entry], ZoneInfo("UTC"))
+        self.assertEqual(rel_entry.student_description, "Package Cancellation Release")
 
         self.assertEqual(
             set(get_entry_types_for_student_category("PACKAGE")),

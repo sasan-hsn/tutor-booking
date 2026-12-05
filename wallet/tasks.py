@@ -15,7 +15,8 @@ def _emit_reconciliation_sentry_alert(discrepancy: dict) -> None:
         f"settled={discrepancy['settled_discrepancy']}, "
         f"reserved={discrepancy['reserved_discrepancy']}, "
         f"package={discrepancy.get('package_discrepancy', Decimal('0.00'))}, "
-        f"contract={discrepancy.get('package_contract_discrepancy', Decimal('0.00'))}"
+        f"contract={discrepancy.get('package_contract_discrepancy', Decimal('0.00'))}, "
+        f"booking_mismatches={len(discrepancy.get('package_booking_discrepancies', []))}"
     )
     payload = {
         "wallet_id": discrepancy["wallet_id"],
@@ -32,6 +33,9 @@ def _emit_reconciliation_sentry_alert(discrepancy: dict) -> None:
         "reserved_discrepancy": f"{discrepancy['reserved_discrepancy']:.2f}",
         "package_discrepancy": f"{discrepancy.get('package_discrepancy', Decimal('0.00')):.2f}",
         "package_contract_discrepancy": f"{discrepancy.get('package_contract_discrepancy', Decimal('0.00')):.2f}",
+        "package_booking_mismatches_count": len(
+            discrepancy.get("package_booking_discrepancies", [])
+        ),
     }
 
     with sentry_sdk.new_scope() as scope:
