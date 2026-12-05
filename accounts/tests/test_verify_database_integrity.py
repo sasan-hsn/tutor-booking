@@ -202,7 +202,10 @@ class VerifyDatabaseIntegrityTests(TestCase):
         self.assertIn("Unapplied migration: accounts.9999_fake_migration", output)
 
     def test_referential_integrity_missing_profile_for_teacher(self):
-        # Delete Tenant then the TeacherProfile while keeping the user
+        # Delete PackageOffers, Tenant, then TeacherProfile while keeping the user
+        from packages.models import PackageOffer
+
+        PackageOffer.objects.filter(teacher=self.teacher_profile).delete()
         Tenant.objects.filter(teacher_profile=self.teacher_profile).delete()
         TeacherProfile.objects.filter(id=self.teacher_profile.id).delete()
 

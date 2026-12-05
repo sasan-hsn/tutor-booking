@@ -171,6 +171,36 @@ _WALLET_CREDIT_TOAST_SPECS: dict[str, WalletToastSpec] = {
         "Wallet Balance Adjusted",
         "credit adjustment has been applied to your wallet.",
     ),
+    "PACKAGE_LOCK": WalletToastSpec(
+        "info",
+        "Lesson Package Purchased",
+        "has been locked into your package balance.",
+    ),
+    "PACKAGE_CONSUME": WalletToastSpec(
+        "info",
+        "Package Credit Settled",
+        "package credit has been settled.",
+    ),
+    "PACKAGE_CLAWBACK": WalletToastSpec(
+        "info",
+        "Package Discount Clawback",
+        "clawback applied on package cancellation.",
+    ),
+    "PACKAGE_RELEASE": WalletToastSpec(
+        "success",
+        "Package Refund Released",
+        "has been released to your available balance.",
+    ),
+    "PACKAGE_WAIVER": WalletToastSpec(
+        "success",
+        "Package Penalty Waived",
+        "package credit has been restored.",
+    ),
+    "PACKAGE_EXPIRE_FORFEIT": WalletToastSpec(
+        "info",
+        "Expired Package Settled",
+        "expired package balance settled.",
+    ),
 }
 
 
@@ -237,6 +267,7 @@ def schedule_wallet_balance_updated(
         "currency": wallet.currency,
         "available_balance": f"{wallet.available_balance:.2f}",
         "reserved_balance": f"{wallet.reserved_balance:.2f}",
+        "package_balance": f"{wallet.package_balance:.2f}",
         "settled_balance": f"{wallet.settled_balance:.2f}",
         "level": spec.level,
         "title": spec.title,

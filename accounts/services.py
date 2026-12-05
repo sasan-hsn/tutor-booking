@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from accounts.models import StudentProfile, Tenant
 from booking.models import Booking
+from packages.models import StudentPackage
 from payments.models import Payout
 from wallet.models import Wallet
 
@@ -92,6 +93,12 @@ def _validate_deactivation_eligibility(locked_user: "UserType") -> None:
                 f"balance of {wallet.reserved_balance} {wallet.currency}. Settle, "
                 "release, or cancel all active booking or payout holds before deactivation."
             )
+        if wallet.package_balance != Decimal("0.00"):
+            raise ValidationError(
+                f"Cannot deactivate user: wallet #{wallet.id} has an active package "
+                f"balance of {wallet.package_balance} {wallet.currency}. Cancel, exhaust, "
+                "or forfeit all lesson packages before deactivation."
+            )
         if wallet.available_balance != Decimal("0.00"):
             raise ValidationError(
                 f"Cannot deactivate user: wallet #{wallet.id} has an available "
@@ -104,6 +111,16 @@ def _validate_deactivation_eligibility(locked_user: "UserType") -> None:
                 f"balance of {wallet.settled_balance} {wallet.currency}. Refund or "
                 "settle the remaining funds to 0.00 before deactivation."
             )
+
+    if StudentPackage.objects.filter(
+        student=locked_user,
+        status__in=[StudentPackage.Status.ACTIVE, StudentPackage.Status.EXPIRED],
+        forfeited_at__isnull=True,
+    ).exists():
+        raise ValidationError(
+            "Cannot deactivate user: account has active or un-forfeited lesson packages. "
+            "Cancel, exhaust, or forfeit all lesson packages before deactivation."
+        )
 
     student_bookings = Booking.objects.filter(student=locked_user)
     if student_bookings.filter(status=Booking.Status.DISPUTING).exists():

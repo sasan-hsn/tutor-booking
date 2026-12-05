@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Case, DecimalField, F, Sum, Value, When
+from django.db.models import Case, Count, DecimalField, F, Sum, Value, When
 from django.utils import timezone
 
 from notifications.services import schedule_wallet_balance_updated
@@ -42,6 +42,7 @@ SETTLED_INCREMENT_ENTRY_TYPES = frozenset(
         LedgerEntry.EntryType.CREDIT,
         LedgerEntry.EntryType.WAIVER,
         LedgerEntry.EntryType.ADJUSTMENT_CREDIT,
+        LedgerEntry.EntryType.PACKAGE_WAIVER,
     }
 )
 
@@ -50,6 +51,9 @@ SETTLED_DECREMENT_ENTRY_TYPES = frozenset(
         LedgerEntry.EntryType.CONSUME,
         LedgerEntry.EntryType.PAYOUT_SETTLE,
         LedgerEntry.EntryType.ADJUSTMENT_DEBIT,
+        LedgerEntry.EntryType.PACKAGE_CONSUME,
+        LedgerEntry.EntryType.PACKAGE_CLAWBACK,
+        LedgerEntry.EntryType.PACKAGE_EXPIRE_FORFEIT,
     }
 )
 
@@ -69,12 +73,37 @@ RESERVED_DECREMENT_ENTRY_TYPES = frozenset(
     }
 )
 
+PACKAGE_INCREMENT_ENTRY_TYPES = frozenset(
+    {
+        LedgerEntry.EntryType.PACKAGE_LOCK,
+        LedgerEntry.EntryType.PACKAGE_WAIVER,
+    }
+)
+
+PACKAGE_DECREMENT_ENTRY_TYPES = frozenset(
+    {
+        LedgerEntry.EntryType.PACKAGE_CONSUME,
+        LedgerEntry.EntryType.PACKAGE_CLAWBACK,
+        LedgerEntry.EntryType.PACKAGE_RELEASE,
+        LedgerEntry.EntryType.PACKAGE_EXPIRE_FORFEIT,
+    }
+)
+
+ALLOWED_PACKAGE_CONSUME_ENTRY_TYPES = frozenset(
+    {
+        LedgerEntry.EntryType.PACKAGE_CONSUME,
+        LedgerEntry.EntryType.PACKAGE_CLAWBACK,
+        LedgerEntry.EntryType.PACKAGE_EXPIRE_FORFEIT,
+    }
+)
+
 STUDENT_LEDGER_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("CREDIT", "Credit"),
     ("HOLD", "Hold"),
     ("RELEASE", "Release"),
     ("SETTLEMENT", "Settlement"),
     ("REFUND", "Refund"),
+    ("PACKAGE", "Package"),
 )
 
 
@@ -114,6 +143,24 @@ _STUDENT_ENTRY_CLASSIFICATION: dict[str, _EntryClassification] = {
     ),
     LedgerEntry.EntryType.PAYOUT_SETTLE: _EntryClassification(
         "REFUND", "neutral", "Refund sent from hold"
+    ),
+    LedgerEntry.EntryType.PACKAGE_LOCK: _EntryClassification(
+        "PACKAGE", "negative", "Locked for lesson package"
+    ),
+    LedgerEntry.EntryType.PACKAGE_CONSUME: _EntryClassification(
+        "PACKAGE", "neutral", "Used package credit"
+    ),
+    LedgerEntry.EntryType.PACKAGE_CLAWBACK: _EntryClassification(
+        "PACKAGE", "neutral", "Package discount clawback"
+    ),
+    LedgerEntry.EntryType.PACKAGE_RELEASE: _EntryClassification(
+        "PACKAGE", "positive", "Released from package"
+    ),
+    LedgerEntry.EntryType.PACKAGE_WAIVER: _EntryClassification(
+        "PACKAGE", "neutral", "Package penalty waiver"
+    ),
+    LedgerEntry.EntryType.PACKAGE_EXPIRE_FORFEIT: _EntryClassification(
+        "PACKAGE", "neutral", "Expired package settled"
     ),
 }
 
@@ -190,6 +237,8 @@ _BOOKING_DESCRIPTION_TEMPLATES: dict[str, str] = {
     LedgerEntry.EntryType.RELEASE: "Lesson Hold Released",
     LedgerEntry.EntryType.CONSUME: "Lesson Settlement",
     LedgerEntry.EntryType.WAIVER: "Penalty Waiver Credit",
+    LedgerEntry.EntryType.PACKAGE_CONSUME: "Package Lesson Settlement",
+    LedgerEntry.EntryType.PACKAGE_WAIVER: "Package Penalty Waiver",
 }
 
 _STATIC_STUDENT_DESCRIPTIONS: dict[str, str] = {
@@ -198,6 +247,10 @@ _STATIC_STUDENT_DESCRIPTIONS: dict[str, str] = {
     LedgerEntry.EntryType.PAYOUT_HOLD: "Refund Request Hold",
     LedgerEntry.EntryType.PAYOUT_RELEASE: "Refund Hold Released",
     LedgerEntry.EntryType.PAYOUT_SETTLE: "Refund Completed",
+    LedgerEntry.EntryType.PACKAGE_LOCK: "Lesson Package Purchase",
+    LedgerEntry.EntryType.PACKAGE_CLAWBACK: "Package Discount Clawback",
+    LedgerEntry.EntryType.PACKAGE_RELEASE: "Package Cancellation Refund",
+    LedgerEntry.EntryType.PACKAGE_EXPIRE_FORFEIT: "Expired Package Settlement",
 }
 
 
@@ -273,9 +326,9 @@ def attach_student_ledger_display_fields(
             entry_type=entry.entry_type,
             amount=entry.amount,
         )
-        entry.available_after = (entry.settled_after - entry.reserved_after).quantize(
-            Decimal("0.01")
-        )
+        entry.available_after = (
+            entry.settled_after - entry.reserved_after - entry.package_after
+        ).quantize(Decimal("0.01"))
         entry.student_description = format_student_ledger_description(entry)
 
 
@@ -287,6 +340,7 @@ class StudentWalletSnapshot(NamedTuple):
     settled_balance: Decimal
     currency: str
     is_frozen: bool
+    package_balance: Decimal = Decimal("0.00")
 
 
 def get_student_wallet_snapshot(
@@ -324,6 +378,7 @@ def get_student_wallet_snapshot(
             settled_balance=Decimal("0.00"),
             currency=tenant.default_currency if tenant is not None else "USD",
             is_frozen=False,
+            package_balance=Decimal("0.00"),
         )
     else:
         snapshot = StudentWalletSnapshot(
@@ -334,6 +389,7 @@ def get_student_wallet_snapshot(
             settled_balance=wallet.settled_balance,
             currency=wallet.currency,
             is_frozen=wallet.is_frozen,
+            package_balance=wallet.package_balance,
         )
 
     if request is not None:
@@ -344,12 +400,13 @@ def get_student_wallet_snapshot(
 class ExpectedBalances(NamedTuple):
     expected_settled: Decimal
     expected_reserved: Decimal
+    expected_package: Decimal = Decimal("0.00")
 
 
 def compute_expected_balances(wallet: Wallet) -> ExpectedBalances:
     """
-    Computes expected settled and reserved balances directly from the wallet's immutable LedgerEntries.
-    Uses database-level conditional aggregation for speed and precision.
+    Computes expected settled, reserved, and package balances directly from the wallet's
+    immutable LedgerEntries. Uses database-level conditional aggregation for speed and precision.
     """
     aggregates = wallet.entries.aggregate(
         settled_inc=Sum(
@@ -380,6 +437,20 @@ def compute_expected_balances(wallet: Wallet) -> ExpectedBalances:
                 output_field=DecimalField(max_digits=12, decimal_places=2),
             )
         ),
+        package_inc=Sum(
+            Case(
+                When(entry_type__in=PACKAGE_INCREMENT_ENTRY_TYPES, then=F("amount")),
+                default=Value(Decimal("0.00")),
+                output_field=DecimalField(max_digits=12, decimal_places=2),
+            )
+        ),
+        package_dec=Sum(
+            Case(
+                When(entry_type__in=PACKAGE_DECREMENT_ENTRY_TYPES, then=F("amount")),
+                default=Value(Decimal("0.00")),
+                output_field=DecimalField(max_digits=12, decimal_places=2),
+            )
+        ),
     )
 
     settled = (aggregates["settled_inc"] or Decimal("0.00")) - (
@@ -388,17 +459,78 @@ def compute_expected_balances(wallet: Wallet) -> ExpectedBalances:
     reserved = (aggregates["reserved_inc"] or Decimal("0.00")) - (
         aggregates["reserved_dec"] or Decimal("0.00")
     )
+    package = (aggregates["package_inc"] or Decimal("0.00")) - (
+        aggregates["package_dec"] or Decimal("0.00")
+    )
 
     return ExpectedBalances(
         expected_settled=settled.quantize(Decimal("0.01")),
         expected_reserved=reserved.quantize(Decimal("0.01")),
+        expected_package=package.quantize(Decimal("0.01")),
     )
+
+
+def _audit_package_contracts(wallet: Wallet) -> tuple[Decimal, Decimal, list[dict]]:
+    from booking.models import Booking
+    from packages.models import StudentPackage
+
+    packages = list(
+        StudentPackage.objects.filter(
+            tenant_id=wallet.tenant_id,
+            student_id=wallet.user_id,
+        )
+    )
+    contract_package_total = sum(
+        (pkg.remaining_value for pkg in packages),
+        Decimal("0.00"),
+    ).quantize(Decimal("0.01"))
+    package_contract_discrepancy = (
+        wallet.package_balance - contract_package_total
+    ).quantize(Decimal("0.01"))
+
+    booking_discrepancies: list[dict] = []
+    if packages:
+        reserved_rows = (
+            Booking.objects.filter(
+                student_package_id__in=[pkg.id for pkg in packages],
+                payment_status=Booking.PaymentStatus.RESERVED,
+            )
+            .values("student_package_id")
+            .annotate(
+                reserved_count=Count("id"),
+                reserved_sum=Sum("held_amount"),
+            )
+        )
+        reserved_by_pkg = {row["student_package_id"]: row for row in reserved_rows}
+        for pkg in packages:
+            row = reserved_by_pkg.get(pkg.id)
+            expected_credits = int(row["reserved_count"]) if row else 0
+            expected_amount = (
+                (row["reserved_sum"] or Decimal("0.00")).quantize(Decimal("0.01"))
+                if row
+                else Decimal("0.00")
+            )
+            if (
+                pkg.reserved_credits != expected_credits
+                or pkg.reserved_amount != expected_amount
+            ):
+                booking_discrepancies.append(
+                    {
+                        "package_id": pkg.id,
+                        "cached_reserved_credits": pkg.reserved_credits,
+                        "expected_reserved_credits": expected_credits,
+                        "cached_reserved_amount": pkg.reserved_amount,
+                        "expected_reserved_amount": expected_amount,
+                    }
+                )
+
+    return contract_package_total, package_contract_discrepancy, booking_discrepancies
 
 
 def audit_wallet(*, wallet: Wallet) -> dict:
     """
-    Audits a single wallet's cached balance against its immutable ledger entries.
-    Returns a structured dictionary detailing balances and discrepancies.
+    Audits a single wallet's cached balance against its immutable ledger entries
+    and cross-checks package contracts and reserved package bookings.
     """
     breakdown = compute_expected_balances(wallet)
     settled_diff = (wallet.settled_balance - breakdown.expected_settled).quantize(
@@ -407,8 +539,21 @@ def audit_wallet(*, wallet: Wallet) -> dict:
     reserved_diff = (wallet.reserved_balance - breakdown.expected_reserved).quantize(
         Decimal("0.01")
     )
-    has_discrepancy = (settled_diff != Decimal("0.00")) or (
-        reserved_diff != Decimal("0.00")
+    package_diff = (wallet.package_balance - breakdown.expected_package).quantize(
+        Decimal("0.01")
+    )
+    (
+        contract_package_total,
+        package_contract_discrepancy,
+        package_booking_discrepancies,
+    ) = _audit_package_contracts(wallet)
+
+    has_discrepancy = (
+        (settled_diff != Decimal("0.00"))
+        or (reserved_diff != Decimal("0.00"))
+        or (package_diff != Decimal("0.00"))
+        or (package_contract_discrepancy != Decimal("0.00"))
+        or bool(package_booking_discrepancies)
     )
 
     return {
@@ -421,15 +566,22 @@ def audit_wallet(*, wallet: Wallet) -> dict:
         "expected_settled": breakdown.expected_settled,
         "cached_reserved": wallet.reserved_balance,
         "expected_reserved": breakdown.expected_reserved,
+        "cached_package": wallet.package_balance,
+        "expected_package": breakdown.expected_package,
         "settled_discrepancy": settled_diff,
         "reserved_discrepancy": reserved_diff,
+        "package_discrepancy": package_diff,
+        "contract_package_total": contract_package_total,
+        "package_contract_discrepancy": package_contract_discrepancy,
+        "package_booking_discrepancies": package_booking_discrepancies,
         "has_discrepancy": has_discrepancy,
     }
 
 
 def reconcile_wallet_balances(*, tenant: "Tenant | None" = None) -> list[dict]:
     """
-    Scans active wallets and computes discrepancies between cached snapshots and ledger entries.
+    Scans active wallets and computes discrepancies between cached snapshots, ledger entries,
+    and StudentPackage / Booking contracts.
     Emits a CRITICAL log entry for any detected mismatch.
     Returns a list of audit discrepancy records.
     """
@@ -445,7 +597,8 @@ def reconcile_wallet_balances(*, tenant: "Tenant | None" = None) -> list[dict]:
         if audit_res["has_discrepancy"]:
             logger.critical(
                 "Wallet balance discrepancy detected: wallet_id=%s tenant_id=%s user_id=%s "
-                "cached_settled=%s expected_settled=%s cached_reserved=%s expected_reserved=%s",
+                "cached_settled=%s expected_settled=%s cached_reserved=%s expected_reserved=%s "
+                "cached_package=%s expected_package=%s contract_package=%s booking_mismatches=%s",
                 wallet.id,
                 wallet.tenant_id,
                 wallet.user_id,
@@ -453,6 +606,10 @@ def reconcile_wallet_balances(*, tenant: "Tenant | None" = None) -> list[dict]:
                 audit_res["expected_settled"],
                 audit_res["cached_reserved"],
                 audit_res["expected_reserved"],
+                audit_res["cached_package"],
+                audit_res["expected_package"],
+                audit_res["contract_package_total"],
+                len(audit_res["package_booking_discrepancies"]),
             )
             discrepancies.append(audit_res)
 
@@ -493,26 +650,42 @@ def repair_wallet_cache(
 
         old_settled = locked_wallet.settled_balance
         old_reserved = locked_wallet.reserved_balance
+        old_package = locked_wallet.package_balance
         expected_settled = audit_res["expected_settled"]
         expected_reserved = audit_res["expected_reserved"]
+        expected_package = audit_res["expected_package"]
         has_discrepancy = audit_res["has_discrepancy"]
+        ledger_has_discrepancy = (
+            (audit_res["settled_discrepancy"] != Decimal("0.00"))
+            or (audit_res["reserved_discrepancy"] != Decimal("0.00"))
+            or (audit_res["package_discrepancy"] != Decimal("0.00"))
+        )
 
-        if commit and has_discrepancy:
+        if commit and ledger_has_discrepancy:
             locked_wallet.settled_balance = expected_settled
             locked_wallet.reserved_balance = expected_reserved
+            locked_wallet.package_balance = expected_package
             locked_wallet.save(
-                update_fields=["settled_balance", "reserved_balance", "updated_at"]
+                update_fields=[
+                    "settled_balance",
+                    "reserved_balance",
+                    "package_balance",
+                    "updated_at",
+                ]
             )
 
             logger.info(
                 "Wallet balance cache repaired: wallet_id=%s admin_id=%s "
-                "settled_before=%s settled_after=%s reserved_before=%s reserved_after=%s",
+                "settled_before=%s settled_after=%s reserved_before=%s reserved_after=%s "
+                "package_before=%s package_after=%s",
                 locked_wallet.id,
                 admin_user.id if admin_user else None,
                 old_settled,
                 expected_settled,
                 old_reserved,
                 expected_reserved,
+                old_package,
+                expected_package,
             )
 
         return {
@@ -521,11 +694,25 @@ def repair_wallet_cache(
             "committed": commit,
             "has_discrepancy": has_discrepancy,
             "settled_before": old_settled,
-            "settled_after": (expected_settled if commit else old_settled),
+            "settled_after": (
+                expected_settled if (commit and ledger_has_discrepancy) else old_settled
+            ),
             "reserved_before": old_reserved,
-            "reserved_after": (expected_reserved if commit else old_reserved),
+            "reserved_after": (
+                expected_reserved
+                if (commit and ledger_has_discrepancy)
+                else old_reserved
+            ),
+            "package_before": old_package,
+            "package_after": (
+                expected_package if (commit and ledger_has_discrepancy) else old_package
+            ),
             "expected_settled": expected_settled,
             "expected_reserved": expected_reserved,
+            "expected_package": expected_package,
+            "contract_package_total": audit_res["contract_package_total"],
+            "package_contract_discrepancy": audit_res["package_contract_discrepancy"],
+            "package_booking_discrepancies": audit_res["package_booking_discrepancies"],
         }
 
 
@@ -548,6 +735,7 @@ def _lock_wallet(tenant: "Tenant", wallet: Wallet) -> Wallet:
 def _sync_wallet_instance(wallet: Wallet, locked_wallet: Wallet) -> None:
     wallet.settled_balance = locked_wallet.settled_balance
     wallet.reserved_balance = locked_wallet.reserved_balance
+    wallet.package_balance = locked_wallet.package_balance
     wallet.updated_at = locked_wallet.updated_at
 
 
@@ -613,6 +801,7 @@ def credit_wallet(
             amount=amount,
             settled_after=locked_wallet.settled_balance,
             reserved_after=locked_wallet.reserved_balance,
+            package_after=locked_wallet.package_balance,
             idempotency_key=idempotency_key,
             reference_id=reference_id,
             description=description,
@@ -669,6 +858,7 @@ def reserve_funds(
             amount=amount,
             settled_after=locked_wallet.settled_balance,
             reserved_after=locked_wallet.reserved_balance,
+            package_after=locked_wallet.package_balance,
             idempotency_key=idempotency_key,
             reference_id=reference_id,
             description=description,
@@ -737,6 +927,7 @@ def adjust_wallet(
             amount=amount,
             settled_after=locked_wallet.settled_balance,
             reserved_after=locked_wallet.reserved_balance,
+            package_after=locked_wallet.package_balance,
             idempotency_key=idempotency_key,
             reference_id=reference_id,
             description=description,
@@ -884,6 +1075,7 @@ def settle_booking(
             amount=amount,
             settled_after=locked_wallet.settled_balance,
             reserved_after=locked_wallet.reserved_balance,
+            package_after=locked_wallet.package_balance,
             idempotency_key=f"tenant:{tenant.id}:booking:{locked_booking.id}:settle",
             reference_id=f"booking_{locked_booking.id}",
             description=(
@@ -952,6 +1144,7 @@ def waive_penalty(
             amount=amount,
             settled_after=locked_wallet.settled_balance,
             reserved_after=locked_wallet.reserved_balance,
+            package_after=locked_wallet.package_balance,
             idempotency_key=f"tenant:{tenant.id}:booking:{locked_booking.id}:waiver",
             reference_id=f"booking_{locked_booking.id}",
             description=description,
@@ -973,3 +1166,213 @@ def waive_penalty(
             entry.id,
         )
         return entry
+
+
+def _resolve_package_reference_id(
+    *,
+    booking: "Booking | None" = None,
+    metadata: dict | None = None,
+    idempotency_key: str,
+) -> str:
+    if booking is not None:
+        return f"booking_{booking.id}"
+    if metadata:
+        if metadata.get("reference_id"):
+            return str(metadata["reference_id"])[:128]
+        if metadata.get("package_id") is not None:
+            return f"package_{metadata['package_id']}"[:128]
+    return idempotency_key[:128]
+
+
+def _apply_package_wallet_mutation(
+    *,
+    wallet: Wallet,
+    amount: Decimal,
+    entry_type: str,
+    settled_delta: Decimal,
+    package_delta: Decimal,
+    idempotency_key: str,
+    description: str,
+    booking: "Booking | None" = None,
+    metadata: dict | None = None,
+    emit_ws_event: bool = True,
+    block_if_frozen: bool = False,
+) -> LedgerEntry:
+    """
+    Shared atomic helper for package-balance wallet mutations under Wallet select_for_update lock.
+    """
+    _validate_positive_decimal(amount)
+
+    with transaction.atomic():
+        locked_wallet = _lock_wallet(wallet.tenant, wallet)
+
+        if block_if_frozen and locked_wallet.is_frozen:
+            raise WalletFrozenError(
+                f"Wallet {locked_wallet.pk} is frozen; cannot lock package funds."
+            )
+
+        if package_delta > Decimal("0.00") and settled_delta == Decimal("0.00"):
+            if locked_wallet.available_balance < package_delta:
+                raise InsufficientBalanceError(
+                    f"Insufficient available balance: required {package_delta}, "
+                    f"available {locked_wallet.available_balance}."
+                )
+        if package_delta < Decimal("0.00"):
+            needed = abs(package_delta)
+            if locked_wallet.package_balance < needed:
+                raise InsufficientBalanceError(
+                    f"Insufficient package balance: required {needed}, "
+                    f"package_balance={locked_wallet.package_balance}."
+                )
+        if settled_delta < Decimal("0.00"):
+            needed = abs(settled_delta)
+            if locked_wallet.settled_balance < needed:
+                raise InsufficientBalanceError(
+                    f"Insufficient settled balance: required {needed}, "
+                    f"settled_balance={locked_wallet.settled_balance}."
+                )
+
+        update_fields = ["package_balance", "updated_at"]
+        locked_wallet.package_balance += package_delta
+        if settled_delta != Decimal("0.00"):
+            locked_wallet.settled_balance += settled_delta
+            update_fields.append("settled_balance")
+        locked_wallet.save(update_fields=update_fields)
+
+        reference_id = _resolve_package_reference_id(
+            booking=booking,
+            metadata=metadata,
+            idempotency_key=idempotency_key,
+        )
+        entry = LedgerEntry.objects.create(
+            tenant=locked_wallet.tenant,
+            wallet=locked_wallet,
+            entry_type=entry_type,
+            amount=amount,
+            settled_after=locked_wallet.settled_balance,
+            reserved_after=locked_wallet.reserved_balance,
+            package_after=locked_wallet.package_balance,
+            idempotency_key=idempotency_key,
+            reference_id=reference_id,
+            description=description[:255],
+        )
+
+        if emit_ws_event:
+            schedule_wallet_balance_updated(
+                locked_wallet,
+                entry_id=entry.id,
+                entry_type=entry_type,
+                amount=amount,
+            )
+
+        _sync_wallet_instance(wallet, locked_wallet)
+        return entry
+
+
+def lock_package_funds(
+    wallet: Wallet,
+    amount: Decimal,
+    *,
+    idempotency_key: str,
+    description: str,
+    metadata: dict | None = None,
+    emit_ws_event: bool = True,
+) -> LedgerEntry:
+    """Lock funds from available_balance into package_balance via PACKAGE_LOCK."""
+    return _apply_package_wallet_mutation(
+        wallet=wallet,
+        amount=amount,
+        entry_type=LedgerEntry.EntryType.PACKAGE_LOCK,
+        settled_delta=Decimal("0.00"),
+        package_delta=amount,
+        idempotency_key=idempotency_key,
+        description=description,
+        metadata=metadata,
+        emit_ws_event=emit_ws_event,
+        block_if_frozen=True,
+    )
+
+
+def consume_package_funds(
+    wallet: Wallet,
+    amount: Decimal,
+    *,
+    idempotency_key: str,
+    description: str,
+    entry_type: str = LedgerEntry.EntryType.PACKAGE_CONSUME,
+    booking: "Booking | None" = None,
+    metadata: dict | None = None,
+    emit_ws_event: bool = True,
+) -> LedgerEntry:
+    """
+    Consume package funds from settled_balance and package_balance via
+    PACKAGE_CONSUME, PACKAGE_CLAWBACK, or PACKAGE_EXPIRE_FORFEIT.
+    """
+    if entry_type not in ALLOWED_PACKAGE_CONSUME_ENTRY_TYPES:
+        raise InvalidEntryTypeError(
+            f"Entry type {entry_type!r} is not allowed for consume_package_funds. "
+            f"Allowed: {sorted(ALLOWED_PACKAGE_CONSUME_ENTRY_TYPES)}"
+        )
+    return _apply_package_wallet_mutation(
+        wallet=wallet,
+        amount=amount,
+        entry_type=entry_type,
+        settled_delta=-amount,
+        package_delta=-amount,
+        idempotency_key=idempotency_key,
+        description=description,
+        booking=booking,
+        metadata=metadata,
+        emit_ws_event=emit_ws_event,
+        block_if_frozen=False,
+    )
+
+
+def release_package_funds(
+    wallet: Wallet,
+    amount: Decimal,
+    *,
+    idempotency_key: str,
+    description: str,
+    metadata: dict | None = None,
+    emit_ws_event: bool = True,
+) -> LedgerEntry:
+    """Release funds from package_balance back to available_balance via PACKAGE_RELEASE."""
+    return _apply_package_wallet_mutation(
+        wallet=wallet,
+        amount=amount,
+        entry_type=LedgerEntry.EntryType.PACKAGE_RELEASE,
+        settled_delta=Decimal("0.00"),
+        package_delta=-amount,
+        idempotency_key=idempotency_key,
+        description=description,
+        metadata=metadata,
+        emit_ws_event=emit_ws_event,
+        block_if_frozen=False,
+    )
+
+
+def waive_package_funds(
+    wallet: Wallet,
+    amount: Decimal,
+    *,
+    idempotency_key: str,
+    description: str,
+    booking: "Booking | None" = None,
+    metadata: dict | None = None,
+    emit_ws_event: bool = True,
+) -> LedgerEntry:
+    """Restore consumed package funds into settled_balance and package_balance via PACKAGE_WAIVER."""
+    return _apply_package_wallet_mutation(
+        wallet=wallet,
+        amount=amount,
+        entry_type=LedgerEntry.EntryType.PACKAGE_WAIVER,
+        settled_delta=amount,
+        package_delta=amount,
+        idempotency_key=idempotency_key,
+        description=description,
+        booking=booking,
+        metadata=metadata,
+        emit_ws_event=emit_ws_event,
+        block_if_frozen=False,
+    )

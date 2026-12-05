@@ -4,7 +4,7 @@
             <div class="finance-summary-label">Total Student Balances</div>
             <div class="finance-summary-value">${{ total_settled|floatformat:2 }}</div>
             <div class="finance-summary-sub">
-                ${{ total_available|floatformat:2 }} available &middot; ${{ total_reserved|floatformat:2 }} reserved
+                ${{ total_available|floatformat:2 }} available &middot; ${{ total_reserved|floatformat:2 }} reserved{% if total_package %} &middot; ${{ total_package|floatformat:2 }} in packages{% endif %}
             </div>
         </div>
     </div>

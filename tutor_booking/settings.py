@@ -70,6 +70,7 @@ INSTALLED_APPS = [
     "chat",
     "wallet",
     "payments",
+    "packages",
 ]
 
 MIDDLEWARE = [

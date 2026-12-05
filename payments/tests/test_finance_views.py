@@ -14,6 +14,7 @@ from accounts.tests.base import RoleTestCase
 from booking.models import Booking
 from booking.services import open_dispute
 from notifications.models import Notification
+from packages.models import PackageOffer, StudentPackage
 from payments.models import Order, Payment, PaymentAddress, Payout
 from payments.services import (
     create_payout_request,
@@ -25,7 +26,12 @@ from payments.services import (
     verify_and_reserve_payout,
 )
 from wallet.models import LedgerEntry, Wallet
-from wallet.services import credit_wallet, get_or_create_wallet, reserve_funds
+from wallet.services import (
+    credit_wallet,
+    get_or_create_wallet,
+    lock_package_funds,
+    reserve_funds,
+)
 
 User = get_user_model()
 
@@ -277,6 +283,94 @@ class TeacherFinanceOverviewAndClaimsTests(RoleTestCase):
         self.assertContains(response, "ref_seed_80")
         self.assertNotContains(response, "Other tenant credit")
         self.assertNotContains(response, "500.00")
+
+    def test_overview_isolates_package_balance_and_package_booking_holds(self):
+        from zoneinfo import ZoneInfo
+
+        from payments.views import _build_finance_context
+
+        wallet = get_or_create_wallet(self.tenant, self.student_user)
+        credit_wallet(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("150.00"),
+            idempotency_key="fin-pkg-credit-150",
+            reference_id="fin_pkg_150",
+            description="Deposit 150",
+        )
+        reserve_funds(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("20.00"),
+            idempotency_key="fin-pkg-cash-hold-20",
+            reference_id="booking_cash_1",
+            description="Cash lesson hold",
+        )
+        lock_package_funds(
+            wallet,
+            Decimal("90.00"),
+            idempotency_key="fin-pkg-lock-90",
+            description="Package purchase",
+            metadata={"package_id": 1},
+        )
+        offer = PackageOffer.objects.filter(
+            tenant=self.tenant,
+            offer_kind=PackageOffer.OfferKind.STANDARD,
+        ).first()
+        pkg = StudentPackage.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            teacher=self.teacher,
+            source_offer=offer,
+            title=offer.title,
+            duration_minutes=offer.duration_minutes,
+            total_credits=offer.lesson_count,
+            total_paid=Decimal("90.00"),
+            regular_unit_price_snapshot=Decimal("20.00"),
+            reserved_credits=1,
+            reserved_amount=Decimal("18.00"),
+        )
+        now = timezone.now()
+        # Cash-held booking (included in active_holds)
+        Booking.objects.create(
+            student=self.student_user,
+            teacher=self.teacher,
+            start_at=now + timedelta(days=2),
+            end_at=now + timedelta(days=2, minutes=50),
+            status=Booking.Status.CONFIRMED,
+            price=Decimal("20.00"),
+            payment_status=Booking.PaymentStatus.RESERVED,
+            held_amount=Decimal("20.00"),
+        )
+        # Package-backed booking (excluded from cash active_holds)
+        Booking.objects.create(
+            student=self.student_user,
+            teacher=self.teacher,
+            student_package=pkg,
+            start_at=now + timedelta(days=3),
+            end_at=now + timedelta(days=3, minutes=50),
+            status=Booking.Status.CONFIRMED,
+            price=Decimal("18.00"),
+            payment_status=Booking.PaymentStatus.RESERVED,
+            held_amount=Decimal("18.00"),
+        )
+
+        ctx = _build_finance_context(self.tenant, self.teacher, ZoneInfo("UTC"))
+        self.assertEqual(ctx["total_settled"], Decimal("150.00"))
+        self.assertEqual(ctx["total_reserved"], Decimal("20.00"))
+        self.assertEqual(ctx["total_package"], Decimal("90.00"))
+        self.assertEqual(ctx["total_available"], Decimal("40.00"))
+        self.assertEqual(ctx["active_holds_total"], Decimal("20.00"))
+        self.assertEqual(ctx["active_holds_count"], 1)
+
+        response = self.teacher_client.get(reverse("payments:teacher_finance"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "$150.00")
+        self.assertContains(response, "$40.00 available")
+        self.assertContains(response, "$20.00 reserved")
+        self.assertContains(response, "$90.00 in packages")
+        self.assertContains(response, "1 active held lesson")
+        self.assertNotContains(response, "$130.00 available")
 
     def test_activity_history_displays_plain_english_labels_colors_and_copyable_refs(
         self,

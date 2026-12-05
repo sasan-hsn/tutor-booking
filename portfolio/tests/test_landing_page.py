@@ -50,6 +50,9 @@ class LandingPagePricingTests(RoleTestCase):
         self.assertNotContains(response, "First trial session free")
 
     def test_landing_page_empty_state_when_no_teacher_profile(self):
+        from packages.models import PackageOffer
+
+        PackageOffer.objects.all().delete()
         Tenant.objects.all().delete()
         TeacherProfile.objects.all().delete()
         response = self.client.get(reverse("portfolio:landing_page"))

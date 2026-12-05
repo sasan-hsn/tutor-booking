@@ -29,9 +29,9 @@ User = get_user_model()
 
 
 class StudentLedgerClassificationTests(SimpleTestCase):
-    """Unit tests for mapping all 10 LedgerEntry.EntryType values to 5 categories and net impacts."""
+    """Unit tests for mapping all 16 LedgerEntry.EntryType values to 6 categories and net impacts."""
 
-    def test_all_ten_entry_types_map_to_expected_categories_and_net_impacts(self):
+    def test_all_entry_types_map_to_expected_categories_and_net_impacts(self):
         expected = {
             LedgerEntry.EntryType.CREDIT: ("CREDIT", "positive", "+$25.00"),
             LedgerEntry.EntryType.WAIVER: ("CREDIT", "positive", "+$25.00"),
@@ -47,12 +47,22 @@ class StudentLedgerClassificationTests(SimpleTestCase):
             LedgerEntry.EntryType.PAYOUT_HOLD: ("REFUND", "negative", "-$25.00"),
             LedgerEntry.EntryType.PAYOUT_RELEASE: ("REFUND", "positive", "+$25.00"),
             LedgerEntry.EntryType.PAYOUT_SETTLE: ("REFUND", "neutral", "$25.00"),
+            LedgerEntry.EntryType.PACKAGE_LOCK: ("PACKAGE", "negative", "-$25.00"),
+            LedgerEntry.EntryType.PACKAGE_CONSUME: ("PACKAGE", "neutral", "$25.00"),
+            LedgerEntry.EntryType.PACKAGE_CLAWBACK: ("PACKAGE", "neutral", "$25.00"),
+            LedgerEntry.EntryType.PACKAGE_RELEASE: ("PACKAGE", "positive", "+$25.00"),
+            LedgerEntry.EntryType.PACKAGE_WAIVER: ("PACKAGE", "neutral", "$25.00"),
+            LedgerEntry.EntryType.PACKAGE_EXPIRE_FORFEIT: (
+                "PACKAGE",
+                "neutral",
+                "$25.00",
+            ),
         }
 
         self.assertEqual(set(expected.keys()), set(LedgerEntry.EntryType.values))
         self.assertEqual(
             [code for code, _ in STUDENT_LEDGER_CATEGORIES],
-            ["CREDIT", "HOLD", "RELEASE", "SETTLEMENT", "REFUND"],
+            ["CREDIT", "HOLD", "RELEASE", "SETTLEMENT", "REFUND", "PACKAGE"],
         )
 
         for entry_type, (category, direction, formatted) in expected.items():

@@ -215,6 +215,13 @@ class Booking(models.Model):
     teacher = models.ForeignKey(
         "portfolio.TeacherProfile", on_delete=models.CASCADE, related_name="bookings"
     )
+    student_package = models.ForeignKey(
+        "packages.StudentPackage",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="bookings",
+    )
     start_at = models.DateTimeField()
     end_at = models.DateTimeField()
     duration_minutes = models.PositiveSmallIntegerField(

@@ -14,6 +14,7 @@ class WalletAdmin(ReadOnlyModelAdmin):
         "currency",
         "settled_balance",
         "reserved_balance",
+        "package_balance",
         "is_frozen",
         "updated_at",
     )
@@ -31,6 +32,7 @@ class LedgerEntryAdmin(ReadOnlyModelAdmin):
         "amount",
         "settled_after",
         "reserved_after",
+        "package_after",
         "reference_id",
         "created_at",
     )

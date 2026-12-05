@@ -26,6 +26,11 @@ class Wallet(models.Model):
         decimal_places=2,
         default=Decimal("0.00"),
     )
+    package_balance = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
     is_frozen = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -45,19 +50,27 @@ class Wallet(models.Model):
                 name="wallet_reserved_balance_non_negative",
             ),
             models.CheckConstraint(
-                condition=models.Q(settled_balance__gte=models.F("reserved_balance")),
-                name="wallet_settled_gte_reserved",
+                condition=models.Q(package_balance__gte=Decimal("0.00")),
+                name="wallet_package_balance_non_negative",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    settled_balance__gte=models.F("reserved_balance")
+                    + models.F("package_balance")
+                ),
+                name="wallet_settled_gte_reserved_plus_package",
             ),
         ]
 
     @property
     def available_balance(self) -> Decimal:
-        return self.settled_balance - self.reserved_balance
+        return self.settled_balance - self.reserved_balance - self.package_balance
 
     def __str__(self):
         return (
             f"Wallet({self.user.username}, {self.currency}, "
-            f"settled={self.settled_balance}, reserved={self.reserved_balance})"
+            f"settled={self.settled_balance}, reserved={self.reserved_balance}, "
+            f"package={self.package_balance})"
         )
 
 
@@ -73,6 +86,12 @@ class LedgerEntry(models.Model):
         PAYOUT_RELEASE = "PAYOUT_RELEASE", "Payout Release"
         ADJUSTMENT_CREDIT = "ADJUSTMENT_CREDIT", "Adjustment Credit"
         ADJUSTMENT_DEBIT = "ADJUSTMENT_DEBIT", "Adjustment Debit"
+        PACKAGE_LOCK = "PACKAGE_LOCK", "Package Purchase Lock"
+        PACKAGE_CONSUME = "PACKAGE_CONSUME", "Package Lesson Settlement"
+        PACKAGE_CLAWBACK = "PACKAGE_CLAWBACK", "Package Discount Clawback"
+        PACKAGE_RELEASE = "PACKAGE_RELEASE", "Package Cancellation Release"
+        PACKAGE_WAIVER = "PACKAGE_WAIVER", "Package Penalty Waiver"
+        PACKAGE_EXPIRE_FORFEIT = "PACKAGE_EXPIRE_FORFEIT", "Expired Package Settlement"
 
     tenant = models.ForeignKey(
         "accounts.Tenant",
@@ -99,6 +118,12 @@ class LedgerEntry(models.Model):
     reserved_after = models.DecimalField(
         max_digits=12,
         decimal_places=2,
+    )
+    package_after = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        db_default=Decimal("0.00"),
+        default=Decimal("0.00"),
     )
     idempotency_key = models.CharField(
         max_length=128,

@@ -60,6 +60,7 @@ class Command(BaseCommand):
                     f"[DRY RUN] Discrepancy detected for Wallet {wallet_id}:\n"
                     f"  Settled:  cached={result['settled_before']} -> expected={result['expected_settled']}\n"
                     f"  Reserved: cached={result['reserved_before']} -> expected={result['expected_reserved']}\n"
+                    f"  Package:  cached={result['package_before']} -> expected={result['expected_package']}\n"
                     "Changes were NOT committed. Pass '--commit' to persist repairs."
                 )
             )
@@ -68,6 +69,7 @@ class Command(BaseCommand):
                 self.style.SUCCESS(
                     f"Successfully repaired cache for Wallet {wallet_id}:\n"
                     f"  Settled:  {result['settled_before']} -> {result['settled_after']}\n"
-                    f"  Reserved: {result['reserved_before']} -> {result['reserved_after']}"
+                    f"  Reserved: {result['reserved_before']} -> {result['reserved_after']}\n"
+                    f"  Package:  {result['package_before']} -> {result['package_after']}"
                 )
             )

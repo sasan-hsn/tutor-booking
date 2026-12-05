@@ -22,11 +22,14 @@ from accounts.models import StudentProfile, Tenant, TermsAcceptance, User
 from accounts.services import deactivate_and_anonymize_user
 from accounts.tokens import email_verification_token_generator
 from booking.models import Booking
+from packages.models import PackageOffer, StudentPackage
 from payments.models import Order, Payment, Payout
 from wallet.models import LedgerEntry
 from wallet.services import (
+    consume_package_funds,
     credit_wallet,
     get_or_create_wallet,
+    lock_package_funds,
     reserve_funds,
     settle_booking,
 )
@@ -282,6 +285,71 @@ class DeactivateAndAnonymizeUserTests(TestCase):
         self.assertIn("dispute", str(ctx.exception).lower())
         self.student.refresh_from_db()
         self.assertTrue(self.student.is_active)
+
+    def test_rejects_deactivation_when_package_balance_or_non_forfeited_package_exists(
+        self,
+    ):
+        offer = PackageOffer.objects.filter(
+            tenant=self.tenant,
+            offer_kind=PackageOffer.OfferKind.STANDARD,
+        ).first()
+        wallet = get_or_create_wallet(self.tenant, self.student)
+        credit_wallet(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("90.00"),
+            idempotency_key="deact-pkg-credit",
+            reference_id="order-pkg-1",
+            description="Deposit for package",
+        )
+        lock_package_funds(
+            wallet,
+            Decimal("90.00"),
+            idempotency_key="deact-pkg-lock",
+            description="Lock package",
+        )
+        pkg = StudentPackage.objects.create(
+            tenant=self.tenant,
+            student=self.student,
+            teacher=self.teacher.teacher_profile,
+            source_offer=offer,
+            title=offer.title,
+            duration_minutes=offer.duration_minutes,
+            total_credits=offer.lesson_count,
+            total_paid=Decimal("90.00"),
+            regular_unit_price_snapshot=Decimal("20.00"),
+            status=StudentPackage.Status.ACTIVE,
+        )
+
+        # 1. Blocked by package_balance > 0 (even if available_balance == 0)
+        with self.assertRaises(ValidationError) as ctx:
+            deactivate_and_anonymize_user(self.student)
+        self.assertIn("package", str(ctx.exception).lower())
+
+        # 2. Release/forfeit wallet.package_balance -> 0, but pkg is EXPIRED without forfeited_at
+        consume_package_funds(
+            wallet,
+            Decimal("90.00"),
+            idempotency_key="deact-pkg-consume-all",
+            description="Consume for test",
+            entry_type=LedgerEntry.EntryType.PACKAGE_EXPIRE_FORFEIT,
+        )
+        pkg.status = StudentPackage.Status.EXPIRED
+        pkg.forfeited_at = None
+        pkg.save(update_fields=["status", "forfeited_at"])
+
+        with self.assertRaises(ValidationError) as ctx2:
+            deactivate_and_anonymize_user(self.student)
+        self.assertIn("package", str(ctx2.exception).lower())
+
+        # 3. Once forfeited_at is recorded (and package_balance == 0), deactivation succeeds
+        pkg.forfeited_amount = Decimal("90.00")
+        pkg.forfeited_at = timezone.now()
+        pkg.save(update_fields=["forfeited_amount", "forfeited_at"])
+
+        deactivate_and_anonymize_user(self.student, admin_user=self.admin_user)
+        self.student.refresh_from_db()
+        self.assertFalse(self.student.is_active)
 
     def test_rejects_deactivation_of_protected_accounts(self):
         staff_user = User.objects.create_user(
