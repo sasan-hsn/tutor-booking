@@ -1,13 +1,20 @@
 Hello {{ student_name }},
 
-Your deposit of ${{ amount_credited|floatformat:2 }} {{ currency }} has been verified and credited to your prepaid lesson wallet.
+{% if fulfillment_outcome == "package_activated" and student_package %}Your deposit of ${{ amount_credited|floatformat:2 }} {{ currency }} has been verified and your {{ student_package.title }} package ({{ student_package.total_credits }} lessons) is now active.
 
+Package: {{ student_package.title }} ({{ student_package.total_credits }} x {{ student_package.duration_minutes }} min)
+Package Total Paid: ${{ student_package.total_paid|floatformat:2 }} {{ currency }}
+{% elif fulfillment_outcome == "package_fallback" %}Your deposit of ${{ amount_credited|floatformat:2 }} {{ currency }} has been verified and credited to your Available Balance. Automatic package activation did not run because {{ fallback_reason_text }}.
+{% else %}Your deposit of ${{ amount_credited|floatformat:2 }} {{ currency }} has been verified and credited to your prepaid lesson wallet.
+{% endif %}
 Amount Credited: +${{ amount_credited|floatformat:2 }} {{ currency }}
 Updated Available Balance: ${{ available_balance|floatformat:2 }} {{ currency }}
-{% if deposit_method %}Deposit Method: {{ deposit_method }}
+{% if package_balance %}Package Balance: ${{ package_balance|floatformat:2 }} {{ currency }}
+{% endif %}{% if deposit_method %}Deposit Method: {{ deposit_method }}
 {% endif %}Ledger Reference: {{ reference_display }}
 {% if order_id %}Order ID: #{{ order_id }}
 {% endif %}{% if notes %}Notes: {{ notes }}
 {% endif %}
-View your wallet: {{ wallet_url }}
+{% if fulfillment_outcome == "package_activated" or fulfillment_outcome == "single_lesson_ready" %}Book a lesson: {{ booking_url }}
+{% endif %}View your wallet: {{ wallet_url }}
 Site: {{ site_domain }}

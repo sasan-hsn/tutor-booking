@@ -76,6 +76,13 @@ class Order(models.Model):
         CANCELLED = "CANCELLED", "Cancelled"
         REJECTED = "REJECTED", "Rejected"
 
+    class Purpose(models.TextChoices):
+        WALLET_TOPUP = "WALLET_TOPUP", "Wallet Top-Up"
+        PACKAGE_CHECKOUT = "PACKAGE_CHECKOUT", "Package Checkout"
+        SINGLE_LESSON_TOPUP = "SINGLE_LESSON_TOPUP", "Single-Lesson Checkout"
+
+    ALLOWED_SINGLE_LESSON_OPTIONS = ("trial", "regular_25", "regular_50")
+
     tenant = models.ForeignKey(
         "accounts.Tenant",
         on_delete=models.PROTECT,
@@ -93,6 +100,20 @@ class Order(models.Model):
         choices=Status.choices,
         default=Status.PENDING,
     )
+    order_purpose = models.CharField(
+        max_length=24,
+        choices=Purpose.choices,
+        default=Purpose.WALLET_TOPUP,
+    )
+    target_offer = models.ForeignKey(
+        "packages.PackageOffer",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="checkout_orders",
+    )
+    target_lesson_option = models.CharField(max_length=20, blank=True, default="")
+    locked_checkout_snapshot = models.JSONField(default=dict, blank=True)
     payment_instructions_snapshot = models.JSONField(default=dict, blank=True)
     idempotency_key = models.CharField(max_length=128, unique=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -118,8 +139,79 @@ class Order(models.Model):
 
     def clean(self):
         super().clean()
+        if self.order_purpose == self.Purpose.PACKAGE_CHECKOUT:
+            if not self.target_offer_id:
+                raise ValidationError(
+                    {
+                        "target_offer": (
+                            "A target package offer is required for package checkout orders."
+                        )
+                    }
+                )
+            if self.tenant_id and self.target_offer.tenant_id != self.tenant_id:
+                raise ValidationError(
+                    {"target_offer": "Target offer must belong to the order's tenant."}
+                )
+            if self.target_lesson_option:
+                raise ValidationError(
+                    {
+                        "target_lesson_option": (
+                            "Lesson option must be empty for package checkout orders."
+                        )
+                    }
+                )
+        elif self.order_purpose == self.Purpose.SINGLE_LESSON_TOPUP:
+            if self.target_lesson_option not in self.ALLOWED_SINGLE_LESSON_OPTIONS:
+                raise ValidationError(
+                    {
+                        "target_lesson_option": (
+                            "Single-lesson checkout requires a valid lesson option."
+                        )
+                    }
+                )
+            if self.target_offer_id:
+                raise ValidationError(
+                    {
+                        "target_offer": (
+                            "Target offer must be empty for single-lesson checkout orders."
+                        )
+                    }
+                )
+        elif self.order_purpose == self.Purpose.WALLET_TOPUP:
+            if self.target_offer_id:
+                raise ValidationError(
+                    {
+                        "target_offer": (
+                            "Target offer must be empty for wallet top-up orders."
+                        )
+                    }
+                )
+            if self.target_lesson_option:
+                raise ValidationError(
+                    {
+                        "target_lesson_option": (
+                            "Lesson option must be empty for wallet top-up orders."
+                        )
+                    }
+                )
+
         if self.pk is None and self.amount is not None and self.tenant_id:
-            if self.amount < self.tenant.min_topup_amount:
+            if self.order_purpose in (
+                self.Purpose.PACKAGE_CHECKOUT,
+                self.Purpose.SINGLE_LESSON_TOPUP,
+            ):
+                dust_threshold = Decimal(
+                    str(getattr(settings, "DUST_THRESHOLD", Decimal("1.00")))
+                ).quantize(Decimal("0.01"))
+                if self.amount < dust_threshold:
+                    raise ValidationError(
+                        {
+                            "amount": (
+                                f"Amount must be at least {dust_threshold} {self.currency}."
+                            )
+                        }
+                    )
+            elif self.amount < self.tenant.min_topup_amount:
                 raise ValidationError(
                     {
                         "amount": (

@@ -358,3 +358,54 @@ class NotificationConsumerTests(TransactionTestCase):
             self.assertEqual(response, payload)
 
             await communicator.disconnect()
+
+    async def test_receives_package_wallet_and_topup_status_frames(self):
+        channel_layer = get_channel_layer()
+        communicator = await get_authenticated_communicator(
+            application, "/ws/notifications/", self.user
+        )
+        connected, _ = await communicator.connect()
+        self.assertTrue(connected)
+
+        wallet_frame = {
+            "type": "wallet_balance_updated",
+            "wallet_id": 1,
+            "tenant_id": 1,
+            "entry_id": 10,
+            "entry_type": "PACKAGE_LOCK",
+            "amount": "95.00",
+            "currency": "USD",
+            "available_balance": "0.00",
+            "reserved_balance": "0.00",
+            "package_balance": "95.00",
+            "settled_balance": "95.00",
+            "level": "info",
+            "title": "Lesson Package Purchased",
+            "message": "$95.00 USD has been locked into your package balance.",
+            "action_url": "/wallet/",
+        }
+        status_frame = {
+            "type": "topup_status_updated",
+            "payment_id": 5,
+            "order_id": 4,
+            "tenant_id": 1,
+            "txhash": "0x" + "ab" * 32,
+            "status": "COMPLETED",
+            "fulfillment_outcome": "package_activated",
+            "student_package_id": 7,
+            "redirect_url": "/dashboard/student/booking/",
+            "review_reason": "",
+            "failure_reason": "",
+            "message": "Deposit verified & 5-Lesson Pack activated.",
+        }
+
+        group_name = Notification.get_group_name(self.user.id)
+        await channel_layer.group_send(group_name, wallet_frame)
+        await channel_layer.group_send(group_name, status_frame)
+
+        recv1 = await communicator.receive_json_from()
+        recv2 = await communicator.receive_json_from()
+        self.assertEqual(recv1, wallet_frame)
+        self.assertEqual(recv2, status_frame)
+
+        await communicator.disconnect()

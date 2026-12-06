@@ -611,6 +611,7 @@ def manual_topup(request):
     reference_id = cleaned["reference_id"]
     notes = cleaned.get("notes", "")
     idempotency_key = cleaned.get("idempotency_key") or None
+    target_offer = cleaned.get("target_offer")
 
     try:
         payment = process_manual_topup(
@@ -621,6 +622,7 @@ def manual_topup(request):
             admin_user=request.user,
             notes=notes,
             idempotency_key=idempotency_key,
+            target_offer=target_offer,
         )
     except IntegrityError:
         existing = Payment.objects.filter(
@@ -640,21 +642,35 @@ def manual_topup(request):
                 },
                 status=400,
             )
-    except ValidationError as exc:
-        msg = exc.message if hasattr(exc, "message") else str(exc)
+    except (WalletFrozenError, ValidationError) as exc:
+        msg = _validation_error_message(exc)
         return JsonResponse(
             {"success": False, "error": msg, "errors": {"__all__": [msg]}},
             status=400,
         )
 
     student_name = get_user_display_name(student)
+    meta = payment.raw_metadata or {}
+    student_package_id = meta.get("student_package_id")
+    extra_payload = {"payment_id": payment.id}
+    if student_package_id is not None:
+        extra_payload["student_package_id"] = student_package_id
+        pkg_title = meta.get("student_package_title") or "package"
+        success_msg = (
+            f"Credited ${payment.net_amount:.2f} {payment.currency} to "
+            f"{student_name} and activated {pkg_title}."
+        )
+    else:
+        success_msg = (
+            f"Credited ${payment.net_amount:.2f} {payment.currency} to {student_name}."
+        )
 
     return _build_finance_action_response(
         request,
         tenant,
         teacher,
-        message=f"Credited ${payment.net_amount:.2f} {payment.currency} to {student_name}.",
-        extra={"payment_id": payment.id},
+        message=success_msg,
+        extra=extra_payload,
         partial_keys=("overview_html", "ledger_html", "claims_html"),
     )
 
@@ -1290,11 +1306,45 @@ def crypto_review_reject(request, payment_id: int):
     )
 
 
+def _run_checkout_initiate(fn):
+    """Execute a checkout order initiator and map domain errors to JSON responses."""
+    from packages.exceptions import PackageOfferNotFoundError
+
+    try:
+        return fn(), None
+    except PackageOfferNotFoundError:
+        return None, JsonResponse(
+            {"success": False, "error": "Package offer not found."},
+            status=404,
+        )
+    except TopupOrderConflictError as exc:
+        return None, JsonResponse(
+            {"success": False, "error": _validation_error_message(exc)},
+            status=409,
+        )
+    except WalletFrozenError as exc:
+        return None, JsonResponse(
+            {"success": False, "error": str(exc)},
+            status=403,
+        )
+    except ValidationError as exc:
+        msg = _validation_error_message(exc)
+        return None, JsonResponse(
+            {"success": False, "error": msg, "errors": {"__all__": [msg]}},
+            status=400,
+        )
+
+
 @student_required
 @require_POST
 @terms_accepted_required
 def student_topup_initiate(request):
-    """Create or reuse an unexpired PENDING top-up Order for the authenticated student."""
+    """Create or reuse an unexpired PENDING top-up or checkout Order for the authenticated student."""
+    from packages.services import (
+        initiate_package_checkout,
+        initiate_single_lesson_checkout,
+    )
+
     tenant = get_default_tenant()
     if tenant is None:
         return JsonResponse(
@@ -1302,36 +1352,88 @@ def student_topup_initiate(request):
             status=400,
         )
 
-    existing_order = get_active_pending_order(tenant, request.user)
-    if existing_order is not None:
-        reused = True
-        order = existing_order
-    else:
-        form = StudentTopUpInitiateForm(request.POST, tenant=tenant)
-        if not form.is_valid():
+    order_purpose = (
+        request.POST.get("order_purpose") or Order.Purpose.WALLET_TOPUP
+    ).strip()
+    if order_purpose not in Order.Purpose.values:
+        return JsonResponse(
+            {"success": False, "error": "Invalid order purpose."},
+            status=400,
+        )
+
+    use_quick_fill_20 = str(
+        request.POST.get("use_quick_fill_20", "")
+    ).strip().lower() in ("1", "true", "yes", "on")
+
+    reused = False
+    if order_purpose == Order.Purpose.WALLET_TOPUP:
+        existing_order = get_active_pending_order(tenant, request.user)
+        if (
+            existing_order is not None
+            and existing_order.order_purpose == Order.Purpose.WALLET_TOPUP
+        ):
+            reused = True
+            order = existing_order
+        else:
+            form = StudentTopUpInitiateForm(request.POST, tenant=tenant)
+            if not form.is_valid():
+                return JsonResponse(
+                    {
+                        "success": False,
+                        "error": _first_form_error(form),
+                        "errors": form.errors,
+                    },
+                    status=400,
+                )
+            order, err_resp = _run_checkout_initiate(
+                lambda: create_topup_order(
+                    tenant=tenant,
+                    student=request.user,
+                    amount=form.cleaned_data["amount"],
+                    currency=tenant.default_currency,
+                )
+            )
+            if err_resp is not None:
+                return err_resp
+    elif order_purpose == Order.Purpose.PACKAGE_CHECKOUT:
+        raw_offer_id = (request.POST.get("target_offer_id") or "").strip()
+        try:
+            offer_id = int(raw_offer_id)
+        except (TypeError, ValueError):
             return JsonResponse(
                 {
                     "success": False,
-                    "error": _first_form_error(form),
-                    "errors": form.errors,
+                    "error": "A valid target package offer is required.",
                 },
                 status=400,
             )
-
-        try:
-            order = create_topup_order(
+        if offer_id <= 0:
+            return JsonResponse(
+                {"success": False, "error": "Package offer not found."},
+                status=404,
+            )
+        order, err_resp = _run_checkout_initiate(
+            lambda: initiate_package_checkout(
                 tenant=tenant,
                 student=request.user,
-                amount=form.cleaned_data["amount"],
-                currency=tenant.default_currency,
+                offer_id=offer_id,
+                use_quick_fill_20=use_quick_fill_20,
             )
-        except ValidationError as exc:
-            msg = _validation_error_message(exc)
-            return JsonResponse(
-                {"success": False, "error": msg, "errors": {"__all__": [msg]}},
-                status=400,
+        )
+        if err_resp is not None:
+            return err_resp
+    else:
+        target_lesson_option = (request.POST.get("target_lesson_option") or "").strip()
+        order, err_resp = _run_checkout_initiate(
+            lambda: initiate_single_lesson_checkout(
+                tenant=tenant,
+                student=request.user,
+                target_lesson_option=target_lesson_option,
+                use_quick_fill_20=use_quick_fill_20,
             )
-        reused = False
+        )
+        if err_resp is not None:
+            return err_resp
 
     viewer_tz = ZoneInfo(getattr(request.user, "timezone", "UTC") or "UTC")
     payload = build_topup_order_payload(
