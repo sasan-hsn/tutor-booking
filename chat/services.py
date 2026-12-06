@@ -1,4 +1,5 @@
 import logging
+from decimal import Decimal
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
@@ -433,6 +434,24 @@ def record_booking_event(booking, event_type: str) -> Message | None:
             "status_display": booking.get_status_display(),
             "action_url": action_url,
         }
+        if booking.student_package_id and booking.student_package is not None:
+            held_amt = booking.held_amount or booking.price or Decimal("0.00")
+            metadata.update(
+                {
+                    "funding_source": "package",
+                    "student_package_id": booking.student_package_id,
+                    "package_title": booking.student_package.title,
+                    "held_amount": f"{held_amt:.2f}",
+                    "funding_label": (
+                        f"Package Credit · {booking.student_package.title} "
+                        f"(${held_amt:.2f} value)"
+                    ),
+                }
+            )
+        elif booking.price and booking.price > Decimal("0.00"):
+            metadata["funding_source"] = "wallet"
+        else:
+            metadata["funding_source"] = "free"
 
         return send_message(
             conversation=conversation,

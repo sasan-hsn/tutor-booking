@@ -285,6 +285,57 @@ def _compute_hybrid_shortfall_order_amount(
     return shortfall, order_amount
 
 
+@dataclass(frozen=True)
+class CheckoutAmountsPreview:
+    total_price: Decimal
+    available_balance: Decimal
+    shortfall: Decimal
+    order_amount: Decimal
+    wallet_covers_full: bool
+    is_dust_floored: bool
+    offer_quick_fill_20: bool
+
+
+def compute_checkout_preview_amounts(
+    *,
+    total_price: Decimal,
+    available_balance: Decimal,
+) -> CheckoutAmountsPreview:
+    """Compute wallet coverage, shortfall, dust floor, and $20 quick-fill flags for checkout UI."""
+    clean_total = total_price.quantize(Decimal("0.01"))
+    clean_avail = available_balance.quantize(Decimal("0.01"))
+    shortfall = max(Decimal("0.00"), clean_total - clean_avail).quantize(
+        Decimal("0.01")
+    )
+    if shortfall <= Decimal("0.00"):
+        return CheckoutAmountsPreview(
+            total_price=clean_total,
+            available_balance=clean_avail,
+            shortfall=Decimal("0.00"),
+            order_amount=Decimal("0.00"),
+            wallet_covers_full=True,
+            is_dust_floored=False,
+            offer_quick_fill_20=False,
+        )
+
+    dust_floor = _dust_threshold()
+    _, order_amount = _compute_hybrid_shortfall_order_amount(
+        total_price=clean_total,
+        available_balance=clean_avail,
+        use_quick_fill_20=False,
+        already_covered_msg="",
+    )
+    return CheckoutAmountsPreview(
+        total_price=clean_total,
+        available_balance=clean_avail,
+        shortfall=shortfall,
+        order_amount=order_amount,
+        wallet_covers_full=False,
+        is_dust_floored=shortfall < dust_floor,
+        offer_quick_fill_20=shortfall < Decimal("10.00"),
+    )
+
+
 def initiate_package_checkout(
     *,
     tenant: Tenant,
@@ -778,6 +829,68 @@ def fulfill_package_order(
 
 
 @dataclass(frozen=True)
+class PackageCancellationPreview:
+    remaining_value: Decimal
+    used_at_regular: Decimal
+    refund_amount: Decimal
+    clawback_amount: Decimal
+    can_cancel: bool
+    block_reason: str
+
+
+def _compute_clawback_amounts(
+    package: StudentPackage,
+) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+    remaining_value = package.remaining_value
+    used_at_regular = (
+        Decimal(package.used_credits) * package.regular_unit_price_snapshot
+    ).quantize(Decimal("0.01"))
+    refund_amount = max(Decimal("0.00"), package.total_paid - used_at_regular)
+    refund_amount = min(refund_amount, remaining_value).quantize(Decimal("0.01"))
+    clawback_amount = (remaining_value - refund_amount).quantize(Decimal("0.01"))
+    return remaining_value, used_at_regular, refund_amount, clawback_amount
+
+
+def preview_package_cancellation(
+    package: StudentPackage,
+    *,
+    now: Optional[datetime] = None,
+) -> PackageCancellationPreview:
+    """
+    Compute student cancellation eligibility, plain-language block reason (if any),
+    and exact post-clawback refund and adjustment amounts for a StudentPackage.
+    """
+    current_time = now or timezone.now()
+    remaining_value, used_at_regular, refund_amount, clawback_amount = (
+        _compute_clawback_amounts(package)
+    )
+
+    block_reason = ""
+    if package.status != StudentPackage.Status.ACTIVE:
+        if package.status == StudentPackage.Status.EXHAUSTED:
+            block_reason = "All lesson credits in this package have already been used."
+        elif package.status == StudentPackage.Status.CANCELLED_REFUNDED:
+            block_reason = "This package has already been cancelled."
+        else:
+            block_reason = "Expired packages cannot be cancelled for a refund."
+    elif package.expires_at is not None and current_time >= package.expires_at:
+        block_reason = "Expired packages and packages in a post-expiry grace period cannot be cancelled."
+    elif package.reserved_credits != 0:
+        block_reason = "Cancel or complete all upcoming booked lessons on this package before cancelling it."
+    elif refund_amount <= Decimal("0.00"):
+        block_reason = "Refund unavailable ($0.00): lessons already used equal or exceed the discounted amount paid."
+
+    return PackageCancellationPreview(
+        remaining_value=remaining_value,
+        used_at_regular=used_at_regular,
+        refund_amount=refund_amount,
+        clawback_amount=clawback_amount,
+        can_cancel=not bool(block_reason),
+        block_reason=block_reason,
+    )
+
+
+@dataclass(frozen=True)
 class PackageCancellationResult:
     student_package: StudentPackage
     refund_amount: Decimal
@@ -830,13 +943,7 @@ def cancel_student_package(
                 "Cancel or complete all open bookings on this package before cancelling it."
             )
 
-        remaining_value = locked_pkg.remaining_value
-        used_at_regular = (
-            Decimal(locked_pkg.used_credits) * locked_pkg.regular_unit_price_snapshot
-        ).quantize(Decimal("0.01"))
-        refund_amount = max(Decimal("0.00"), locked_pkg.total_paid - used_at_regular)
-        refund_amount = min(refund_amount, remaining_value).quantize(Decimal("0.01"))
-        clawback_amount = (remaining_value - refund_amount).quantize(Decimal("0.01"))
+        _, _, refund_amount, clawback_amount = _compute_clawback_amounts(locked_pkg)
 
         if refund_amount <= Decimal("0.00"):
             raise ZeroRefundCancellationError(

@@ -570,6 +570,55 @@ def _first_form_error(form) -> str:
     return "Please check the form inputs and try again."
 
 
+def _build_manual_topup_offer_data(tenant: Tenant, teacher) -> dict:
+    from packages.models import PackageOffer
+    from packages.services import resolve_offer_price
+
+    offers_data = []
+    if tenant is not None and teacher is not None:
+        offers_qs = (
+            PackageOffer.objects.filter(tenant=tenant, is_active=True)
+            .prefetch_related("eligible_students")
+            .order_by("sort_order", "id")
+        )
+        for offer in offers_qs:
+            try:
+                resolved = resolve_offer_price(offer, teacher=teacher)
+            except ValidationError:
+                continue
+            offers_data.append(
+                {
+                    "id": offer.id,
+                    "title": offer.title,
+                    "total_price": f"{resolved.total_price:.2f}",
+                    "visibility": offer.visibility,
+                    "eligible_student_ids": (
+                        list(offer.eligible_students.values_list("id", flat=True))
+                        if offer.visibility == PackageOffer.Visibility.PRIVATE
+                        else []
+                    ),
+                }
+            )
+
+    student_balances = {}
+    if tenant is not None:
+        wallets = Wallet.objects.filter(
+            tenant=tenant,
+            user__role=User.Role.STUDENT,
+        )
+        for wallet in wallets:
+            student_balances[str(wallet.user_id)] = f"{wallet.available_balance:.2f}"
+
+    return {
+        "offers": offers_data,
+        "student_balances": student_balances,
+        "min_topup_amount": (
+            f"{tenant.min_topup_amount:.2f}" if tenant is not None else "20.00"
+        ),
+        "currency": tenant.default_currency if tenant is not None else "USD",
+    }
+
+
 @teacher_required
 def teacher_finance_dashboard(request):
     teacher = request.user.teacher_profile
@@ -577,6 +626,7 @@ def teacher_finance_dashboard(request):
     viewer_tz = ZoneInfo(request.user.timezone)
     context = _build_finance_context(tenant, teacher, viewer_tz)
     context["form"] = ManualTopUpForm(tenant=tenant)
+    context["manual_topup_offer_data"] = _build_manual_topup_offer_data(tenant, teacher)
     context["complete_payout_form"] = CompletePayoutForm()
     context["reject_payout_form"] = RejectPayoutForm()
     context["resolve_dispute_form"] = ResolveDisputeForm()

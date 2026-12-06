@@ -1,0 +1,303 @@
+/**
+ * teacher_packages.js - Teacher Packages Dashboard controller for custom offer
+ * form field visibility, active toggling, Extend Expiry modal, and Clawback Preview.
+ */
+
+(function (root, factory) {
+    if (typeof module === 'object' && module.exports) {
+        module.exports = factory();
+    } else {
+        root.TeacherPackages = factory();
+    }
+}(typeof self !== 'undefined' ? self : this, function () {
+    'use strict';
+
+    function getCsrfToken(doc) {
+        if (!doc || !doc.cookie) return '';
+        const cookies = doc.cookie.split(';');
+        for (let i = 0; i < cookies.length; i++) {
+            const cookie = cookies[i].trim();
+            if (cookie.substring(0, 10) === 'csrftoken=') {
+                return decodeURIComponent(cookie.substring(10));
+            }
+        }
+        return '';
+    }
+
+    function toggleModal(modalEl, win, action) {
+        if (
+            modalEl
+            && win
+            && win.bootstrap
+            && win.bootstrap.Modal
+            && typeof win.bootstrap.Modal.getOrCreateInstance === 'function'
+        ) {
+            const instance = win.bootstrap.Modal.getOrCreateInstance(modalEl);
+            if (instance && typeof instance[action] === 'function') {
+                instance[action]();
+            }
+        }
+    }
+
+    function syncCustomOfferFormGroups(doc) {
+        const pricingModeSelect = doc.getElementById('id_pricing_mode');
+        const visibilitySelect = doc.getElementById('id_visibility');
+        const discountGroups = doc.querySelectorAll('.custom-offer-discount-group');
+        const fixedGroups = doc.querySelectorAll('.custom-offer-fixed-group');
+        const eligibleGroups = doc.querySelectorAll('.custom-offer-eligible-group');
+
+        if (pricingModeSelect) {
+            const isFixed = pricingModeSelect.value === 'FIXED_PRICE';
+            for (let i = 0; i < discountGroups.length; i++) {
+                discountGroups[i].classList.toggle('d-none', isFixed);
+            }
+            for (let i = 0; i < fixedGroups.length; i++) {
+                fixedGroups[i].classList.toggle('d-none', !isFixed);
+            }
+        }
+        if (visibilitySelect) {
+            const isPrivate = visibilitySelect.value === 'PRIVATE';
+            for (let i = 0; i < eligibleGroups.length; i++) {
+                eligibleGroups[i].classList.toggle('d-none', !isPrivate);
+            }
+        }
+    }
+
+    function initTeacherPackages(doc, win) {
+        const documentRef = doc || (typeof document !== 'undefined' ? document : null);
+        const windowRef = win || (typeof window !== 'undefined' ? window : null);
+        if (!documentRef) return null;
+
+        syncCustomOfferFormGroups(documentRef);
+
+        const pricingModeSelect = documentRef.getElementById('id_pricing_mode');
+        const visibilitySelect = documentRef.getElementById('id_visibility');
+        if (pricingModeSelect) {
+            pricingModeSelect.addEventListener('change', function () {
+                syncCustomOfferFormGroups(documentRef);
+            });
+        }
+        if (visibilitySelect) {
+            visibilitySelect.addEventListener('change', function () {
+                syncCustomOfferFormGroups(documentRef);
+            });
+        }
+
+        const createModal = documentRef.getElementById('createCustomOfferModal');
+        if (createModal && createModal.dataset && createModal.dataset.openOnLoad === 'true') {
+            toggleModal(createModal, windowRef, 'show');
+        }
+
+        const extendModal = documentRef.getElementById('extendExpiryModal');
+        const extendForm = documentRef.getElementById('extendExpiryForm');
+        const extendSummary = documentRef.getElementById('extendExpirySummary');
+        const extendError = documentRef.getElementById('extendExpiryErrorAlert');
+        const extendDateInput = documentRef.getElementById('extendExpiryDateInput');
+        const extendReasonInput = documentRef.getElementById('extendExpiryReasonInput');
+        const extendSubmitBtn = documentRef.getElementById('extendExpirySubmitBtn');
+
+        const clawbackModal = documentRef.getElementById('teacherClawbackPreviewModal');
+        const clawbackError = documentRef.getElementById('teacherClawbackErrorAlert');
+        const clawbackMeta = documentRef.getElementById('teacherClawbackStudentMeta');
+        const clawbackTotalPaid = documentRef.getElementById('teacherClawbackTotalPaid');
+        const clawbackUsedRegular = documentRef.getElementById('teacherClawbackUsedRegular');
+        const clawbackAmount = documentRef.getElementById('teacherClawbackAmount');
+        const clawbackRefund = documentRef.getElementById('teacherClawbackRefund');
+        const clawbackBlockNote = documentRef.getElementById('teacherClawbackBlockNote');
+
+        async function toggleOfferActive(btn) {
+            const url = btn.dataset ? btn.dataset.toggleUrl : '';
+            if (!url) return null;
+            btn.disabled = true;
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-CSRFToken': getCsrfToken(documentRef),
+                    },
+                    body: '',
+                });
+                const data = await response.json();
+                if (response.ok && data && data.success) {
+                    const row = btn.closest('tr');
+                    const badge = row ? row.querySelector('.offer-status-badge') : null;
+                    if (badge) {
+                        badge.textContent = data.is_active ? 'Active' : 'Archived';
+                        badge.className = data.is_active
+                            ? 'badge offer-status-badge bg-success-subtle text-success'
+                            : 'badge offer-status-badge text-bg-secondary';
+                    }
+                    btn.textContent = data.is_active ? 'Deactivate' : 'Activate';
+                }
+                return data;
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function submitExtendExpiry() {
+            if (!extendForm) return null;
+            const actionUrl = extendForm.getAttribute('action') || extendForm.action || '';
+            if (!actionUrl) return null;
+            if (extendError) {
+                extendError.textContent = '';
+                extendError.classList.add('d-none');
+            }
+            if (extendSubmitBtn) extendSubmitBtn.disabled = true;
+
+            const body = new URLSearchParams();
+            body.set('new_expires_date', extendDateInput ? extendDateInput.value : '');
+            body.set('reason', extendReasonInput ? extendReasonInput.value : '');
+
+            let response;
+            let data = null;
+            try {
+                response = await fetch(actionUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-CSRFToken': getCsrfToken(documentRef),
+                    },
+                    body: body.toString(),
+                });
+                data = await response.json();
+            } catch (_) {
+                if (extendSubmitBtn) extendSubmitBtn.disabled = false;
+                if (extendError) {
+                    extendError.textContent = 'Network error. Please try again.';
+                    extendError.classList.remove('d-none');
+                }
+                return null;
+            }
+
+            if (extendSubmitBtn) extendSubmitBtn.disabled = false;
+            if (!response.ok || !data || !data.success) {
+                if (extendError) {
+                    extendError.textContent = (data && data.error) || 'Could not extend expiration.';
+                    extendError.classList.remove('d-none');
+                }
+                return { ok: false, status: response.status, data: data };
+            }
+
+            toggleModal(extendModal, windowRef, 'hide');
+            const statusBadge = documentRef.querySelector(`[data-pkg-status-badge="${data.package_id}"]`);
+            if (statusBadge && data.status_display) {
+                statusBadge.textContent = data.status_display;
+            }
+            const expiryCell = documentRef.querySelector(`[data-pkg-expiry-cell="${data.package_id}"]`);
+            if (expiryCell && data.expires_at_display) {
+                expiryCell.textContent = data.expires_at_display;
+            }
+            return { ok: true, status: response.status, data: data };
+        }
+
+        async function openClawbackPreview(previewUrl) {
+            if (!previewUrl) return null;
+            if (clawbackError) {
+                clawbackError.textContent = '';
+                clawbackError.classList.add('d-none');
+            }
+            if (clawbackBlockNote) {
+                clawbackBlockNote.textContent = '';
+                clawbackBlockNote.classList.add('d-none');
+            }
+            toggleModal(clawbackModal, windowRef, 'show');
+
+            const response = await fetch(previewUrl, {
+                method: 'GET',
+                headers: {
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+            const data = await response.json();
+            if (!response.ok || !data || !data.success) {
+                if (clawbackError) {
+                    clawbackError.textContent = (data && data.error) || 'Failed to load preview.';
+                    clawbackError.classList.remove('d-none');
+                }
+                return null;
+            }
+            if (clawbackMeta) {
+                clawbackMeta.textContent = `${data.student_name} · ${data.title} (${data.status_display})`;
+            }
+            if (clawbackTotalPaid) clawbackTotalPaid.textContent = `$${data.total_paid}`;
+            if (clawbackUsedRegular) clawbackUsedRegular.textContent = `$${data.used_at_regular}`;
+            if (clawbackAmount) clawbackAmount.textContent = `$${data.clawback_amount}`;
+            if (clawbackRefund) clawbackRefund.textContent = `$${data.refund_amount}`;
+            if (!data.can_cancel && clawbackBlockNote) {
+                clawbackBlockNote.textContent = data.block_reason || '';
+                clawbackBlockNote.classList.toggle('d-none', !data.block_reason);
+            }
+            return data;
+        }
+
+        documentRef.addEventListener('click', function (e) {
+            const toggleBtn = e.target && typeof e.target.closest === 'function'
+                ? e.target.closest('.btn-toggle-offer-active')
+                : null;
+            if (toggleBtn) {
+                toggleOfferActive(toggleBtn);
+                return;
+            }
+
+            const extBtn = e.target && typeof e.target.closest === 'function'
+                ? e.target.closest('.btn-open-extend-expiry')
+                : null;
+            if (extBtn && extendForm) {
+                extendForm.action = extBtn.dataset.extendUrl || '';
+                if (extendSummary) {
+                    extendSummary.textContent =
+                        `${extBtn.dataset.studentName || ''} · ${extBtn.dataset.packageTitle || ''}`;
+                }
+                if (extendDateInput) {
+                    extendDateInput.min = extBtn.dataset.minDate || '';
+                    extendDateInput.value = extBtn.dataset.minDate || '';
+                }
+                if (extendReasonInput) extendReasonInput.value = '';
+                if (extendError) {
+                    extendError.textContent = '';
+                    extendError.classList.add('d-none');
+                }
+                toggleModal(extendModal, windowRef, 'show');
+                return;
+            }
+
+            const prevBtn = e.target && typeof e.target.closest === 'function'
+                ? e.target.closest('.btn-open-teacher-clawback-preview')
+                : null;
+            if (prevBtn) {
+                openClawbackPreview(prevBtn.dataset.previewUrl);
+            }
+        });
+
+        if (extendForm) {
+            extendForm.addEventListener('submit', function (e) {
+                if (e && typeof e.preventDefault === 'function') e.preventDefault();
+                submitExtendExpiry();
+            });
+        }
+
+        return {
+            syncCustomOfferFormGroups: function () { syncCustomOfferFormGroups(documentRef); },
+            toggleOfferActive: toggleOfferActive,
+            submitExtendExpiry: submitExtendExpiry,
+            openClawbackPreview: openClawbackPreview,
+        };
+    }
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('DOMContentLoaded', function () {
+            initTeacherPackages(document, window);
+        });
+    }
+
+    return {
+        initTeacherPackages: initTeacherPackages,
+        syncCustomOfferFormGroups: syncCustomOfferFormGroups,
+    };
+}));

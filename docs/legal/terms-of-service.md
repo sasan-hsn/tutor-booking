@@ -1,11 +1,11 @@
 # Terms of Service & Financial Policy
 
-**Version:** 2026.1
-**Effective Date:** 2026-01-01
+**Version:** 2026.2
+**Effective Date:** 2026-12-06
 
 ---
 
-These Terms of Service & Financial Policy ("Terms") govern your use of the prepaid wallet, lesson booking, cancellation, dispute resolution, refund/payout, and cryptocurrency deposit features on the platform. By accepting these Terms (Version `2026.1`), you confirm that you have read, understood, and agreed to be bound by all provisions below. Accepting the current Terms is required before initiating wallet top-ups or booking flows, and your acceptance—including user, tenant, version, IP address, and timestamp—is permanently recorded for audit compliance.
+These Terms of Service & Financial Policy ("Terms") govern your use of the prepaid wallet, lesson packages, lesson booking, cancellation, dispute resolution, refund/payout, and cryptocurrency deposit features on the platform. By accepting these Terms (Version `2026.2`), you confirm that you have read, understood, and agreed to be bound by all provisions below. Accepting the current Terms is required before initiating wallet top-ups, package purchases, or booking flows, and your acceptance—including user, tenant, version, IP address, and timestamp—is permanently recorded for audit compliance.
 
 ## 1. Prepaid Balance Nature
 
@@ -13,8 +13,8 @@ These Terms of Service & Financial Policy ("Terms") govern your use of the prepa
 - **Non-Custodial & Non-Bank:** Prepaid wallet balances are non-custodial, **do not constitute a bank deposit**, checking or savings account, escrow trust, or regulated financial product, and are not insured by any government or deposit protection scheme.
 - **Zero Interest:** Wallet balances earn **zero interest**, dividends, or yield.
 - **Sole Redemption Purpose:** Balances are redeemable solely for tutoring services offered on the platform or for approved balance refunds/payouts under Section 6. Prepaid credit is non-transferable between users or tenants.
-- **Minimum Top-Up:** Each wallet top-up is subject to the platform minimum deposit amount of **$20.00 USD** (unless a different minimum is configured by the tenant).
-- **Available vs. Reserved Balance:** Your `settled_balance` reflects total credited funds, while `reserved_balance` reflects funds temporarily held for pending lesson requests, confirmed bookings, active disputes, or confirmed payout requests. Only your `available_balance` (`settled_balance - reserved_balance`) may be used to book new fee-bearing lessons or request a payout. Free trial lessons (`$0.00`) do not place any wallet hold.
+- **Minimum Top-Up:** Each general wallet top-up is subject to the platform minimum deposit amount of **$20.00 USD** (unless a different minimum is configured by the tenant). Direct **Lesson Package** checkouts and **Single-Lesson** checkouts are exempt from the general wallet top-up minimum and instead only require a minimum on-chain transfer of **$1.00 USD** (`DUST_THRESHOLD`), with any overpayment above the exact shortfall remaining in your `available_balance`.
+- **Available, Reserved, and Package Balance:** Your `settled_balance` reflects total credited funds, `reserved_balance` reflects funds temporarily held for non-package pending or confirmed lesson requests, active disputes, or confirmed payout requests, and `package_balance` reflects **non-withdrawable** store credit committed to active or un-forfeited **Lesson Packages**. Only your `available_balance` (`settled_balance - reserved_balance - package_balance`) may be used to book individual cash lessons, purchase new Lesson Packages, or request a payout. Free trial lessons (`$0.00`) do not place any wallet hold.
 
 ## 2. 24-Hour Cancellation Policy
 
@@ -58,3 +58,11 @@ These Terms of Service & Financial Policy ("Terms") govern your use of the prepa
 - **Sole Student Liability for Wrong Networks or Tokens:** Students bear **sole and exclusive liability** for any funds sent over incorrect blockchain networks (including, without limitation, **TRC-20**, **ERC-20**, **Polygon**, or any non-BEP-20 network) or sent in unsupported cryptocurrencies or tokens.
 - **Unrecoverable Transfers:** Transactions sent to incorrect contracts, unsupported networks, retired addresses, or wrong destination addresses **cannot be recovered, reversed, or credited** by the platform or the teacher.
 - **No Private Key Custody:** The platform and teacher never hold, manage, or request student wallet private keys or recovery phrases. Top-ups are transferred directly to the active teacher receiving address and credited to the student's ledger balance upon verification.
+
+## 8. Lesson Packages, Expiry, Grace & Discount Clawback
+
+- **Package Balance Nature:** Purchasing a multi-lesson **Lesson Package** locks the package purchase price from your `available_balance` into your non-withdrawable **Package Balance** (`package_balance`). Package credits apply strictly to 1-on-1 regular lessons matching the package's duration (25 or 50 minutes) and cannot be transferred to another student or tenant.
+- **Package Validity & Booking Horizon:** When a Lesson Package has an expiration date (`expires_at`), lessons booked with package credits must be scheduled on or before `expires_at` plus **7 days** (the booking horizon cap), unless the package is currently in a Post-Expiry Grace Period. Packages without an expiration date do not expire.
+- **Post-Expiry Grace Period:** If a booking funded by an already-expired Lesson Package is released after `expires_at` due to a timely student cancellation (more than 24 hours before start), the student receives a **one-time 7-day Post-Expiry Grace Period** (`grace_expires_at`) to rebook that credit; subsequent student cancellations after expiration do not extend the grace period. If a booking is released due to teacher cancellation, teacher decline, teacher fault, dispute resolution in the student's favor, or a goodwill penalty waiver, the student receives a **7-day** grace window to rebook without consuming the one-time student grace allowance. Credits in a Post-Expiry Grace Period cannot be cancelled for cash.
+- **30-Day Post-Expiry Forfeiture:** Unused package value remaining **30 days** after the final expiration or grace deadline (once all open bookings and disputes have settled) is permanently forfeited and settled in the ledger (`PACKAGE_EXPIRE_FORFEIT`), after which the package cannot be extended or refunded.
+- **Mid-Package Cancellation & Discount Clawback:** You may cancel an active, unexpired Lesson Package with **zero open bookings** (`PENDING`, `CONFIRMED`, or `DISPUTING`) prior to `expires_at`. Upon cancellation, already-used credits (completed, late-cancelled, or student-absent lessons) are repriced at the snapshotted regular single-lesson rate (**Discount Clawback**), and only the positive remaining refundable balance (`total_paid - used_credits * regular_unit_price`) is released back to your `available_balance`. If the calculated refund is **$0.00**, self-cancellation is blocked so you retain your remaining credits until expiration.

@@ -1,0 +1,54 @@
+<div class="row g-3">
+    <div class="col-md-8">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.title.id_for_label }}">Title</label>
+        {{ form.title }}
+        {% if form.title.errors %}<div class="text-danger small">{{ form.title.errors|striptags }}</div>{% endif %}
+    </div>
+    <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.validity_days.id_for_label }}">Validity (days)</label>
+        {{ form.validity_days }}
+        {% if form.validity_days.errors %}<div class="text-danger small">{{ form.validity_days.errors|striptags }}</div>{% endif %}
+    </div>
+    <div class="col-12">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.description.id_for_label }}">Description</label>
+        {{ form.description }}
+    </div>
+    <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.duration_minutes.id_for_label }}">Duration</label>
+        {{ form.duration_minutes }}
+    </div>
+    <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.lesson_count.id_for_label }}">Lesson Count</label>
+        {{ form.lesson_count }}
+        {% if form.lesson_count.errors %}<div class="text-danger small">{{ form.lesson_count.errors|striptags }}</div>{% endif %}
+    </div>
+    <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.pricing_mode.id_for_label }}">Pricing Mode</label>
+        {{ form.pricing_mode }}
+    </div>
+    <div class="col-md-6 custom-offer-discount-group">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.discount_percent.id_for_label }}">Discount %</label>
+        {{ form.discount_percent }}
+        {% if form.discount_percent.errors %}<div class="text-danger small">{{ form.discount_percent.errors|striptags }}</div>{% endif %}
+    </div>
+    <div class="col-md-6 custom-offer-fixed-group">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.fixed_total_price.id_for_label }}">Fixed Total Price ($)</label>
+        {{ form.fixed_total_price }}
+        {% if form.fixed_total_price.errors %}<div class="text-danger small">{{ form.fixed_total_price.errors|striptags }}</div>{% endif %}
+    </div>
+    <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.visibility.id_for_label }}">Visibility</label>
+        {{ form.visibility }}
+    </div>
+    <div class="col-md-8 custom-offer-eligible-group">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.eligible_students.id_for_label }}">Eligible Students (Private Offers)</label>
+        {{ form.eligible_students }}
+        {% if form.eligible_students.errors %}<div class="text-danger small">{{ form.eligible_students.errors|striptags }}</div>{% endif %}
+    </div>
+    <div class="col-12">
+        <div class="form-check">
+            {{ form.is_active }}
+            <label class="form-check-label small" for="{{ form.is_active.id_for_label }}">Active on storefront</label>
+        </div>
+    </div>
+</div>

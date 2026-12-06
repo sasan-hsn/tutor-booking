@@ -1,0 +1,179 @@
+{% extends "dashboard_base.html" %}
+{% load static %}
+
+{% block page_content %}
+<div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4">
+    <div>
+        <h2 class="mb-1">My Packages</h2>
+        <p class="text-muted small mb-0">Track your lesson credits, expiration dates, and available balance options.</p>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+        <a href="{% url 'portfolio:landing_page' %}#rates" class="btn btn-outline-sage btn-sm">
+            <i class="bi bi-bag-plus me-1"></i>Browse Packages
+        </a>
+        <a href="{% url 'booking:student_booking' %}" class="btn btn-primary btn-sm">
+            <i class="bi bi-calendar-plus me-1"></i>Book a Lesson
+        </a>
+    </div>
+</div>
+
+{% if package_items %}
+<div class="row g-3" id="studentPackagesList">
+    {% for item in package_items %}
+    {% with pkg=item.package %}
+    <div class="col-md-6" data-student-package-card="{{ pkg.id }}">
+        <div class="card h-100 shadow-sm border-0">
+            <div class="card-body p-4 d-flex flex-column justify-content-between">
+                <div>
+                    <div class="d-flex align-items-start justify-content-between gap-2 mb-2">
+                        <div>
+                            <h5 class="fw-bold mb-1">{{ pkg.title }}</h5>
+                            <div class="small text-muted">
+                                {{ pkg.duration_minutes }} min &middot; Purchased {{ item.purchased_local|date:"M d, Y" }}
+                            </div>
+                        </div>
+                        {% if pkg.status == 'ACTIVE' %}
+                            {% if item.deadline.in_grace %}
+                            <span class="badge bg-warning-subtle text-warning-emphasis">Grace Period</span>
+                            {% else %}
+                            <span class="badge bg-success-subtle text-success">Active</span>
+                            {% endif %}
+                        {% elif pkg.status == 'EXHAUSTED' %}
+                        <span class="badge text-bg-secondary">All Used</span>
+                        {% elif pkg.status == 'EXPIRED' %}
+                        <span class="badge bg-danger-subtle text-danger">Expired</span>
+                        {% else %}
+                        <span class="badge bg-info-subtle text-info-emphasis">Cancelled &amp; Refunded</span>
+                        {% endif %}
+                    </div>
+
+                    <div class="my-3">
+                        <div class="d-flex justify-content-between align-items-center small mb-1">
+                            <span class="fw-semibold text-dark tabular-nums">
+                                {{ pkg.available_credits }} / {{ pkg.total_credits }} credits available
+                            </span>
+                            <span class="text-muted tabular-nums">
+                                {{ pkg.used_credits }} used{% if pkg.reserved_credits %} &middot; {{ pkg.reserved_credits }} booked{% endif %}
+                            </span>
+                        </div>
+                        <div class="progress" style="height: 8px;" role="progressbar"
+                            aria-valuenow="{{ item.usage_pct }}" aria-valuemin="0" aria-valuemax="100">
+                            <div class="progress-bar bg-success" style="width: {{ item.usage_pct }}%"></div>
+                        </div>
+                    </div>
+
+                    <div class="small text-muted d-flex flex-wrap gap-3 mb-3 tabular-nums">
+                        <span>
+                            <i class="bi bi-receipt me-1"></i>Paid ${{ pkg.total_paid|floatformat:2 }}
+                        </span>
+                        <span>
+                            <i class="bi bi-clock me-1"></i>
+                            {% if pkg.expires_at %}
+                                {% if item.deadline.in_grace %}Grace ends {{ item.deadline.label }}{% else %}Expires {{ item.deadline.label }}{% endif %}
+                                ({{ item.deadline.countdown }})
+                            {% else %}
+                                No expiration
+                            {% endif %}
+                        </span>
+                    </div>
+
+                    {% if pkg.status == 'CANCELLED_REFUNDED' %}
+                    <div class="alert alert-light border py-2 px-3 small mb-3">
+                        Refunded to Available Balance: <strong>${{ pkg.refunded_amount|floatformat:2 }}</strong>
+                    </div>
+                    {% elif not item.preview.can_cancel and pkg.status == 'ACTIVE' %}
+                    <p class="small text-muted mb-3">
+                        <i class="bi bi-info-circle me-1"></i>{{ item.preview.block_reason }}
+                    </p>
+                    {% endif %}
+                </div>
+
+                <div class="d-flex align-items-center flex-wrap gap-2 pt-2 border-top">
+                    {% if pkg.status == 'ACTIVE' and pkg.available_credits > 0 %}
+                    <a href="{{ item.book_url }}" class="btn btn-primary btn-sm">
+                        <i class="bi bi-calendar-plus me-1"></i>Book Lesson
+                    </a>
+                    {% endif %}
+
+                    {% if pkg.status == 'ACTIVE' %}
+                    <button type="button"
+                        class="btn btn-outline-danger btn-sm btn-open-cancel-package"
+                        data-preview-url="{% url 'packages:student_package_clawback_preview' package_id=pkg.id %}"
+                        data-cancel-url="{% url 'packages:student_package_cancel' package_id=pkg.id %}"
+                        {% if not item.preview.can_cancel %}disabled title="{{ item.preview.block_reason }}"{% endif %}>
+                        Cancel Package
+                    </button>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endwith %}
+    {% endfor %}
+</div>
+{% else %}
+<div class="empty-state text-center py-5">
+    <p class="fw-semibold mb-1">You don't have any lesson packages yet</p>
+    <p class="small text-muted mb-3">Save per lesson by picking a multi-lesson package tailored to your goals.</p>
+    <a href="{% url 'portfolio:landing_page' %}#rates" class="btn btn-primary btn-sm">
+        Explore Lesson Packages
+    </a>
+</div>
+{% endif %}
+
+<!-- Cancel Package Refund Preview Modal -->
+<div class="modal fade" id="cancelPackageModal" tabindex="-1" aria-labelledby="cancelPackageModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-semibold" id="cancelPackageModalLabel">Cancel Package &amp; Refund Preview</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div id="cancelPackageErrorAlert" class="alert alert-danger d-none small mb-3" role="alert"></div>
+                <p class="small text-muted mb-3">
+                    Cancelling an active package recalculates lessons you have already taken at the standard single-lesson rate and returns the remaining amount to your Available Balance.
+                </p>
+                <table class="table table-sm mb-3 tabular-nums">
+                    <tbody>
+                        <tr>
+                            <th class="text-muted fw-normal">Package</th>
+                            <td class="text-end fw-semibold" id="cancelPkgTitle">—</td>
+                        </tr>
+                        <tr>
+                            <th class="text-muted fw-normal">Total Paid</th>
+                            <td class="text-end" id="cancelPkgTotalPaid">$0.00</td>
+                        </tr>
+                        <tr>
+                            <th class="text-muted fw-normal">Used Lessons (at standard rate)</th>
+                            <td class="text-end" id="cancelPkgUsedRegular">$0.00</td>
+                        </tr>
+                        <tr>
+                            <th class="text-muted fw-normal">Discount Clawback (Standard Rate Adjustment)</th>
+                            <td class="text-end" id="cancelPkgAdjustment">$0.00</td>
+                        </tr>
+                        <tr class="table-light">
+                            <th class="fw-semibold">Refund to Available Balance</th>
+                            <td class="text-end fw-bold text-success" id="cancelPkgRefundAmount">$0.00</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div id="cancelPkgBlockReasonAlert" class="alert alert-warning d-none small mb-0" role="alert"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Keep Package</button>
+                <button type="button" class="btn btn-danger btn-sm" id="confirmCancelPackageBtn" disabled>
+                    Confirm Package Cancellation
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% include "partials/_terms_acceptance_modal.html" %}
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script src="{% static 'js/package_checkout.js' %}"></script>
+{% endblock %}

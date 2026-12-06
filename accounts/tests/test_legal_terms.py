@@ -132,6 +132,33 @@ class LegalTermsDocumentTests(SimpleTestCase):
 
         self.assertIn("48 hours", lowered.split("## 6. refund / payout policy")[1])
 
+    def test_terms_2026_2_covers_lesson_packages_expiry_grace_and_clawback(self):
+        from accounts.legal import extract_terms_version, load_terms_markdown
+
+        content = load_terms_markdown()
+        lowered = content.lower()
+
+        self.assertEqual(settings.TERMS_CURRENT_VERSION, "2026.2")
+        self.assertEqual(extract_terms_version(content), "2026.2")
+
+        self.assertRegex(
+            content,
+            re.compile(r"^##\s+.*lesson packages", re.IGNORECASE | re.MULTILINE),
+        )
+        for term in (
+            "package balance",
+            "non-withdrawable",
+            "7 days",
+            "grace period",
+            "30 days",
+            "forfeit",
+            "clawback",
+            "single-lesson",
+        ):
+            self.assertIn(
+                term, lowered, msg=f"Missing 2026.2 package policy detail: {term}"
+            )
+
 
 class RenderTermsHtmlTests(SimpleTestCase):
     """Tests for pure safe Markdown-to-HTML rendering in accounts.legal."""

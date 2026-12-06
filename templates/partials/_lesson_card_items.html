@@ -51,6 +51,9 @@
         {% else %}
         <span class="badge-lesson-type">{{ booking.get_lesson_type_display }}</span>
         {% endif %}
+        {% if booking.student_package %}
+        <span class="small text-muted d-block">Package Credit &middot; {{ booking.student_package.title }} (${{ booking.held_amount|floatformat:2 }} value)</span>
+        {% endif %}
         {% if booking.is_joinable %}
             {% if booking.meeting_link %}
             <a href="{{ booking.meeting_link }}" target="_blank" rel="noopener noreferrer"

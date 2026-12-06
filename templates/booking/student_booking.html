@@ -32,9 +32,52 @@
             <span class="lesson-option-subtitle">{{ option.subtitle }}</span>
             {% endif %}
         </div>
+        {% if option.package_badge %}
+        <div class="mt-2">
+            <span class="badge bg-success-subtle text-success small fw-semibold">{{ option.package_badge }}</span>
+        </div>
+        {% endif %}
     </div>
     {% endfor %}
 </div>
+
+{% if has_any_multi_source %}
+<div id="bookingPaymentSourceWrapper" class="card border-0 shadow-sm mb-4 {% if not show_initial_source_selector %}d-none{% endif %}">
+    <div class="card-body py-3 px-3">
+        <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2">
+            <div>
+                <label for="bookingPaymentSourceSelector" class="form-label fw-semibold small mb-0">
+                    Payment Source
+                </label>
+                <div class="small text-muted" id="bookingSourceHorizonNote">
+                    {% if show_initial_source_selector and initial_matching_packages.0.horizon_label %}
+                    {{ initial_matching_packages.0.horizon_label }}
+                    {% endif %}
+                </div>
+            </div>
+            <div style="min-width: 260px;">
+                <select class="form-select form-select-sm" id="bookingPaymentSourceSelector" name="student_package_id">
+                    {% if show_initial_source_selector %}
+                    {% for pkg in initial_matching_packages %}
+                    <option value="{{ pkg.id }}"
+                        data-horizon-label="{{ pkg.horizon_label }}"
+                        {% if initial_selected_source == pkg.id|stringformat:"s" %}selected{% endif %}>
+                        {{ pkg.option_label }}
+                    </option>
+                    {% endfor %}
+                    {% if initial_wallet_covers %}
+                    <option value="wallet" data-horizon-label="">
+                        Wallet Available Balance (${{ booking_sources_data.wallet_available_balance }})
+                    </option>
+                    {% endif %}
+                    {% endif %}
+                </select>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+{{ booking_sources_data|json_script:"bookingPaymentSourcesData" }}
 
 <div class="booking-week-nav">
     <button type="button" class="week-nav-arrow" id="weekPrevBtn" data-week-start="{{ prev_week_start|date:'Y-m-d' }}"
@@ -123,6 +166,10 @@
                         <tr>
                             <th class="text-muted fw-normal">Price</th>
                             <td class="fw-semibold" id="modalLessonPrice"></td>
+                        </tr>
+                        <tr id="modalFundingSourceRow" class="d-none">
+                            <th class="text-muted fw-normal">Payment Source</th>
+                            <td id="modalFundingSource"></td>
                         </tr>
                         <tr>
                             <th class="text-muted fw-normal">Lesson Date</th>

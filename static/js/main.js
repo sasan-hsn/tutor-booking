@@ -303,10 +303,16 @@ function initWeekNav() {
         dayPicker.dataset.selectedLessonOption = newOption;
 
         const currentLoadedDuration = parseInt(dayPicker.dataset.currentDuration, 10);
+        syncBookingPaymentSourceSelector(newOption, newDuration);
         if (newDuration !== currentLoadedDuration) {
             const currentWeekStart = dayPicker.dataset.currentWeekStart || '';
             loadWeek(currentWeekStart, newDuration);
         }
+    }
+
+    const sourceSelect = document.getElementById('bookingPaymentSourceSelector');
+    if (sourceSelect) {
+        sourceSelect.addEventListener('change', updateBookingSourceHorizonNote);
     }
 
     optionCards.forEach(card => {
@@ -318,6 +324,69 @@ function initWeekNav() {
             }
         });
     });
+}
+
+function updateBookingSourceHorizonNote() {
+    const sourceSelect = document.getElementById('bookingPaymentSourceSelector');
+    const horizonNote = document.getElementById('bookingSourceHorizonNote');
+    if (!sourceSelect || !horizonNote) return;
+    const selectedOpt = sourceSelect.options && sourceSelect.selectedIndex >= 0
+        ? sourceSelect.options[sourceSelect.selectedIndex]
+        : null;
+    const note = selectedOpt && selectedOpt.dataset ? (selectedOpt.dataset.horizonLabel || '') : '';
+    horizonNote.textContent = note;
+}
+
+function syncBookingPaymentSourceSelector(lessonOption, durationMinutes) {
+    const wrapper = document.getElementById('bookingPaymentSourceWrapper');
+    const sourceSelect = document.getElementById('bookingPaymentSourceSelector');
+    const sourcesScript = document.getElementById('bookingPaymentSourcesData');
+    if (!wrapper || !sourceSelect || !sourcesScript || !sourcesScript.textContent) {
+        return;
+    }
+
+    let sourcesData = null;
+    try {
+        sourcesData = JSON.parse(sourcesScript.textContent);
+    } catch (_) {
+        return;
+    }
+
+    const isRegular = lessonOption === 'regular_25' || lessonOption === 'regular_50';
+    const durKey = String(durationMinutes || (lessonOption === 'regular_25' ? 25 : 50));
+    const matching = isRegular && sourcesData.packages_by_duration
+        ? (sourcesData.packages_by_duration[durKey] || [])
+        : [];
+    const walletCovers = isRegular
+        ? Boolean(durKey === '25' ? sourcesData.wallet_covers_25 : sourcesData.wallet_covers_50)
+        : false;
+    const hasMultipleSources = matching.length > 1 || (matching.length === 1 && walletCovers);
+
+    sourceSelect.innerHTML = '';
+    if (!hasMultipleSources) {
+        wrapper.classList.add('d-none');
+        updateBookingSourceHorizonNote();
+        return;
+    }
+
+    for (let i = 0; i < matching.length; i++) {
+        const pkg = matching[i];
+        const opt = document.createElement('option');
+        opt.value = String(pkg.id);
+        opt.textContent = pkg.option_label;
+        opt.dataset.horizonLabel = pkg.horizon_label || '';
+        sourceSelect.appendChild(opt);
+    }
+    if (walletCovers) {
+        const walletOpt = document.createElement('option');
+        walletOpt.value = 'wallet';
+        walletOpt.textContent = `Wallet Available Balance ($${sourcesData.wallet_available_balance || '0.00'})`;
+        walletOpt.dataset.horizonLabel = '';
+        sourceSelect.appendChild(walletOpt);
+    }
+
+    wrapper.classList.remove('d-none');
+    updateBookingSourceHorizonNote();
 }
 
 let pendingTermsActionCallback = null;
@@ -583,6 +652,29 @@ function initBookingModal() {
         const timeEl = document.getElementById('modalLessonTime');
         if (timeEl) timeEl.textContent = `${slotBtn.dataset.start} - ${slotBtn.dataset.end}`;
 
+        const sourceWrapper = document.getElementById('bookingPaymentSourceWrapper');
+        const sourceSelect = document.getElementById('bookingPaymentSourceSelector');
+        const fundingRow = document.getElementById('modalFundingSourceRow');
+        const fundingCell = document.getElementById('modalFundingSource');
+        const hasVisibleSource = Boolean(
+            sourceWrapper
+            && sourceSelect
+            && !sourceWrapper.classList.contains('d-none')
+            && sourceSelect.value
+        );
+        if (hasVisibleSource) {
+            confirmBtn.dataset.studentPackageId = sourceSelect.value;
+            const selectedOpt = sourceSelect.options && sourceSelect.selectedIndex >= 0
+                ? sourceSelect.options[sourceSelect.selectedIndex]
+                : null;
+            if (fundingRow) fundingRow.classList.remove('d-none');
+            if (fundingCell) fundingCell.textContent = selectedOpt ? selectedOpt.textContent : '';
+        } else {
+            delete confirmBtn.dataset.studentPackageId;
+            if (fundingRow) fundingRow.classList.add('d-none');
+            if (fundingCell) fundingCell.textContent = '';
+        }
+
         confirmBtn.dataset.startAt = slotBtn.dataset.startAt;
         confirmBtn.dataset.lessonOption = lessonOption;
         confirmBtn.disabled = false;
@@ -611,10 +703,16 @@ function initBookingModal() {
     async function submitBooking() {
         const startAtVal = confirmBtn.dataset.startAt;
         const lessonOptionVal = confirmBtn.dataset.lessonOption;
+        const studentPackageIdVal = confirmBtn.dataset.studentPackageId;
         if (!startAtVal || !lessonOptionVal) return;
 
         confirmBtn.disabled = true;
         confirmBtn.textContent = 'Booking...';
+
+        let postBody = `start_at=${encodeURIComponent(startAtVal)}&lesson_option=${encodeURIComponent(lessonOptionVal)}`;
+        if (studentPackageIdVal) {
+            postBody += `&student_package_id=${encodeURIComponent(studentPackageIdVal)}`;
+        }
 
         try {
             const response = await csrfFetch(bookSlotUrl, {
@@ -624,7 +722,7 @@ function initBookingModal() {
                     'Accept': 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
                 },
-                body: `start_at=${encodeURIComponent(startAtVal)}&lesson_option=${encodeURIComponent(lessonOptionVal)}`,
+                body: postBody,
             });
 
             let data = null;
@@ -2289,5 +2387,6 @@ if (typeof module !== 'undefined' && module.exports) {
         resetProcessedNotificationIds,
         processedLessonRequestNotificationIds,
         scrollToTargetLessonCard,
+        syncBookingPaymentSourceSelector,
     };
 }

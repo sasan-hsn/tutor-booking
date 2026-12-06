@@ -117,6 +117,13 @@ class ManualTopUpForm(forms.Form):
     target_offer = forms.ModelChoiceField(
         queryset=PackageOffer.objects.none(),
         required=False,
+        empty_label="None (General wallet credit)",
+        widget=forms.Select(
+            attrs={
+                "class": "form-select",
+                "id": "manualTopupTargetOffer",
+            }
+        ),
     )
 
     def __init__(self, *args, tenant=None, **kwargs):

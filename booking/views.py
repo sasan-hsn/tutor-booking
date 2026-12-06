@@ -30,6 +30,7 @@ from accounts.legal import (
 from accounts.models import StudentProfile, Tenant
 from chat.services import record_booking_event
 from packages.exceptions import PackageError
+from packages.models import StudentPackage
 from portfolio.models import TeacherProfile
 from wallet.exceptions import (
     CurrencyMismatchError,
@@ -57,6 +58,7 @@ from .services import (
     get_calendar_grid,
     get_calendar_navigation,
     get_eligible_lesson_options,
+    get_student_booking_payment_sources,
     get_week_data,
 )
 from .services import open_dispute as open_dispute_service
@@ -116,7 +118,7 @@ def _get_student_upcoming_queryset(student, now):
             status=Booking.Status.CONFIRMED,
             end_at__gte=grace_cutoff,
         )
-        .select_related("teacher", "teacher__user")
+        .select_related("teacher", "teacher__user", "student_package")
         .order_by("start_at")
     )
 
@@ -135,7 +137,7 @@ def _get_student_past_queryset(student, now):
             )
             | Q(status=Booking.Status.CONFIRMED, end_at__lt=grace_cutoff)
         )
-        .select_related("teacher", "teacher__user", "review")
+        .select_related("teacher", "teacher__user", "review", "student_package")
         .order_by("-start_at")
     )
 
@@ -146,7 +148,7 @@ def _get_teacher_upcoming_queryset(teacher_user):
             teacher__user=teacher_user,
             status=Booking.Status.CONFIRMED,
         )
-        .select_related("student", "teacher")
+        .select_related("student", "teacher", "student_package")
         .order_by("start_at")
     )
 
@@ -157,7 +159,7 @@ def _get_teacher_past_queryset(teacher_user):
             teacher__user=teacher_user,
             status=Booking.Status.COMPLETED,
         )
-        .select_related("student", "review")
+        .select_related("student", "review", "student_package")
         .order_by("-start_at")
     )
 
@@ -250,8 +252,59 @@ def student_booking(request):
     teacher = TeacherProfile.objects.select_related("user").first()
 
     lesson_options = get_eligible_lesson_options(teacher, request.user)
+    requested_option = (request.GET.get("lesson_option") or "").strip()
+    if requested_option and any(
+        opt["key"] == requested_option for opt in lesson_options
+    ):
+        for opt in lesson_options:
+            opt["is_selected"] = opt["key"] == requested_option
+
+    booking_sources = get_student_booking_payment_sources(
+        teacher, request.user, student_tz
+    )
+    pkgs_by_dur = booking_sources["packages_by_duration"]
+    for opt in lesson_options:
+        if opt["key"] in ("regular_25", "regular_50"):
+            dur_pkgs = pkgs_by_dur.get(str(opt["duration_minutes"]), [])
+            opt["package_badge"] = dur_pkgs[0]["badge_label"] if dur_pkgs else ""
+        else:
+            opt["package_badge"] = ""
+
+    raw_preselected_pkg = (request.GET.get("student_package_id") or "").strip()
+    preselected_package_id = (
+        int(raw_preselected_pkg) if raw_preselected_pkg.isdigit() else None
+    )
+    booking_sources["preselected_package_id"] = preselected_package_id
+
     selected_option = next((opt for opt in lesson_options if opt["is_selected"]), None)
     duration_minutes = selected_option["duration_minutes"] if selected_option else 50
+    initial_matching_packages = (
+        pkgs_by_dur.get(str(duration_minutes), [])
+        if selected_option and selected_option["key"] in ("regular_25", "regular_50")
+        else []
+    )
+    initial_wallet_covers = (
+        booking_sources["wallet_covers_25"]
+        if duration_minutes == 25
+        else booking_sources["wallet_covers_50"]
+    )
+    show_initial_source_selector = len(initial_matching_packages) > 1 or (
+        len(initial_matching_packages) == 1 and initial_wallet_covers
+    )
+    has_any_multi_source = (
+        len(pkgs_by_dur.get("25", [])) > 1
+        or (len(pkgs_by_dur.get("25", [])) == 1 and booking_sources["wallet_covers_25"])
+        or len(pkgs_by_dur.get("50", [])) > 1
+        or (len(pkgs_by_dur.get("50", [])) == 1 and booking_sources["wallet_covers_50"])
+    )
+    initial_selected_source = (
+        str(preselected_package_id)
+        if preselected_package_id
+        and any(p["id"] == preselected_package_id for p in initial_matching_packages)
+        else (
+            str(initial_matching_packages[0]["id"]) if initial_matching_packages else ""
+        )
+    )
     week_data = get_week_data(teacher, student_tz, week_days, duration_minutes)
 
     prev_week_start = week_start - timedelta(days=7)
@@ -277,6 +330,12 @@ def student_booking(request):
         "lesson_options": lesson_options,
         "selected_option": selected_option,
         "duration_minutes": duration_minutes,
+        "booking_sources_data": booking_sources,
+        "initial_matching_packages": initial_matching_packages,
+        "initial_wallet_covers": initial_wallet_covers,
+        "show_initial_source_selector": show_initial_source_selector,
+        "has_any_multi_source": has_any_multi_source,
+        "initial_selected_source": initial_selected_source,
         "teacher_avatar_color": (
             get_avatar_color(teacher.user.id) if teacher else "#4F7A62"
         ),
@@ -680,8 +739,14 @@ def student_management(request):
     User = get_user_model()
     students = list(
         User.objects.filter(
-            bookings__teacher__user=request.user,
-            bookings__status__in=[Booking.Status.CONFIRMED, Booking.Status.COMPLETED],
+            Q(
+                bookings__teacher__user=request.user,
+                bookings__status__in=[
+                    Booking.Status.CONFIRMED,
+                    Booking.Status.COMPLETED,
+                ],
+            )
+            | Q(student_packages__teacher__user=request.user)
         ).distinct()
     )
 
@@ -696,9 +761,20 @@ def student_management(request):
         ).order_by("start_at")
     )
 
+    all_packages = list(
+        StudentPackage.objects.filter(
+            teacher__user=request.user,
+            student__in=students,
+        ).order_by("-purchased_at", "-id")
+    )
+
     bookings_by_student = {student.id: [] for student in students}
     for b in all_bookings:
         bookings_by_student[b.student_id].append(b)
+
+    packages_by_student = {student.id: [] for student in students}
+    for p in all_packages:
+        packages_by_student[p.student_id].append(p)
 
     for student in students:
         s_bookings = bookings_by_student.get(student.id, [])
@@ -715,11 +791,24 @@ def student_management(request):
             if b.status == Booking.Status.CONFIRMED and b.start_at >= now
         ]
 
+        s_packages = packages_by_student.get(student.id, [])
+        active_pkgs = [
+            p
+            for p in s_packages
+            if p.status == StudentPackage.Status.ACTIVE and p.available_credits > 0
+        ]
+        active_credits = sum(p.available_credits for p in active_pkgs)
+        total_credits = sum(p.total_credits for p in active_pkgs)
+
         student.completed_count = len(past_bookings)
         student.upcoming_count = len(upcoming_bookings)
         student.previous_booking = past_bookings[-1] if past_bookings else None
         student.next_booking = upcoming_bookings[0] if upcoming_bookings else None
         student.display_name = student.get_full_name() or student.username
+        student.active_package_count = len(active_pkgs)
+        student.active_package_credits = active_credits
+        student.total_package_credits = total_credits
+        student.total_packages_owned = len(s_packages)
 
     return render(
         request,
@@ -961,7 +1050,7 @@ def teacher_calendar_ajax(request):
 def lesson_detail(request, booking_id):
     teacher = get_object_or_404(TeacherProfile, user=request.user)
     booking = get_object_or_404(
-        Booking.objects.select_related("student", "teacher"),
+        Booking.objects.select_related("student", "teacher", "student_package"),
         pk=booking_id,
         teacher=teacher,
     )
@@ -1229,7 +1318,7 @@ def _locked_student_booking(student, booking_id, **filters):
 @student_required
 def lesson_detail_student(request, booking_id):
     booking = get_object_or_404(
-        Booking.objects.select_related("teacher__user", "teacher"),
+        Booking.objects.select_related("teacher__user", "teacher", "student_package"),
         pk=booking_id,
         student=request.user,
     )

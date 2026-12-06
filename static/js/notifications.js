@@ -107,6 +107,7 @@
         if (!data || typeof document === 'undefined') return;
         const avail = data.available_balance;
         const reserved = data.reserved_balance;
+        const pkgBal = data.package_balance;
         const settled = data.settled_balance;
 
         const navbarAmount = document.getElementById('navbarWalletAmount');
@@ -139,6 +140,7 @@
         const summaryMappings = [
             ['walletAvailableBalanceValue', avail],
             ['walletReservedBalanceValue', reserved],
+            ['walletPackageBalanceValue', pkgBal],
             ['walletSettledBalanceValue', settled],
         ];
         for (let i = 0; i < summaryMappings.length; i++) {

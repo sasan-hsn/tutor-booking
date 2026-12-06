@@ -24,25 +24,35 @@
 
 <section class="mb-4" aria-label="Wallet Balance Summary">
     <div class="row g-3">
-        <div class="col-md-4">
+        <div class="col-md-6 col-xl-3">
             <div class="finance-summary-card">
                 <div class="finance-summary-label">Available Balance</div>
                 <div class="finance-summary-value tabular-nums" id="walletAvailableBalanceValue">${{ wallet_snapshot.available_balance|floatformat:2 }}</div>
                 <div class="finance-summary-sub">Ready to book lessons</div>
             </div>
         </div>
-        <div class="col-md-4">
+        <div class="col-md-6 col-xl-3">
             <div class="finance-summary-card">
                 <div class="finance-summary-label">Reserved Funds</div>
                 <div class="finance-summary-value tabular-nums" id="walletReservedBalanceValue">${{ wallet_snapshot.reserved_balance|floatformat:2 }}</div>
                 <div class="finance-summary-sub">Held for upcoming lessons &amp; pending refunds</div>
             </div>
         </div>
-        <div class="col-md-4">
+        <div class="col-md-6 col-xl-3">
+            <a href="{% url 'packages:student_packages' %}" class="finance-summary-card d-block text-decoration-none text-reset h-100" id="walletPackageBalanceCardLink">
+                <div class="finance-summary-label d-flex align-items-center justify-content-between">
+                    <span>Package Balance</span>
+                    <i class="bi bi-arrow-right-short text-muted"></i>
+                </div>
+                <div class="finance-summary-value tabular-nums" id="walletPackageBalanceValue">${{ wallet_snapshot.package_balance|floatformat:2 }}</div>
+                <div class="finance-summary-sub">Committed to active packages &middot; View My Packages</div>
+            </a>
+        </div>
+        <div class="col-md-6 col-xl-3">
             <div class="finance-summary-card">
                 <div class="finance-summary-label">Total Balance</div>
                 <div class="finance-summary-value tabular-nums" id="walletSettledBalanceValue">${{ wallet_snapshot.settled_balance|floatformat:2 }}</div>
-                <div class="finance-summary-sub">Available + reserved balance</div>
+                <div class="finance-summary-sub">Available + reserved + package</div>
             </div>
         </div>
     </div>

@@ -2,6 +2,7 @@ import base64
 from datetime import timedelta
 from decimal import Decimal
 
+from django.conf import settings
 from django.core import mail
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -564,7 +565,7 @@ class StudentTopUpHttpViewTests(RoleTestCase):
         TermsAcceptance.objects.create(
             user=self.student_user,
             tenant=self.tenant,
-            version="2026.1",
+            version=settings.TERMS_CURRENT_VERSION,
             ip_address="127.0.0.1",
         )
 
@@ -732,7 +733,7 @@ class StudentTopUpHttpViewTests(RoleTestCase):
         TermsAcceptance.objects.create(
             user=self.other_student,
             tenant=self.tenant,
-            version="2026.1",
+            version=settings.TERMS_CURRENT_VERSION,
             ip_address="127.0.0.1",
         )
         other_client = self.client_class()
@@ -826,7 +827,7 @@ class StudentTopUpHttpViewTests(RoleTestCase):
         TermsAcceptance.objects.create(
             user=self.other_student,
             tenant=self.tenant,
-            version="2026.1",
+            version=settings.TERMS_CURRENT_VERSION,
             ip_address="127.0.0.1",
         )
         other_client = self.client_class()
@@ -851,7 +852,7 @@ class StudentTopUpHttpViewTests(RoleTestCase):
         TermsAcceptance.objects.create(
             user=self.student_user,
             tenant=self.tenant,
-            version="2026.1",
+            version=settings.TERMS_CURRENT_VERSION,
             ip_address="127.0.0.1",
         )
 

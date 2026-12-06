@@ -189,9 +189,28 @@ class TermsGateDecoratorAndMixinTests(RoleTestCase):
         )
         self.assertEqual(view(request).status_code, 200)
 
-        with override_settings(TERMS_CURRENT_VERSION="2026.2"):
+        with override_settings(TERMS_CURRENT_VERSION="2026.3"):
             with self.assertRaises(PermissionDenied):
                 view(request)
+
+    def test_2026_1_acceptance_is_re_gated_under_2026_2(self):
+        from accounts.decorators import terms_accepted_required
+
+        @terms_accepted_required
+        def protected_view(request):
+            return HttpResponse("ok")
+
+        TermsAcceptance.objects.create(
+            user=self.student_user,
+            tenant=self.tenant,
+            version="2026.1",
+            ip_address="127.0.0.1",
+            user_agent="OldAgent",
+        )
+        request = self.factory.get("/packages/checkout/")
+        request.user = self.student_user
+        with self.assertRaises(PermissionDenied):
+            protected_view(request)
 
 
 class BookSlotTermsGateTests(RoleTestCase):
@@ -314,7 +333,7 @@ class BookSlotTermsGateTests(RoleTestCase):
             ip_address="127.0.0.1",
             user_agent="GateTestAgent",
         )
-        with override_settings(TERMS_CURRENT_VERSION="2026.2"):
+        with override_settings(TERMS_CURRENT_VERSION="2026.3"):
             response = self.student_client.post(
                 self.book_url,
                 {
@@ -374,12 +393,12 @@ class StudentBookingTermsModalRenderTests(RoleTestCase):
         self.assertEqual(accepted_res.status_code, 200)
         self.assertIn('data-terms-accepted="true"', accepted_res.content.decode())
 
-        with override_settings(TERMS_CURRENT_VERSION="2026.2"):
+        with override_settings(TERMS_CURRENT_VERSION="2026.3"):
             bumped_res = self.student_client.get(reverse("booking:student_booking"))
             self.assertEqual(bumped_res.status_code, 200)
             bumped_html = bumped_res.content.decode()
             self.assertIn('data-terms-accepted="false"', bumped_html)
-            self.assertIn("(Version 2026.2).", bumped_html)
+            self.assertIn("(Version 2026.3).", bumped_html)
 
     def test_student_booking_sets_terms_required_false_when_payments_disabled(self):
         self.tenant.payments_enabled = False

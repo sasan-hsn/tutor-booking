@@ -169,7 +169,7 @@ def build_crypto_payment_status_payload(payment: Payment) -> dict:
     )
 
     status_message, error_message = get_user_safe_payment_messages(payment)
-    return {
+    payload = {
         "payment_id": payment.id,
         "order_id": payment.order_id,
         "status": payment.status,
@@ -190,6 +190,36 @@ def build_crypto_payment_status_payload(payment: Payment) -> dict:
             else None
         ),
     }
+    if (
+        payment.status == Payment.Status.COMPLETED
+        and payment.order_id is not None
+        and payment.order is not None
+    ):
+        order = payment.order
+        payload["order_purpose"] = order.order_purpose
+        if order.order_purpose == Order.Purpose.PACKAGE_CHECKOUT:
+            minted_pkg = order.purchased_packages.first()
+            if minted_pkg is not None:
+                dur_opt = (
+                    "regular_25" if minted_pkg.duration_minutes == 25 else "regular_50"
+                )
+                payload["fulfillment_outcome"] = "package_activated"
+                payload["student_package_id"] = minted_pkg.id
+                payload["redirect_url"] = (
+                    f"{reverse('booking:student_booking')}"
+                    f"?lesson_option={dur_opt}&student_package_id={minted_pkg.id}"
+                )
+            else:
+                payload["fulfillment_outcome"] = "package_fallback"
+                payload["redirect_url"] = reverse("wallet:student_wallet")
+        elif order.order_purpose == Order.Purpose.SINGLE_LESSON_TOPUP:
+            payload["fulfillment_outcome"] = "single_lesson_ready"
+            payload["target_lesson_option"] = order.target_lesson_option
+            payload["redirect_url"] = (
+                f"{reverse('booking:student_booking')}"
+                f"?lesson_option={order.target_lesson_option}"
+            )
+    return payload
 
 
 def get_recent_expired_topup_orders(

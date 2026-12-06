@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory, SimpleTestCase
@@ -403,7 +404,8 @@ class StudentWalletDashboardViewTests(RoleTestCase):
         self.assertContains(response, "Reserved Funds")
         self.assertContains(response, "Held for upcoming lessons &amp; pending refunds")
         self.assertContains(response, "Total Balance")
-        self.assertContains(response, "Available + reserved balance")
+        self.assertContains(response, "Available + reserved + package")
+        self.assertContains(response, "Package Balance")
         self.assertNotContains(response, "Reserved in Lesson Holds")
         self.assertNotContains(response, "Settled Account Total")
         self.assertContains(response, "tabular-nums")
@@ -448,7 +450,7 @@ class StudentWalletDashboardViewTests(RoleTestCase):
         TermsAcceptance.objects.create(
             user=self.student_user,
             tenant=self.tenant,
-            version="2026.1",
+            version=settings.TERMS_CURRENT_VERSION,
             ip_address="127.0.0.1",
         )
 

@@ -215,13 +215,13 @@ class CheckoutInitiationAndGuardsTests(TestCase):
         TermsAcceptance.objects.create(
             user=self.student,
             tenant=self.tenant,
-            version="2026.1",
+            version=settings.TERMS_CURRENT_VERSION,
             ip_address="127.0.0.1",
         )
         TermsAcceptance.objects.create(
             user=self.other_student,
             tenant=self.tenant,
-            version="2026.1",
+            version=settings.TERMS_CURRENT_VERSION,
             ip_address="127.0.0.1",
         )
         self.student_client = self.client_class()
@@ -754,8 +754,8 @@ class WalletPurchaseAndAutoFulfillTests(TestCase):
             lesson_count=5,
         )  # 5 * 19.00 = 95.00
 
-    def test_terms_current_version_remains_2026_1_in_pr2(self):
-        self.assertEqual(settings.TERMS_CURRENT_VERSION, "2026.1")
+    def test_terms_current_version_is_2026_2(self):
+        self.assertEqual(settings.TERMS_CURRENT_VERSION, "2026.2")
 
     def test_purchase_package_from_wallet_locks_funds_mints_package_and_reconciles(
         self,
@@ -1163,11 +1163,11 @@ class ManualTopUpOfferIntegrationTests(TestCase):
         )
         self.private_offer.eligible_students.add(self.student)
 
-    def test_teacher_finance_does_not_render_target_offer_ui_in_pr2(self):
+    def test_teacher_finance_renders_target_offer_ui(self):
         resp = self.teacher_client.get(reverse("payments:teacher_finance"))
         self.assertEqual(resp.status_code, 200)
-        self.assertNotContains(resp, "manualTopupTargetOffer")
-        self.assertNotContains(resp, 'name="target_offer"')
+        self.assertContains(resp, "manualTopupTargetOffer")
+        self.assertContains(resp, 'name="target_offer"')
 
     def test_manual_topup_form_and_service_exact_shortfall_below_min_topup(self):
         from payments.forms import ManualTopUpForm
