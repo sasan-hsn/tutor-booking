@@ -31,6 +31,7 @@ class Notification(models.Model):
         TOPUP_REJECTED = "topup_rejected", "Top-Up Rejected"
         TOPUP_SECURITY_ALERT = "topup_security_alert", "Top-Up Security Alert"
         PACKAGE_ACTIVATED = "package_activated", "Package Activated"
+        PACKAGE_EXPIRY_WARNING = "package_expiry_warning", "Package Expiry Warning"
 
     class Level(models.TextChoices):
         INFO = "info", "Info"

@@ -12,11 +12,21 @@ from django.utils import timezone
 from accounts.models import Tenant
 from notifications.models import Notification
 from notifications.services import create_and_send_notification
-from packages.exceptions import PackageOfferNotFoundError
-from packages.models import PackageOffer, StudentPackage
+from packages.exceptions import (
+    PackageCancellationError,
+    PackageOfferNotFoundError,
+    StudentPackageNotFoundError,
+    ZeroRefundCancellationError,
+)
+from packages.models import PackageOffer, StudentPackage, StudentPackageExpiryLog
 from wallet.exceptions import InsufficientBalanceError, WalletFrozenError
 from wallet.models import LedgerEntry, Wallet
-from wallet.services import get_or_create_wallet, lock_package_funds
+from wallet.services import (
+    consume_package_funds,
+    get_or_create_wallet,
+    lock_package_funds,
+    release_package_funds,
+)
 
 if TYPE_CHECKING:
     from accounts.models import User
@@ -765,3 +775,239 @@ def fulfill_package_order(
         outcome="package_fallback",
         fallback_reason="no_package_target",
     )
+
+
+@dataclass(frozen=True)
+class PackageCancellationResult:
+    student_package: StudentPackage
+    refund_amount: Decimal
+    clawback_amount: Decimal
+    clawback_entry: Optional[LedgerEntry]
+    release_entry: LedgerEntry
+
+
+def cancel_student_package(
+    *,
+    tenant: Tenant,
+    package: StudentPackage,
+    student: "User",
+    now: Optional[datetime] = None,
+) -> PackageCancellationResult:
+    """
+    Cancel an active, unexpired StudentPackage with zero reserved bookings under
+    Wallet -> StudentPackage lock, applying regular-rate discount clawback and
+    releasing the positive net refund into Wallet.available_balance.
+    """
+    current_time = now or timezone.now()
+
+    with transaction.atomic():
+        wallet = get_or_create_wallet(
+            tenant=tenant,
+            user=student,
+            currency=package.currency,
+        )
+        locked_wallet = Wallet.objects.select_for_update().get(
+            pk=wallet.pk, tenant=tenant
+        )
+        locked_pkg = (
+            StudentPackage.objects.select_for_update()
+            .filter(pk=package.pk, tenant=tenant, student=student)
+            .first()
+        )
+        if locked_pkg is None:
+            raise StudentPackageNotFoundError("Lesson package not found.")
+
+        if locked_pkg.status != StudentPackage.Status.ACTIVE:
+            raise PackageCancellationError(
+                "Only active lesson packages can be cancelled."
+            )
+        if locked_pkg.expires_at is not None and current_time >= locked_pkg.expires_at:
+            raise PackageCancellationError(
+                "Expired packages and packages in post-expiry grace cannot be cancelled."
+            )
+        if locked_pkg.reserved_credits != 0:
+            raise PackageCancellationError(
+                "Cancel or complete all open bookings on this package before cancelling it."
+            )
+
+        remaining_value = locked_pkg.remaining_value
+        used_at_regular = (
+            Decimal(locked_pkg.used_credits) * locked_pkg.regular_unit_price_snapshot
+        ).quantize(Decimal("0.01"))
+        refund_amount = max(Decimal("0.00"), locked_pkg.total_paid - used_at_regular)
+        refund_amount = min(refund_amount, remaining_value).quantize(Decimal("0.01"))
+        clawback_amount = (remaining_value - refund_amount).quantize(Decimal("0.01"))
+
+        if refund_amount <= Decimal("0.00"):
+            raise ZeroRefundCancellationError(
+                "This package has $0.00 refundable balance after regular-rate usage calculation."
+            )
+
+        clawback_entry = None
+        if clawback_amount > Decimal("0.00"):
+            clawback_entry = consume_package_funds(
+                locked_wallet,
+                clawback_amount,
+                idempotency_key=f"tenant:{tenant.id}:package:{locked_pkg.id}:clawback",
+                description=f"Package discount clawback: {locked_pkg.title}",
+                entry_type=LedgerEntry.EntryType.PACKAGE_CLAWBACK,
+                metadata={
+                    "package_id": locked_pkg.id,
+                    "reference_id": f"package_{locked_pkg.id}",
+                },
+                emit_ws_event=False,
+            )
+
+        release_entry = release_package_funds(
+            locked_wallet,
+            refund_amount,
+            idempotency_key=f"tenant:{tenant.id}:package:{locked_pkg.id}:release",
+            description=f"Package cancellation refund: {locked_pkg.title}",
+            metadata={
+                "package_id": locked_pkg.id,
+                "reference_id": f"package_{locked_pkg.id}",
+            },
+            emit_ws_event=True,
+        )
+
+        locked_pkg.clawback_consumed_amount = (
+            locked_pkg.clawback_consumed_amount + clawback_amount
+        ).quantize(Decimal("0.01"))
+        locked_pkg.refunded_amount = (
+            locked_pkg.refunded_amount + refund_amount
+        ).quantize(Decimal("0.01"))
+        locked_pkg.status = StudentPackage.Status.CANCELLED_REFUNDED
+        locked_pkg.cancelled_at = current_time
+        locked_pkg.save(
+            update_fields=[
+                "clawback_consumed_amount",
+                "refunded_amount",
+                "status",
+                "cancelled_at",
+                "updated_at",
+            ]
+        )
+
+        package.clawback_consumed_amount = locked_pkg.clawback_consumed_amount
+        package.refunded_amount = locked_pkg.refunded_amount
+        package.status = locked_pkg.status
+        package.cancelled_at = locked_pkg.cancelled_at
+        package.updated_at = locked_pkg.updated_at
+
+        return PackageCancellationResult(
+            student_package=locked_pkg,
+            refund_amount=refund_amount,
+            clawback_amount=clawback_amount,
+            clawback_entry=clawback_entry,
+            release_entry=release_entry,
+        )
+
+
+def extend_package_expiry(
+    *,
+    tenant: Tenant,
+    package: StudentPackage,
+    actor: "User",
+    new_expires_at: datetime,
+    reason: str,
+    now: Optional[datetime] = None,
+) -> StudentPackageExpiryLog:
+    """
+    Extend a StudentPackage's expiration timestamp under Wallet -> StudentPackage lock,
+    reactivating EXPIRED -> ACTIVE, resetting expiry_warning_sent_at, and writing
+    an immutable StudentPackageExpiryLog audit entry.
+    """
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValidationError(
+            "A non-empty reason is required to extend package expiry."
+        )
+    clean_reason = reason.strip()
+    if len(clean_reason) > 255:
+        raise ValidationError("Extension reason cannot exceed 255 characters.")
+    if new_expires_at is None or timezone.is_naive(new_expires_at):
+        raise ValidationError("new_expires_at must be a timezone-aware datetime.")
+
+    current_time = now or timezone.now()
+
+    with transaction.atomic():
+        wallet = get_or_create_wallet(
+            tenant=tenant,
+            user=package.student,
+            currency=package.currency,
+        )
+        Wallet.objects.select_for_update().get(pk=wallet.pk, tenant=tenant)
+
+        locked_pkg = (
+            StudentPackage.objects.select_for_update(of=("self",))
+            .select_related("teacher")
+            .filter(pk=package.pk, tenant=tenant)
+            .first()
+        )
+        if locked_pkg is None:
+            raise StudentPackageNotFoundError("Lesson package not found.")
+
+        if actor is None or locked_pkg.teacher.user_id != actor.id:
+            raise ValidationError(
+                "Only the workspace teacher can extend package expiry."
+            )
+
+        if locked_pkg.status in (
+            StudentPackage.Status.CANCELLED_REFUNDED,
+            StudentPackage.Status.EXHAUSTED,
+        ):
+            raise ValidationError(
+                "Cannot extend expiry for a cancelled or exhausted package."
+            )
+        if locked_pkg.forfeited_at is not None:
+            raise ValidationError("Cannot extend expiry for a forfeited package.")
+        if locked_pkg.expires_at is None:
+            raise ValidationError(
+                "Cannot extend expiry for a package that never expires."
+            )
+
+        min_allowed = max(current_time, locked_pkg.expires_at)
+        if new_expires_at <= min_allowed:
+            raise ValidationError(
+                "New expiration date must be strictly later than both now and the current expiration date."
+            )
+        max_allowed = current_time + timedelta(days=365)
+        if new_expires_at > max_allowed:
+            raise ValidationError(
+                "Package expiration cannot be extended more than 365 days from now."
+            )
+
+        previous_expires_at = locked_pkg.expires_at
+        locked_pkg.expires_at = new_expires_at
+        locked_pkg.expiry_warning_sent_at = None
+        if (
+            locked_pkg.grace_expires_at is not None
+            and locked_pkg.grace_expires_at <= new_expires_at
+        ):
+            locked_pkg.grace_expires_at = None
+        if locked_pkg.status == StudentPackage.Status.EXPIRED:
+            locked_pkg.status = StudentPackage.Status.ACTIVE
+
+        locked_pkg.save(
+            update_fields=[
+                "expires_at",
+                "expiry_warning_sent_at",
+                "grace_expires_at",
+                "status",
+                "updated_at",
+            ]
+        )
+
+        log = StudentPackageExpiryLog.objects.create(
+            package=locked_pkg,
+            actor=actor,
+            previous_expires_at=previous_expires_at,
+            new_expires_at=new_expires_at,
+            reason=clean_reason,
+        )
+
+        package.expires_at = locked_pkg.expires_at
+        package.expiry_warning_sent_at = locked_pkg.expiry_warning_sent_at
+        package.grace_expires_at = locked_pkg.grace_expires_at
+        package.status = locked_pkg.status
+        package.updated_at = locked_pkg.updated_at
+        return log

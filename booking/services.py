@@ -1,21 +1,31 @@
 import calendar
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from accounts.models import Tenant
+from packages.exceptions import (
+    InsufficientPackageCreditsError,
+    PackageBookingHorizonError,
+    PackageError,
+    PackageExpiredError,
+    StudentPackageNotFoundError,
+)
+from packages.models import StudentPackage
 from portfolio.models import TeacherProfile
 from wallet.exceptions import (
     CurrencyMismatchError,
     InsufficientBalanceError,
     TenantMismatchError,
+    WalletFrozenError,
 )
 from wallet.models import Wallet
 from wallet.services import get_or_create_wallet, reserve_funds, settle_booking
@@ -510,6 +520,121 @@ def get_week_data(teacher, student_tz, week_days, duration_minutes: int):
     return week_data
 
 
+def _parse_student_package_selection(
+    student_package_id: int | str | None,
+) -> tuple[bool, int | None]:
+    """
+    Parse explicit student_package_id selection:
+    - None / "" -> (False, None): auto-select FEFO package, fall back to wallet.
+    - "wallet" -> (True, None): explicitly use cash Wallet.available_balance.
+    - numeric ID -> (False, int): explicitly require that StudentPackage.
+    """
+    if student_package_id is None:
+        return False, None
+    if isinstance(student_package_id, str):
+        cleaned = student_package_id.strip()
+        if not cleaned:
+            return False, None
+        if cleaned.lower() == "wallet":
+            return True, None
+        try:
+            pkg_id = int(cleaned)
+        except ValueError as exc:
+            raise ValidationError("Invalid student_package_id.") from exc
+    elif isinstance(student_package_id, int) and not isinstance(
+        student_package_id, bool
+    ):
+        pkg_id = student_package_id
+    else:
+        raise ValidationError("Invalid student_package_id.")
+
+    if pkg_id <= 0:
+        raise ValidationError("Invalid student_package_id.")
+    return False, pkg_id
+
+
+def _validate_package_for_slot(
+    pkg: StudentPackage,
+    *,
+    duration_minutes: int,
+    start_at: datetime,
+    now: datetime,
+) -> None:
+    """Validate status, duration, credits, effective expiry, and horizon cap for a package."""
+    if pkg.duration_minutes != duration_minutes:
+        raise ValidationError(
+            f"Selected package is for {pkg.duration_minutes}-minute lessons, "
+            f"not {duration_minutes}-minute lessons."
+        )
+    if pkg.status == StudentPackage.Status.EXPIRED:
+        raise PackageExpiredError("This lesson package has expired.")
+    if pkg.status == StudentPackage.Status.EXHAUSTED:
+        raise InsufficientPackageCreditsError(
+            "This lesson package has no remaining credits."
+        )
+    if pkg.status != StudentPackage.Status.ACTIVE:
+        raise ValidationError("This lesson package is not active.")
+    if pkg.available_credits <= 0:
+        raise InsufficientPackageCreditsError(
+            "This lesson package has no remaining credits."
+        )
+
+    if pkg.expires_at is None:
+        return
+
+    effective_expiry = pkg.effective_expires_at
+    if effective_expiry is not None and now >= effective_expiry:
+        raise PackageExpiredError("This lesson package has expired.")
+
+    in_grace = pkg.grace_expires_at is not None and now >= pkg.expires_at
+    if in_grace:
+        if start_at > pkg.grace_expires_at:
+            raise PackageBookingHorizonError(
+                "Lessons booked during a post-expiry grace period must start "
+                "on or before the grace expiration date."
+            )
+    else:
+        horizon_days = int(getattr(settings, "PACKAGE_BOOKING_HORIZON_DAYS", 7))
+        max_start_at = pkg.expires_at + timedelta(days=horizon_days)
+        if start_at > max_start_at:
+            raise PackageBookingHorizonError(
+                f"Lessons using this package cannot be scheduled more than "
+                f"{horizon_days} days past package expiration."
+            )
+
+
+def _is_package_eligible_for_fefo(
+    pkg: StudentPackage,
+    *,
+    duration_minutes: int,
+    start_at: datetime,
+    now: datetime,
+) -> bool:
+    try:
+        _validate_package_for_slot(
+            pkg,
+            duration_minutes=duration_minutes,
+            start_at=start_at,
+            now=now,
+        )
+        return True
+    except (ValidationError, PackageError):
+        return False
+
+
+def _allocate_package_credit_amount(pkg: StudentPackage) -> Decimal:
+    """
+    Self-healing penny allocation: when placing a hold on the last open credit
+    (used_credits + reserved_credits == total_credits - 1), allocate the exact
+    residual so out-of-order cancellations/completions sum to exact total_paid.
+    """
+    if pkg.used_credits + pkg.reserved_credits == pkg.total_credits - 1:
+        return (pkg.remaining_value - pkg.reserved_amount).quantize(Decimal("0.01"))
+    return (pkg.total_paid / Decimal(pkg.total_credits)).quantize(
+        Decimal("0.01"), rounding=ROUND_DOWN
+    )
+
+
 def create_booking_with_hold(
     *,
     teacher,
@@ -517,12 +642,25 @@ def create_booking_with_hold(
     start_at: datetime,
     lesson_option: str,
     resolve_fn=None,
+    student_package_id: int | str | None = None,
+    now: datetime | None = None,
 ) -> Booking:
     """
     Atomically locks TeacherProfile, validates slot availability, creates a Booking,
-    and enforces prepaid balance holds when tenant payments are enabled.
+    and enforces prepaid package or wallet holds when tenant payments are enabled
+    under TeacherProfile -> Booking -> Wallet -> StudentPackage lock order.
     """
     resolver = resolve_fn or resolve_lesson_option
+    force_wallet, requested_pkg_id = _parse_student_package_selection(
+        student_package_id
+    )
+    current_time = now or timezone.now()
+
+    if requested_pkg_id is not None and lesson_option not in (
+        "regular_25",
+        "regular_50",
+    ):
+        raise ValidationError("Lesson packages can only be used for regular lessons.")
 
     with transaction.atomic():
         locked_teacher = (
@@ -550,6 +688,11 @@ def create_booking_with_hold(
         requires_hold = (
             not is_zero_price and tenant is not None and tenant.payments_enabled
         )
+
+        if requested_pkg_id is not None and not requires_hold:
+            raise ValidationError(
+                "Lesson packages cannot be applied to free or non-prepaid bookings."
+            )
 
         initial_payment_status = (
             Booking.PaymentStatus.NOT_REQUIRED
@@ -599,6 +742,73 @@ def create_booking_with_hold(
                 f"Wallet currency {locked_wallet.currency} does not match "
                 f"tenant default currency {tenant.default_currency}."
             )
+        if locked_wallet.is_frozen:
+            raise WalletFrozenError(
+                f"Wallet {locked_wallet.pk} is frozen; cannot reserve funds."
+            )
+
+        selected_pkg = None
+        if lesson_option in ("regular_25", "regular_50") and not force_wallet:
+            if requested_pkg_id is not None:
+                selected_pkg = (
+                    StudentPackage.objects.select_for_update()
+                    .filter(
+                        pk=requested_pkg_id,
+                        tenant=tenant,
+                        student=student,
+                        teacher=locked_teacher,
+                    )
+                    .first()
+                )
+                if selected_pkg is None:
+                    raise StudentPackageNotFoundError("Lesson package not found.")
+                _validate_package_for_slot(
+                    selected_pkg,
+                    duration_minutes=duration_minutes,
+                    start_at=start_at,
+                    now=current_time,
+                )
+            else:
+                candidates = list(
+                    StudentPackage.objects.select_for_update()
+                    .filter(
+                        tenant=tenant,
+                        student=student,
+                        teacher=locked_teacher,
+                        duration_minutes=duration_minutes,
+                        status=StudentPackage.Status.ACTIVE,
+                        used_credits__lt=F("total_credits") - F("reserved_credits"),
+                    )
+                    .order_by(
+                        F("expires_at").asc(nulls_last=True),
+                        "purchased_at",
+                        "id",
+                    )
+                )
+                for candidate in candidates:
+                    if _is_package_eligible_for_fefo(
+                        candidate,
+                        duration_minutes=duration_minutes,
+                        start_at=start_at,
+                        now=current_time,
+                    ):
+                        selected_pkg = candidate
+                        break
+
+        if selected_pkg is not None:
+            held_amount = _allocate_package_credit_amount(selected_pkg)
+            selected_pkg.reserved_credits += 1
+            selected_pkg.reserved_amount = (
+                selected_pkg.reserved_amount + held_amount
+            ).quantize(Decimal("0.01"))
+            selected_pkg.save(
+                update_fields=["reserved_credits", "reserved_amount", "updated_at"]
+            )
+
+            booking.student_package = selected_pkg
+            booking.held_amount = held_amount
+            booking.save(update_fields=["student_package", "held_amount", "updated_at"])
+            return booking
 
         try:
             reserve_funds(
