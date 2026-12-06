@@ -702,7 +702,10 @@ def manual_topup(request):
     student_name = get_user_display_name(student)
     meta = payment.raw_metadata or {}
     student_package_id = meta.get("student_package_id")
-    extra_payload = {"payment_id": payment.id}
+    extra_payload = {
+        "payment_id": payment.id,
+        "manual_topup_offer_data": _build_manual_topup_offer_data(tenant, teacher),
+    }
     if student_package_id is not None:
         extra_payload["student_package_id"] = student_package_id
         pkg_title = meta.get("student_package_title") or "package"

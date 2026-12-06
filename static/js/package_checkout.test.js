@@ -39,10 +39,12 @@ class MockEl {
         this.dataset = {};
         this.disabled = false;
         this.checked = false;
+        this.selected = false;
         this.value = '';
         this.min = '';
         this.href = '';
         this.src = '';
+        this.action = '';
         this.textContent = '';
         this.innerHTML = '';
         this.classList = new MockClassList();
@@ -66,7 +68,8 @@ class MockEl {
         this.children.push(child);
         if (child.tagName === 'OPTION') {
             this.options.push(child);
-            if (this.options.length === 1) {
+            if (this.options.length === 1 || child.selected) {
+                this.selectedIndex = this.options.length - 1;
                 this.value = child.value;
             }
         }
@@ -74,14 +77,22 @@ class MockEl {
     }
     setAttribute(k, v) {
         this.attributes[k] = String(v);
+        if (k === 'action') this.action = String(v);
     }
     getAttribute(k) {
+        if (k === 'action' && this.action) return this.action;
         return this.attributes[k];
     }
-    closest() {
+    closest(sel) {
+        if (this.__closestMap && this.__closestMap[sel]) {
+            return this.__closestMap[sel];
+        }
         return null;
     }
-    querySelector() {
+    querySelector(sel) {
+        if (this.__queryMap && this.__queryMap[sel]) {
+            return this.__queryMap[sel];
+        }
         return null;
     }
     querySelectorAll() {
@@ -92,6 +103,7 @@ class MockEl {
 function buildDoc(elementsMap) {
     const docListeners = {};
     return {
+        body: elementsMap.__body || new MockEl('BODY'),
         cookie: 'csrftoken=test-csrf-token',
         getElementById(id) {
             return elementsMap[id] || null;
@@ -100,10 +112,11 @@ function buildDoc(elementsMap) {
             if (selector === '.custom-offer-discount-group') return elementsMap.__discountGroups || [];
             if (selector === '.custom-offer-fixed-group') return elementsMap.__fixedGroups || [];
             if (selector === '.custom-offer-eligible-group') return elementsMap.__eligibleGroups || [];
-            return [];
+            if (selector === '.lesson-option-card') return elementsMap.__lessonOptionCards || [];
+            return elementsMap.__qsaMap && elementsMap.__qsaMap[selector] ? elementsMap.__qsaMap[selector] : [];
         },
-        querySelector() {
-            return null;
+        querySelector(selector) {
+            return (elementsMap.__qsMap && elementsMap.__qsMap[selector]) || null;
         },
         createElement(tag) {
             return new MockEl(tag);
@@ -123,21 +136,21 @@ function buildDoc(elementsMap) {
 
 function buildMockWindow() {
     const modalActions = [];
+    function ModalCtor(el) {
+        return {
+            show() {
+                modalActions.push({ id: el.id, action: 'show' });
+            },
+            hide() {
+                modalActions.push({ id: el.id, action: 'hide' });
+            },
+        };
+    }
+    ModalCtor.getOrCreateInstance = ModalCtor;
     return {
         modalActions,
         bootstrap: {
-            Modal: {
-                getOrCreateInstance(el) {
-                    return {
-                        show() {
-                            modalActions.push({ id: el.id, action: 'show' });
-                        },
-                        hide() {
-                            modalActions.push({ id: el.id, action: 'hide' });
-                        },
-                    };
-                },
-            },
+            Modal: ModalCtor,
         },
         location: { search: '', reload() {} },
     };
@@ -506,5 +519,648 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         assert.strictEqual(discountGroup.classList.contains('d-none'), false);
         assert.strictEqual(fixedGroup.classList.contains('d-none'), true);
         assert.strictEqual(eligibleGroup.classList.contains('d-none'), true);
+    });
+
+    test('wallet-covered 1-click purchase handles 403 terms_not_accepted without leaving button stuck and completes on retry', async () => {
+        const els = {
+            packageCheckoutModal: new MockEl('DIV', 'packageCheckoutModal'),
+            checkoutErrorAlert: new MockEl('DIV', 'checkoutErrorAlert'),
+            checkoutConflictAction: new MockEl('DIV', 'checkoutConflictAction'),
+            checkoutLoadingState: new MockEl('DIV', 'checkoutLoadingState'),
+            checkoutSummaryContent: new MockEl('DIV', 'checkoutSummaryContent'),
+            checkoutSubtitle: new MockEl('P', 'checkoutSubtitle'),
+            checkoutItemTitle: new MockEl('DIV', 'checkoutItemTitle'),
+            checkoutItemMeta: new MockEl('DIV', 'checkoutItemMeta'),
+            checkoutTotalPrice: new MockEl('TD', 'checkoutTotalPrice'),
+            checkoutAvailableBalance: new MockEl('TD', 'checkoutAvailableBalance'),
+            checkoutAmountDue: new MockEl('TD', 'checkoutAmountDue'),
+            checkoutDustFloorNote: new MockEl('DIV', 'checkoutDustFloorNote'),
+            checkoutQuickFill20Box: new MockEl('DIV', 'checkoutQuickFill20Box'),
+            checkoutSuccessBox: new MockEl('DIV', 'checkoutSuccessBox'),
+            checkoutSuccessTitle: new MockEl('H6', 'checkoutSuccessTitle'),
+            checkoutSuccessMsg: new MockEl('P', 'checkoutSuccessMsg'),
+            checkoutConfirmWalletBtn: new MockEl('BUTTON', 'checkoutConfirmWalletBtn'),
+            checkoutBookDirectBtn: new MockEl('A', 'checkoutBookDirectBtn'),
+            checkoutPayShortfallBtn: new MockEl('BUTTON', 'checkoutPayShortfallBtn'),
+            navbarWalletAmount: new MockEl('SPAN', 'navbarWalletAmount'),
+        };
+        els.packageCheckoutModal.dataset.termsRequired = 'true';
+        els.packageCheckoutModal.dataset.termsAccepted = 'true';
+
+        let pendingTermsCb = null;
+        const doc = buildDoc(els);
+        const win = buildMockWindow();
+        const ctrl = packageCheckout.initPackageCheckout(doc, win, {
+            openTermsAcceptanceModal(cb) {
+                pendingTermsCb = cb;
+            },
+        });
+
+        let purchaseAttempt = 0;
+        global.fetch = async (url) => {
+            if (url === '/packages/offers/11/checkout-preview/') {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        success: true,
+                        checkout_kind: 'package',
+                        order_purpose: 'PACKAGE_CHECKOUT',
+                        offer: {
+                            id: 11,
+                            title: '10-Lesson Pack (50 min)',
+                            lesson_count: 10,
+                            duration_minutes: 50,
+                            validity_days: 180,
+                        },
+                        total_price: '180.00',
+                        available_balance: '200.00',
+                        shortfall: '0.00',
+                        order_amount: '0.00',
+                        wallet_covers_full: true,
+                        is_frozen: false,
+                        has_active_address: true,
+                        wallet_purchase_url: '/packages/offers/11/purchase-wallet/',
+                    }),
+                };
+            }
+            if (url === '/packages/offers/11/purchase-wallet/') {
+                purchaseAttempt += 1;
+                if (purchaseAttempt === 1) {
+                    return {
+                        ok: false,
+                        status: 403,
+                        json: async () => ({ success: false, error: 'terms_not_accepted' }),
+                    };
+                }
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        success: true,
+                        title: '10-Lesson Pack (50 min)',
+                        total_credits: 10,
+                        available_balance: '20.00',
+                    }),
+                };
+            }
+            throw new Error(`Unexpected fetch ${url}`);
+        };
+
+        await ctrl.storefront.openPreview('/packages/offers/11/checkout-preview/', false);
+        assert.strictEqual(els.checkoutConfirmWalletBtn.classList.contains('d-none'), false);
+
+        const firstRes = await ctrl.storefront.submitWalletPurchase();
+        assert.strictEqual(firstRes.status, 403);
+        // Button must NOT remain stuck disabled on "Activating..." when terms modal intercepts
+        assert.strictEqual(els.checkoutConfirmWalletBtn.disabled, false);
+        assert.strictEqual(els.checkoutConfirmWalletBtn.textContent, 'Confirm & Buy with Wallet');
+        assert.strictEqual(typeof pendingTermsCb, 'function');
+
+        await pendingTermsCb();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.strictEqual(els.checkoutSuccessBox.classList.contains('d-none'), false);
+        assert.strictEqual(els.checkoutSuccessTitle.textContent, 'Package Activated!');
+        assert.strictEqual(els.navbarWalletAmount.textContent, '$20.00');
+    });
+
+    test('openPreview ignores stale response when a newer offer is clicked', async () => {
+        const els = {
+            packageCheckoutModal: new MockEl('DIV', 'packageCheckoutModal'),
+            checkoutErrorAlert: new MockEl('DIV', 'checkoutErrorAlert'),
+            checkoutConflictAction: new MockEl('DIV', 'checkoutConflictAction'),
+            checkoutLoadingState: new MockEl('DIV', 'checkoutLoadingState'),
+            checkoutSummaryContent: new MockEl('DIV', 'checkoutSummaryContent'),
+            checkoutSubtitle: new MockEl('P', 'checkoutSubtitle'),
+            checkoutItemTitle: new MockEl('DIV', 'checkoutItemTitle'),
+            checkoutItemMeta: new MockEl('DIV', 'checkoutItemMeta'),
+            checkoutTotalPrice: new MockEl('TD', 'checkoutTotalPrice'),
+            checkoutAvailableBalance: new MockEl('TD', 'checkoutAvailableBalance'),
+            checkoutAmountDue: new MockEl('TD', 'checkoutAmountDue'),
+            checkoutDustFloorNote: new MockEl('DIV', 'checkoutDustFloorNote'),
+            checkoutQuickFill20Box: new MockEl('DIV', 'checkoutQuickFill20Box'),
+            checkoutSuccessBox: new MockEl('DIV', 'checkoutSuccessBox'),
+            checkoutConfirmWalletBtn: new MockEl('BUTTON', 'checkoutConfirmWalletBtn'),
+            checkoutBookDirectBtn: new MockEl('A', 'checkoutBookDirectBtn'),
+            checkoutPayShortfallBtn: new MockEl('BUTTON', 'checkoutPayShortfallBtn'),
+        };
+        const doc = buildDoc(els);
+        const win = buildMockWindow();
+        const ctrl = packageCheckout.initPackageCheckout(doc, win);
+
+        let resolveFirst;
+        let resolveSecond;
+        global.fetch = (url) => new Promise((resolve) => {
+            if (url === '/offer/1/') resolveFirst = resolve;
+            else resolveSecond = resolve;
+        });
+
+        const p1 = ctrl.storefront.openPreview('/offer/1/', false);
+        const p2 = ctrl.storefront.openPreview('/offer/2/', false);
+
+        resolveSecond({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                success: true,
+                checkout_kind: 'package',
+                order_purpose: 'PACKAGE_CHECKOUT',
+                offer: { id: 2, title: 'Offer Two', lesson_count: 10, duration_minutes: 25, validity_days: 90 },
+                total_price: '110.00',
+                available_balance: '0.00',
+                shortfall: '110.00',
+                order_amount: '110.00',
+                wallet_covers_full: false,
+                has_active_address: true,
+            }),
+        });
+        await p2;
+
+        resolveFirst({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                success: true,
+                checkout_kind: 'package',
+                order_purpose: 'PACKAGE_CHECKOUT',
+                offer: { id: 1, title: 'Stale Offer One', lesson_count: 5, duration_minutes: 50, validity_days: 90 },
+                total_price: '95.00',
+                available_balance: '0.00',
+                shortfall: '95.00',
+                order_amount: '95.00',
+                wallet_covers_full: false,
+                has_active_address: true,
+            }),
+        });
+        const res1 = await p1;
+        assert.strictEqual(res1.stale, true);
+        assert.strictEqual(els.checkoutItemTitle.textContent, 'Offer Two');
+    });
+
+    test('WS package_fallback and single_lesson_ready transitions render calm copy & CTAs and openExternalOrder survives modal reopen', async () => {
+        function setupWallet() {
+            const els = {
+                topUpModal: new MockEl('DIV', 'topUpModal'),
+                topupModalDialog: new MockEl('DIV', 'topupModalDialog'),
+                topUpModalLabel: new MockEl('H5', 'topUpModalLabel'),
+                navbarWalletTopupBtn: new MockEl('A', 'navbarWalletTopupBtn'),
+                topupErrorAlert: new MockEl('DIV', 'topupErrorAlert'),
+                topupStepAmount: new MockEl('DIV', 'topupStepAmount'),
+                topupAmountInput: new MockEl('INPUT', 'topupAmountInput'),
+                topupStepInstructions: new MockEl('DIV', 'topupStepInstructions'),
+                topupStepVerifying: new MockEl('DIV', 'topupStepVerifying'),
+                topupStepConfirmed: new MockEl('DIV', 'topupStepConfirmed'),
+                topupConfirmedTitle: new MockEl('H6', 'topupConfirmedTitle'),
+                topupClaimConfirmationMsg: new MockEl('P', 'topupClaimConfirmationMsg'),
+                topupClaimConfirmationMeta: new MockEl('DIV', 'topupClaimConfirmationMeta'),
+                topupConfirmedCtaContainer: new MockEl('DIV', 'topupConfirmedCtaContainer'),
+                topupInstructionAmount: new MockEl('STRONG', 'topupInstructionAmount'),
+                topupInstructionCurrency: new MockEl('SPAN', 'topupInstructionCurrency'),
+                topupDepositAddress: new MockEl('CODE', 'topupDepositAddress'),
+                topupConfirmAmount: new MockEl('STRONG', 'topupConfirmAmount'),
+                topupNetworkBadge: new MockEl('SPAN', 'topupNetworkBadge'),
+                topupOrderExpiryText: new MockEl('SPAN', 'topupOrderExpiryText'),
+                bep20AckCheckbox: new MockEl('INPUT', 'bep20AckCheckbox'),
+                txidInput: new MockEl('INPUT', 'txidInput'),
+                submitTxidBtn: new MockEl('BUTTON', 'submitTxidBtn'),
+            };
+            els.topUpModal.dataset.hasActiveAddress = 'true';
+            els.topUpModal.dataset.ingestionEnabled = 'true';
+            els.topUpModal.dataset.termsRequired = 'false';
+            els.topUpModal.dataset.termsAccepted = 'true';
+            const doc = buildDoc(els);
+            const win = buildMockWindow();
+            const ctrl = studentWallet.initStudentWallet(doc, win);
+            return { els, doc, ctrl };
+        }
+
+        // Case A: package_fallback preserves openExternalOrder on reopen and renders calm wallet CTA
+        const fallback = setupWallet();
+        fallback.ctrl.openExternalOrder({
+            order_id: 99,
+            order_purpose: 'PACKAGE_CHECKOUT',
+            amount: '20.00',
+            currency: 'USD',
+            network: 'BSC (BEP-20)',
+            address: '0x1234000000000000000000000000000000000000',
+            qr_data_uri: 'data:image/png;base64,AA==',
+            expires_at: new Date(Date.now() + 600000).toISOString(),
+            expires_in_seconds: 600,
+        });
+        // Closing and reopening via navbar + must keep the in-flight order active
+        await fallback.els.topUpModal.dispatchEvent({ type: 'hidden.bs.modal' });
+        await fallback.els.navbarWalletTopupBtn.dispatchEvent({ type: 'click', preventDefault() {} });
+        await fallback.els.topUpModal.dispatchEvent({ type: 'show.bs.modal', preventDefault() {} });
+        assert.strictEqual(fallback.els.topupStepInstructions.classList.contains('d-none'), false);
+
+        await fallback.doc.dispatchEvent({
+            type: 'tutor:topup:updated',
+            detail: {
+                order_id: 99,
+                status: 'COMPLETED',
+                order_purpose: 'PACKAGE_CHECKOUT',
+                fulfillment_outcome: 'package_fallback',
+                message: 'Deposit credited to available balance (wallet funds were spent before confirmation).',
+                redirect_url: '/wallet/',
+            },
+        });
+        assert.strictEqual(fallback.els.topupConfirmedTitle.textContent, 'Deposit Credited to Wallet');
+        assert.match(fallback.els.topupClaimConfirmationMsg.textContent, /available balance/i);
+        assert.strictEqual(fallback.els.topupConfirmedCtaContainer.children.length, 1);
+        assert.strictEqual(fallback.els.topupConfirmedCtaContainer.children[0].href, '/wallet/');
+
+        // Case B: single_lesson_ready transitions to Book Lesson Now CTA
+        const single = setupWallet();
+        single.ctrl.openExternalOrder({
+            order_id: 100,
+            order_purpose: 'SINGLE_LESSON_TOPUP',
+            target_lesson_option: 'trial',
+            amount: '5.00',
+            currency: 'USD',
+            network: 'BSC (BEP-20)',
+            address: '0x1234000000000000000000000000000000000000',
+            qr_data_uri: 'data:image/png;base64,AA==',
+            expires_at: new Date(Date.now() + 600000).toISOString(),
+            expires_in_seconds: 600,
+        });
+        await single.doc.dispatchEvent({
+            type: 'tutor:topup:updated',
+            detail: {
+                order_id: 100,
+                status: 'COMPLETED',
+                order_purpose: 'SINGLE_LESSON_TOPUP',
+                fulfillment_outcome: 'single_lesson_ready',
+                target_lesson_option: 'trial',
+                redirect_url: '/dashboard/student/booking/?lesson_option=trial',
+            },
+        });
+        assert.strictEqual(single.els.topupConfirmedTitle.textContent, 'Deposit Verified — Ready to Book');
+        assert.strictEqual(single.els.topupConfirmedCtaContainer.children[0].textContent, 'Book Lesson Now');
+        assert.strictEqual(
+            single.els.topupConfirmedCtaContainer.children[0].href,
+            '/dashboard/student/booking/?lesson_option=trial'
+        );
+    });
+
+    test('My Packages cancel preview resets stale values and executes cancellation cleanly without Terms gate', async () => {
+        const els = {
+            cancelPackageModal: new MockEl('DIV', 'cancelPackageModal'),
+            cancelPackageErrorAlert: new MockEl('DIV', 'cancelPackageErrorAlert'),
+            cancelPkgTitle: new MockEl('TD', 'cancelPkgTitle'),
+            cancelPkgTotalPaid: new MockEl('TD', 'cancelPkgTotalPaid'),
+            cancelPkgUsedRegular: new MockEl('TD', 'cancelPkgUsedRegular'),
+            cancelPkgAdjustment: new MockEl('TD', 'cancelPkgAdjustment'),
+            cancelPkgRefundAmount: new MockEl('TD', 'cancelPkgRefundAmount'),
+            cancelPkgBlockReasonAlert: new MockEl('DIV', 'cancelPkgBlockReasonAlert'),
+            confirmCancelPackageBtn: new MockEl('BUTTON', 'confirmCancelPackageBtn'),
+        };
+        els.cancelPkgTitle.textContent = 'Stale Pack';
+        els.cancelPkgRefundAmount.textContent = '$999.00';
+
+        const doc = buildDoc(els);
+        const win = buildMockWindow();
+        let reloaded = false;
+        win.location.reload = () => { reloaded = true; };
+
+        const ctrl = packageCheckout.initPackageCheckout(doc, win);
+        global.fetch = async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                success: true,
+                title: '5-Lesson Pack (50 min)',
+                total_paid: '95.00',
+                used_at_regular: '20.00',
+                discount_adjustment: '1.00',
+                refund_amount: '75.00',
+                can_cancel: true,
+                cancel_url: '/packages/my/5/cancel/',
+            }),
+        });
+
+        await ctrl.myPackages.openCancelPreview('/packages/my/5/preview/', '/packages/my/5/cancel/');
+        assert.strictEqual(els.cancelPkgTitle.textContent, '5-Lesson Pack (50 min)');
+        assert.strictEqual(els.cancelPkgRefundAmount.textContent, '$75.00');
+        assert.strictEqual(els.confirmCancelPackageBtn.disabled, false);
+
+        global.fetch = async (url, init) => {
+            assert.strictEqual(url, '/packages/my/5/cancel/');
+            assert.strictEqual(init.method, 'POST');
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({ success: true, refund_amount: '75.00' }),
+            };
+        };
+        await els.confirmCancelPackageBtn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(reloaded, true);
+    });
+
+    test('booking confirmation modal shows single active package + horizon and submits student_package_id even when selector is hidden', async () => {
+        const els = {
+            bookingPaymentSourceWrapper: new MockEl('DIV', 'bookingPaymentSourceWrapper'),
+            bookingPaymentSourceSelector: new MockEl('SELECT', 'bookingPaymentSourceSelector'),
+            bookingSourceHorizonNote: new MockEl('DIV', 'bookingSourceHorizonNote'),
+            bookingSinglePackageSummary: new MockEl('DIV', 'bookingSinglePackageSummary'),
+            bookingSinglePackageLabel: new MockEl('SPAN', 'bookingSinglePackageLabel'),
+            bookingSinglePackageHorizon: new MockEl('SPAN', 'bookingSinglePackageHorizon'),
+            bookingPaymentSourcesData: new MockEl('SCRIPT', 'bookingPaymentSourcesData'),
+            dayPicker: new MockEl('DIV', 'dayPicker'),
+            confirmBookingModal: new MockEl('DIV', 'confirmBookingModal'),
+            confirmBookingBtn: new MockEl('BUTTON', 'confirmBookingBtn'),
+            modalFundingSourceRow: new MockEl('TR', 'modalFundingSourceRow'),
+            modalFundingSource: new MockEl('DIV', 'modalFundingSource'),
+            modalFundingSourceHorizon: new MockEl('DIV', 'modalFundingSourceHorizon'),
+        };
+        els.dayPicker.dataset.currentDuration = '50';
+        els.dayPicker.dataset.selectedLessonOption = 'regular_50';
+        els.dayPicker.dataset.bookSlotUrl = '/booking/book-slot/';
+        els.dayPicker.dataset.termsRequired = 'false';
+        els.dayPicker.dataset.termsAccepted = 'true';
+        els.bookingPaymentSourcesData.textContent = JSON.stringify({
+            packages_by_duration: {
+                '50': [
+                    {
+                        id: 42,
+                        option_label: '5-Lesson Pack (3 credits left · Expires Dec 20)',
+                        horizon_label: 'Book lessons up to Dec 27, 2026',
+                    },
+                ],
+                '25': [
+                    {
+                        id: 51,
+                        option_label: '10-Lesson Pack (25m)',
+                        horizon_label: 'Book lessons up to Jan 15, 2027',
+                    },
+                    {
+                        id: 52,
+                        option_label: 'Custom 25m Pack',
+                        horizon_label: 'Book lessons up to Feb 15, 2027',
+                    },
+                ],
+            },
+            wallet_available_balance: '0.00',
+            wallet_covers_25: true,
+            wallet_covers_50: false,
+            preselected_package_id: 52,
+        });
+
+        const origDoc = global.document;
+        const origWin = global.window;
+        const origBoot = global.bootstrap;
+        const origCsrfFetch = global.window ? global.window.csrfFetch : undefined;
+
+        const doc = buildDoc(els);
+        const win = buildMockWindow();
+        win.location = { href: '', assign() {}, reload() {} };
+        let submittedBody = '';
+        global.fetch = async (_url, init) => {
+            submittedBody = init.body;
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({ success: true, redirect_url: '/dashboard/student/' }),
+            };
+        };
+        global.document = doc;
+        global.window = win;
+        global.bootstrap = win.bootstrap;
+
+        try {
+            // 1 package + $0.00 wallet: selector hidden, single-package summary visible
+            mainModule.syncBookingPaymentSourceSelector('regular_50', 50);
+            assert.strictEqual(els.bookingPaymentSourceWrapper.classList.contains('d-none'), true);
+            assert.strictEqual(els.bookingSinglePackageSummary.classList.contains('d-none'), false);
+            assert.match(els.bookingSinglePackageLabel.textContent, /5-Lesson Pack/);
+            assert.strictEqual(els.bookingSinglePackageHorizon.textContent, 'Book lessons up to Dec 27, 2026');
+
+            // Clicking a slot populates modalFundingSourceRow even though selector wrapper is hidden
+            mainModule.initBookingModal();
+            const slotBtn = new MockEl('BUTTON');
+            slotBtn.dataset.startAt = '2026-12-10T10:00:00Z';
+            slotBtn.dataset.weekday = 'Thu, Dec 10';
+            slotBtn.dataset.start = '10:00';
+            slotBtn.dataset.end = '10:50';
+            await doc.dispatchEvent({
+                type: 'click',
+                target: {
+                    closest(sel) {
+                        return sel === '.slot-open' ? slotBtn : null;
+                    },
+                },
+            });
+            assert.strictEqual(els.modalFundingSourceRow.classList.contains('d-none'), false);
+            assert.match(els.modalFundingSource.textContent, /Package Credit · 5-Lesson Pack/);
+            assert.strictEqual(els.modalFundingSourceHorizon.textContent, 'Book lessons up to Dec 27, 2026');
+            assert.strictEqual(els.confirmBookingBtn.dataset.studentPackageId, '42');
+
+            await els.confirmBookingBtn.dispatchEvent({ type: 'click' });
+            assert.match(submittedBody, /student_package_id=42/);
+
+            // Multi-source tab preserves preselected_package_id & updates horizon note on change to wallet
+            els.dayPicker.dataset.currentDuration = '25';
+            mainModule.syncBookingPaymentSourceSelector('regular_25', 25);
+            assert.strictEqual(els.bookingSinglePackageSummary.classList.contains('d-none'), true);
+            assert.strictEqual(els.bookingPaymentSourceWrapper.classList.contains('d-none'), false);
+            assert.strictEqual(els.bookingPaymentSourceSelector.value, '52');
+            assert.strictEqual(els.bookingSourceHorizonNote.textContent, 'Book lessons up to Feb 15, 2027');
+
+            els.bookingPaymentSourceSelector.selectedIndex = 2; // wallet option
+            els.bookingPaymentSourceSelector.value = 'wallet';
+            mainModule.updateBookingSourceHorizonNote();
+            assert.strictEqual(els.bookingSourceHorizonNote.textContent, '');
+        } finally {
+            global.document = origDoc;
+            global.window = origWin;
+            global.bootstrap = origBoot;
+            delete global.csrfFetch;
+            if (origWin && origCsrfFetch !== undefined) origWin.csrfFetch = origCsrfFetch;
+        }
+    });
+
+    test('Teacher Packages JS toggles offer active state, validates/extends expiry, and handles clawback preview errors cleanly', async () => {
+        const badgeEl = new MockEl('SPAN');
+        badgeEl.className = 'badge offer-status-badge bg-success-subtle text-success';
+        badgeEl.textContent = 'Active';
+        const toggleBtn = new MockEl('BUTTON');
+        toggleBtn.textContent = 'Deactivate';
+        toggleBtn.dataset.toggleUrl = '/packages/teacher/offers/7/toggle/';
+        toggleBtn.__closestMap = {
+            'tr': {
+                querySelector(sel) {
+                    return sel === '.offer-status-badge' ? badgeEl : null;
+                },
+            },
+            '.btn-toggle-offer-active': toggleBtn,
+        };
+
+        const pkgStatusBadge = new MockEl('SPAN');
+        pkgStatusBadge.textContent = 'Expired';
+        const pkgExpiryCell = new MockEl('TD');
+        pkgExpiryCell.textContent = 'Dec 01, 2026';
+
+        const els = {
+            createCustomOfferModal: new MockEl('DIV', 'createCustomOfferModal'),
+            extendExpiryModal: new MockEl('DIV', 'extendExpiryModal'),
+            extendExpiryForm: new MockEl('FORM', 'extendExpiryForm'),
+            extendExpiryErrorAlert: new MockEl('DIV', 'extendExpiryErrorAlert'),
+            extendExpiryDateInput: new MockEl('INPUT', 'extendExpiryDateInput'),
+            extendExpiryReasonInput: new MockEl('INPUT', 'extendExpiryReasonInput'),
+            extendExpirySubmitBtn: new MockEl('BUTTON', 'extendExpirySubmitBtn'),
+            teacherClawbackPreviewModal: new MockEl('DIV', 'teacherClawbackPreviewModal'),
+            teacherClawbackErrorAlert: new MockEl('DIV', 'teacherClawbackErrorAlert'),
+            teacherClawbackStudentMeta: new MockEl('DIV', 'teacherClawbackStudentMeta'),
+            teacherClawbackTotalPaid: new MockEl('TD', 'teacherClawbackTotalPaid'),
+            teacherClawbackUsedRegular: new MockEl('TD', 'teacherClawbackUsedRegular'),
+            teacherClawbackAmount: new MockEl('TD', 'teacherClawbackAmount'),
+            teacherClawbackRefund: new MockEl('TD', 'teacherClawbackRefund'),
+            teacherClawbackBlockNote: new MockEl('DIV', 'teacherClawbackBlockNote'),
+            __qsMap: {
+                '[data-pkg-status-badge="19"]': pkgStatusBadge,
+                '[data-pkg-expiry-cell="19"]': pkgExpiryCell,
+            },
+        };
+        const doc = buildDoc(els);
+        const win = buildMockWindow();
+        const ctrl = teacherPackages.initTeacherPackages(doc, win);
+        // Second init must be a no-op because of duplicate-binding guard
+        assert.strictEqual(teacherPackages.initTeacherPackages(doc, win), null);
+
+        global.fetch = async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({ success: true, is_active: false }),
+        });
+        await ctrl.toggleOfferActive(toggleBtn);
+        assert.strictEqual(badgeEl.textContent, 'Archived');
+        assert.strictEqual(toggleBtn.textContent, 'Activate');
+
+        els.extendExpiryForm.setAttribute('action', '/packages/teacher/student-packages/19/extend/');
+        els.extendExpiryDateInput.value = '2027-01-30';
+        els.extendExpiryReasonInput.value = '   ';
+        global.fetch = async () => ({
+            ok: false,
+            status: 400,
+            json: async () => ({ success: false, error: 'Reason is required.' }),
+        });
+        const badExt = await ctrl.submitExtendExpiry();
+        assert.strictEqual(badExt.ok, false);
+        assert.strictEqual(els.extendExpiryErrorAlert.textContent, 'Reason is required.');
+
+        els.extendExpiryReasonInput.value = 'Illness';
+        global.fetch = async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                success: true,
+                package_id: 19,
+                status_display: 'Active',
+                expires_at_display: 'Jan 30, 2027',
+            }),
+        });
+        const okExt = await ctrl.submitExtendExpiry();
+        assert.strictEqual(okExt.ok, true);
+        assert.strictEqual(pkgStatusBadge.textContent, 'Active');
+        assert.strictEqual(pkgExpiryCell.textContent, 'Jan 30, 2027');
+
+        // Stale fields reset + graceful error alert when preview network fails
+        els.teacherClawbackRefund.textContent = '$88.00';
+        global.fetch = async () => { throw new Error('boom'); };
+        const failedPreview = await ctrl.openClawbackPreview('/packages/teacher/student-packages/19/clawback/');
+        assert.strictEqual(failedPreview, null);
+        assert.strictEqual(els.teacherClawbackRefund.textContent, '$0.00');
+        assert.strictEqual(els.teacherClawbackErrorAlert.classList.contains('d-none'), false);
+    });
+
+    test('initTeacherFinance binds target_offer change/reset listeners and enforces private eligibility & balance refresh', async () => {
+        const els = {
+            openManualTopupBtn: new MockEl('BUTTON', 'openManualTopupBtn'),
+            manualTopupModal: new MockEl('DIV', 'manualTopupModal'),
+            manualTopupForm: new MockEl('FORM', 'manualTopupForm'),
+            manualTopupStudent: new MockEl('SELECT', 'manualTopupStudent'),
+            manualTopupTargetOffer: new MockEl('SELECT', 'manualTopupTargetOffer'),
+            manualTopupOfferShortfallNote: new MockEl('DIV', 'manualTopupOfferShortfallNote'),
+            manualTopupAmount: new MockEl('INPUT', 'manualTopupAmount'),
+            manualTopupAmountHint: new MockEl('DIV', 'manualTopupAmountHint'),
+            manualTopupReference: new MockEl('INPUT', 'manualTopupReference'),
+            manualTopupNotes: new MockEl('TEXTAREA', 'manualTopupNotes'),
+            manualTopupIdempotencyKey: new MockEl('INPUT', 'manualTopupIdempotencyKey'),
+            manualTopupErrorAlert: new MockEl('DIV', 'manualTopupErrorAlert'),
+            manualTopupSubmitBtn: new MockEl('BUTTON', 'manualTopupSubmitBtn'),
+            manualTopupOfferData: new MockEl('SCRIPT', 'manualTopupOfferData'),
+            financeOverviewContainer: new MockEl('DIV', 'financeOverviewContainer'),
+            financeClaimsContainer: new MockEl('DIV', 'financeClaimsContainer'),
+            financeLedgerContainer: new MockEl('DIV', 'financeLedgerContainer'),
+        };
+        els.manualTopupForm.setAttribute('action', '/payments/teacher/manual-topup/');
+        els.manualTopupOfferData.textContent = JSON.stringify({
+            min_topup_amount: '20.00',
+            currency: 'USD',
+            offers: [
+                {
+                    id: 14,
+                    title: 'Private 4-Pack',
+                    total_price: '70.00',
+                    visibility: 'PRIVATE',
+                    eligible_student_ids: [1],
+                },
+            ],
+            student_balances: {
+                '1': '25.00',
+                '2': '10.00',
+            },
+        });
+        const doc = buildDoc(els);
+        const win = buildMockWindow();
+        const origFormData = global.FormData;
+        global.FormData = function MockFormData(form) {
+            return { form };
+        };
+        try {
+            teacherFinance.initTeacherFinance(doc, win);
+
+            // Selecting Private offer for eligible student 1 pre-fills $45.00 shortfall
+            els.manualTopupStudent.value = '1';
+            els.manualTopupTargetOffer.value = '14';
+            await els.manualTopupTargetOffer.dispatchEvent({ type: 'change' });
+            assert.strictEqual(els.manualTopupAmount.value, '45.00');
+            assert.strictEqual(els.manualTopupAmount.min, '0.01');
+
+            // Switching to ineligible student 2 triggers private blocked warning
+            els.manualTopupStudent.value = '2';
+            await els.manualTopupStudent.dispatchEvent({ type: 'change' });
+            assert.match(els.manualTopupOfferShortfallNote.textContent, /not assigned to the selected student/);
+
+            // Clicking openManualTopupBtn resets stale target_offer note & min back to $20.00
+            await els.openManualTopupBtn.dispatchEvent({ type: 'click' });
+            assert.strictEqual(els.manualTopupTargetOffer.value, '');
+            assert.strictEqual(els.manualTopupAmount.min, '20.00');
+            assert.strictEqual(els.manualTopupOfferShortfallNote.classList.contains('d-none'), true);
+
+            // Successful AJAX submit updates student_balances from manual_topup_offer_data
+            global.fetch = async () => ({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    success: true,
+                    message: 'Credited $45.00',
+                    manual_topup_offer_data: {
+                        min_topup_amount: '20.00',
+                        currency: 'USD',
+                        offers: [
+                            { id: 14, title: 'Private 4-Pack', total_price: '70.00', visibility: 'PRIVATE', eligible_student_ids: [1] },
+                        ],
+                        student_balances: { '1': '70.00', '2': '10.00' },
+                    },
+                }),
+            });
+            await els.manualTopupForm.dispatchEvent({ type: 'submit', preventDefault() {} });
+            els.manualTopupStudent.value = '1';
+            els.manualTopupTargetOffer.value = '14';
+            await els.manualTopupTargetOffer.dispatchEvent({ type: 'change' });
+            assert.match(els.manualTopupOfferShortfallNote.textContent, /already covers this package/);
+        } finally {
+            global.FormData = origFormData;
+        }
     });
 });

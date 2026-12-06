@@ -66,6 +66,7 @@
         const state = {
             currentPreview: null,
             activeTriggerWasAutoBuy: false,
+            previewRequestSeq: 0,
         };
 
         function getTermsOpener() {
@@ -136,6 +137,11 @@
                 toggleEl(els.confirmWalletBtn, false);
                 toggleEl(els.bookDirectBtn, false);
                 toggleEl(els.payShortfallBtn, false);
+                if (els.itemTitle) els.itemTitle.textContent = '';
+                if (els.itemMeta) els.itemMeta.textContent = '';
+                if (els.totalPrice) els.totalPrice.textContent = '$0.00';
+                if (els.availableBalance) els.availableBalance.textContent = '$0.00';
+                if (els.amountDue) els.amountDue.textContent = '$0.00';
                 if (els.confirmWalletBtn) {
                     els.confirmWalletBtn.disabled = false;
                     els.confirmWalletBtn.textContent = 'Confirm & Buy with Wallet';
@@ -146,6 +152,22 @@
                 if (els.quickFill20Btn) {
                     els.quickFill20Btn.disabled = false;
                 }
+            }
+
+            function handleTermsNotAccepted(response, data, actionFn) {
+                if (!response || response.status !== 403 || !data || data.error !== 'terms_not_accepted') {
+                    return false;
+                }
+                checkoutModal.dataset.termsAccepted = 'false';
+                const opener = getTermsOpener();
+                if (!opener) return false;
+                toggleModal(checkoutModal, windowRef, 'hide');
+                opener(function () {
+                    syncTermsAcceptedFlags();
+                    toggleModal(checkoutModal, windowRef, 'show');
+                    actionFn();
+                });
+                return true;
             }
 
             function renderPreview(preview) {
@@ -231,6 +253,8 @@
             }
 
             async function openPreview(url, isAutoBuy) {
+                state.previewRequestSeq += 1;
+                const requestSeq = state.previewRequestSeq;
                 resetCheckoutModal();
                 state.activeTriggerWasAutoBuy = Boolean(isAutoBuy);
                 toggleEl(els.loadingState, true);
@@ -253,9 +277,16 @@
                         data = null;
                     }
                 } catch (_) {
+                    if (requestSeq !== state.previewRequestSeq) {
+                        return { ok: false, status: 0, stale: true };
+                    }
                     toggleEl(els.loadingState, false);
                     setAlert(els.errorAlert, 'Network error loading checkout details. Please try again.');
                     return { ok: false, status: 0 };
+                }
+
+                if (requestSeq !== state.previewRequestSeq) {
+                    return { ok: false, status: 0, stale: true };
                 }
 
                 if (response.status === 404) {
@@ -269,17 +300,12 @@
                     return { ok: false, status: 404 };
                 }
 
-                if (response.status === 403 && data && data.error === 'terms_not_accepted') {
-                    const opener = getTermsOpener();
-                    if (opener) {
-                        toggleModal(cancelPkgModal, windowRef, 'hide');
-                        opener(function () {
-                            syncTermsAcceptedFlags();
-                            toggleModal(cancelPkgModal, windowRef, 'show');
-                            submitPackageCancel();
-                        });
-                        return;
-                    }
+                if (
+                    handleTermsNotAccepted(response, data, function () {
+                        openPreview(url, isAutoBuy);
+                    })
+                ) {
+                    return { ok: false, status: 403 };
                 }
 
                 if (!response.ok || !data || !data.success) {
@@ -313,6 +339,13 @@
                 return true;
             }
 
+            function restoreWalletBtn() {
+                if (els.confirmWalletBtn) {
+                    els.confirmWalletBtn.disabled = false;
+                    els.confirmWalletBtn.textContent = 'Confirm & Buy with Wallet';
+                }
+            }
+
             async function submitWalletPurchase() {
                 if (!state.currentPreview || !state.currentPreview.wallet_purchase_url) return null;
                 if (!ensureTermsOrRun(submitWalletPurchase)) return null;
@@ -342,46 +375,20 @@
                         data = null;
                     }
                 } catch (_) {
-                    if (els.confirmWalletBtn) {
-                        els.confirmWalletBtn.disabled = false;
-                        els.confirmWalletBtn.textContent = 'Confirm & Buy with Wallet';
-                    }
+                    restoreWalletBtn();
                     setAlert(els.errorAlert, 'Network error. Please try again.');
                     return { ok: false, status: 0 };
                 }
 
                 if (response.status === 403 && data && data.error === 'terms_not_accepted') {
-                    checkoutModal.dataset.termsAccepted = 'false';
-                    const opener = getTermsOpener();
-                    if (opener) {
-                        toggleModal(checkoutModal, windowRef, 'hide');
-                        opener(function () {
-                            syncTermsAcceptedFlags();
-                            toggleModal(checkoutModal, windowRef, 'show');
-                            submitWalletPurchase();
-                        });
+                    restoreWalletBtn();
+                    if (handleTermsNotAccepted(response, data, submitWalletPurchase)) {
                         return { ok: false, status: 403 };
                     }
                 }
 
-                if (response.status === 403 && data && data.error === 'terms_not_accepted') {
-                    const opener = getTermsOpener();
-                    if (opener) {
-                        toggleModal(cancelPkgModal, windowRef, 'hide');
-                        opener(function () {
-                            syncTermsAcceptedFlags();
-                            toggleModal(cancelPkgModal, windowRef, 'show');
-                            submitPackageCancel();
-                        });
-                        return;
-                    }
-                }
-
                 if (!response.ok || !data || !data.success) {
-                    if (els.confirmWalletBtn) {
-                        els.confirmWalletBtn.disabled = false;
-                        els.confirmWalletBtn.textContent = 'Confirm & Buy with Wallet';
-                    }
+                    restoreWalletBtn();
                     setAlert(els.errorAlert, (data && data.error) || 'Could not complete purchase.');
                     return { ok: false, status: response.status, data: data };
                 }
@@ -450,18 +457,8 @@
                 if (els.payShortfallBtn) els.payShortfallBtn.disabled = false;
                 if (els.quickFill20Btn) els.quickFill20Btn.disabled = false;
 
-                if (response.status === 403 && data && data.error === 'terms_not_accepted') {
-                    checkoutModal.dataset.termsAccepted = 'false';
-                    const opener = getTermsOpener();
-                    if (opener) {
-                        toggleModal(checkoutModal, windowRef, 'hide');
-                        opener(function () {
-                            syncTermsAcceptedFlags();
-                            toggleModal(checkoutModal, windowRef, 'show');
-                            rerun();
-                        });
-                        return { ok: false, status: 403 };
-                    }
+                if (handleTermsNotAccepted(response, data, rerun)) {
+                    return { ok: false, status: 403 };
                 }
 
                 if (response.status === 409) {
@@ -472,19 +469,6 @@
                     );
                     toggleEl(els.conflictAction, true);
                     return { ok: false, status: 409, data: data };
-                }
-
-                if (response.status === 403 && data && data.error === 'terms_not_accepted') {
-                    const opener = getTermsOpener();
-                    if (opener) {
-                        toggleModal(cancelPkgModal, windowRef, 'hide');
-                        opener(function () {
-                            syncTermsAcceptedFlags();
-                            toggleModal(cancelPkgModal, windowRef, 'show');
-                            submitPackageCancel();
-                        });
-                        return;
-                    }
                 }
 
                 if (!response.ok || !data || !data.success) {
@@ -579,8 +563,17 @@
             };
             let activeCancelUrl = '';
 
+            function resetCancelPreviewFields() {
+                if (els.title) els.title.textContent = '—';
+                if (els.totalPaid) els.totalPaid.textContent = '$0.00';
+                if (els.usedRegular) els.usedRegular.textContent = '$0.00';
+                if (els.adjustment) els.adjustment.textContent = '$0.00';
+                if (els.refundAmount) els.refundAmount.textContent = '$0.00';
+            }
+
             async function openCancelPreview(previewUrl, cancelUrl) {
                 activeCancelUrl = cancelUrl || '';
+                resetCancelPreviewFields();
                 setAlert(els.errorAlert, '');
                 setAlert(els.blockAlert, '');
                 if (els.confirmBtn) els.confirmBtn.disabled = true;
@@ -596,28 +589,19 @@
                             'X-Requested-With': 'XMLHttpRequest',
                         },
                     });
-                    data = await response.json();
+                    try {
+                        data = await response.json();
+                    } catch (_) {
+                        data = null;
+                    }
                 } catch (_) {
                     setAlert(els.errorAlert, 'Network error loading cancellation preview.');
-                    return;
-                }
-
-                if (response.status === 403 && data && data.error === 'terms_not_accepted') {
-                    const opener = getTermsOpener();
-                    if (opener) {
-                        toggleModal(cancelPkgModal, windowRef, 'hide');
-                        opener(function () {
-                            syncTermsAcceptedFlags();
-                            toggleModal(cancelPkgModal, windowRef, 'show');
-                            submitPackageCancel();
-                        });
-                        return;
-                    }
+                    return { ok: false, status: 0 };
                 }
 
                 if (!response.ok || !data || !data.success) {
                     setAlert(els.errorAlert, (data && data.error) || 'Unable to load refund preview.');
-                    return;
+                    return { ok: false, status: response.status, data: data };
                 }
 
                 if (els.title) els.title.textContent = data.title;
@@ -631,10 +615,11 @@
                 if (els.confirmBtn) {
                     els.confirmBtn.disabled = !data.can_cancel;
                 }
+                return { ok: true, status: response.status, data: data };
             }
 
             async function submitPackageCancel() {
-                if (!activeCancelUrl) return;
+                if (!activeCancelUrl) return null;
                 if (els.confirmBtn) els.confirmBtn.disabled = true;
                 setAlert(els.errorAlert, '');
 
@@ -651,36 +636,28 @@
                         },
                         body: '',
                     });
-                    data = await response.json();
+                    try {
+                        data = await response.json();
+                    } catch (_) {
+                        data = null;
+                    }
                 } catch (_) {
                     if (els.confirmBtn) els.confirmBtn.disabled = false;
                     setAlert(els.errorAlert, 'Network error. Please try again.');
-                    return;
-                }
-
-                if (response.status === 403 && data && data.error === 'terms_not_accepted') {
-                    const opener = getTermsOpener();
-                    if (opener) {
-                        toggleModal(cancelPkgModal, windowRef, 'hide');
-                        opener(function () {
-                            syncTermsAcceptedFlags();
-                            toggleModal(cancelPkgModal, windowRef, 'show');
-                            submitPackageCancel();
-                        });
-                        return;
-                    }
+                    return { ok: false, status: 0 };
                 }
 
                 if (!response.ok || !data || !data.success) {
                     if (els.confirmBtn) els.confirmBtn.disabled = false;
                     setAlert(els.errorAlert, (data && data.error) || 'Could not cancel package.');
-                    return;
+                    return { ok: false, status: response.status, data: data };
                 }
 
                 toggleModal(cancelPkgModal, windowRef, 'hide');
                 if (windowRef && windowRef.location && typeof windowRef.location.reload === 'function') {
                     windowRef.location.reload();
                 }
+                return { ok: true, status: response.status, data: data };
             }
 
             documentRef.addEventListener('click', function (e) {

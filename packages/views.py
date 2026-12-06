@@ -19,7 +19,6 @@ from accounts.decorators import (
     terms_accepted_required,
 )
 from accounts.legal import get_default_tenant, get_terms_gate_state
-from booking.services import is_trial_eligible
 from packages.exceptions import (
     PackageCancellationError,
     PackageOfferNotFoundError,
@@ -40,6 +39,7 @@ from packages.services import (
     preview_package_cancellation,
     purchase_package_from_wallet,
     resolve_offer_price,
+    resolve_single_lesson_checkout_spec,
 )
 from payments.models import Order
 from payments.services import (
@@ -188,73 +188,31 @@ def single_lesson_checkout_preview(request, lesson_option: str):
             status=400,
         )
 
-    option = (lesson_option or "").strip()
-    if option not in Order.ALLOWED_SINGLE_LESSON_OPTIONS:
-        return JsonResponse(
-            {"success": False, "error": "Invalid lesson option."},
-            status=400,
-        )
-
     teacher = tenant.teacher_profile
-    if option == "trial":
-        if not teacher.offers_trial:
-            return JsonResponse(
-                {
-                    "success": False,
-                    "error": "Trial lessons are not currently offered.",
-                },
-                status=400,
-            )
-        if teacher.trial_price is None or teacher.trial_price <= Decimal("0.00"):
-            return JsonResponse(
-                {
-                    "success": False,
-                    "error": "Free trial lessons can be booked directly without checkout.",
-                },
-                status=400,
-            )
-        if not is_trial_eligible(teacher, request.user):
-            return JsonResponse(
-                {"success": False, "error": "You are not eligible for a trial lesson."},
-                status=400,
-            )
-        title = "Trial Lesson (25 min)"
-        duration_minutes = 25
-        lesson_price = teacher.trial_price.quantize(Decimal("0.01"))
-    elif option == "regular_25":
-        if teacher.lesson_price_25 is None or teacher.lesson_price_25 <= Decimal(
-            "0.00"
-        ):
-            return JsonResponse(
-                {"success": False, "error": "25-minute lesson rate is not configured."},
-                status=400,
-            )
-        title = "1 Lesson (25 min)"
-        duration_minutes = 25
-        lesson_price = teacher.lesson_price_25.quantize(Decimal("0.01"))
-    else:
-        if teacher.lesson_price is None or teacher.lesson_price <= Decimal("0.00"):
-            return JsonResponse(
-                {"success": False, "error": "50-minute lesson rate is not configured."},
-                status=400,
-            )
-        title = "1 Lesson (50 min)"
-        duration_minutes = 50
-        lesson_price = teacher.lesson_price.quantize(Decimal("0.01"))
+    try:
+        spec = resolve_single_lesson_checkout_spec(
+            teacher=teacher,
+            student=request.user,
+            target_lesson_option=lesson_option,
+            free_trial_message="Free trial lessons can be booked directly without checkout.",
+        )
+    except ValidationError as exc:
+        msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+        return JsonResponse({"success": False, "error": msg}, status=400)
 
     payload = _build_checkout_preview_base(
         request=request,
         tenant=tenant,
-        total_price=lesson_price,
+        total_price=spec.lesson_price,
         checkout_kind="single_lesson",
         order_purpose=Order.Purpose.SINGLE_LESSON_TOPUP,
     )
     payload.update(
         {
-            "lesson_option": option,
-            "title": title,
-            "duration_minutes": duration_minutes,
-            "booking_url": f"{reverse('booking:student_booking')}?lesson_option={option}",
+            "lesson_option": spec.option,
+            "title": spec.title,
+            "duration_minutes": spec.duration_minutes,
+            "booking_url": f"{reverse('booking:student_booking')}?lesson_option={spec.option}",
         }
     )
     return JsonResponse(payload)
@@ -376,19 +334,11 @@ def student_packages(request):
             }
         )
 
-    terms_required, terms_accepted = get_terms_gate_state(
-        request.user,
-        tenant=tenant,
-        only_if_payments_enabled=True,
-    )
     return render(
         request,
         "packages/student_packages.html",
         {
             "package_items": package_items,
-            "terms_required": terms_required,
-            "terms_accepted": terms_accepted,
-            "terms_version": settings.TERMS_CURRENT_VERSION,
         },
     )
 
@@ -422,7 +372,6 @@ def student_package_clawback_preview(request, package_id: int):
 
 @student_required
 @require_POST
-@terms_accepted_required
 def student_package_cancel(request, package_id: int):
     tenant = _resolve_active_tenant()
     if tenant is None:
@@ -471,7 +420,12 @@ def _get_teacher_tenant(request):
     from accounts.models import Tenant
 
     teacher = request.user.teacher_profile
-    tenant = Tenant.objects.filter(teacher_profile=teacher).first()
+    tenant, _ = Tenant.objects.get_or_create(
+        teacher_profile=teacher,
+        defaults={
+            "name": get_user_display_name(teacher.user) or f"Teacher {teacher.id}",
+        },
+    )
     return teacher, tenant
 
 

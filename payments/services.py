@@ -948,7 +948,11 @@ def _dispatch_post_credit_outcomes(
     if fulfillment_result is not None:
         if fulfillment_result.outcome == "package_activated":
             pkg = fulfillment_result.student_package
-            redirect_url = reverse("booking:student_booking")
+            dur_opt = "regular_25" if pkg.duration_minutes == 25 else "regular_50"
+            redirect_url = (
+                f"{reverse('booking:student_booking')}"
+                f"?lesson_option={dur_opt}&student_package_id={pkg.id}"
+            )
             title = (
                 "Deposit Verified & Package Activated"
                 if is_crypto

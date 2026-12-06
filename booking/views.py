@@ -297,13 +297,21 @@ def student_booking(request):
         or len(pkgs_by_dur.get("50", [])) > 1
         or (len(pkgs_by_dur.get("50", [])) == 1 and booking_sources["wallet_covers_50"])
     )
+    has_any_package = bool(pkgs_by_dur.get("25") or pkgs_by_dur.get("50"))
+    initial_selected_pkg = next(
+        (p for p in initial_matching_packages if p["id"] == preselected_package_id),
+        initial_matching_packages[0] if initial_matching_packages else None,
+    )
     initial_selected_source = (
-        str(preselected_package_id)
-        if preselected_package_id
-        and any(p["id"] == preselected_package_id for p in initial_matching_packages)
-        else (
-            str(initial_matching_packages[0]["id"]) if initial_matching_packages else ""
-        )
+        str(initial_selected_pkg["id"]) if initial_selected_pkg is not None else ""
+    )
+    initial_selected_horizon_label = (
+        initial_selected_pkg["horizon_label"]
+        if initial_selected_pkg is not None
+        else ""
+    )
+    show_initial_single_package_summary = (
+        len(initial_matching_packages) == 1 and not initial_wallet_covers
     )
     week_data = get_week_data(teacher, student_tz, week_days, duration_minutes)
 
@@ -335,7 +343,13 @@ def student_booking(request):
         "initial_wallet_covers": initial_wallet_covers,
         "show_initial_source_selector": show_initial_source_selector,
         "has_any_multi_source": has_any_multi_source,
+        "has_any_package": has_any_package,
+        "show_initial_single_package_summary": show_initial_single_package_summary,
+        "initial_single_package": (
+            initial_selected_pkg if show_initial_single_package_summary else None
+        ),
         "initial_selected_source": initial_selected_source,
+        "initial_selected_horizon_label": initial_selected_horizon_label,
         "teacher_avatar_color": (
             get_avatar_color(teacher.user.id) if teacher else "#4F7A62"
         ),

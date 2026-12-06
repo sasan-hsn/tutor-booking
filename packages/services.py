@@ -399,6 +399,66 @@ def initiate_package_checkout(
     )
 
 
+@dataclass(frozen=True)
+class SingleLessonCheckoutSpec:
+    option: str
+    title: str
+    duration_minutes: int
+    lesson_price: Decimal
+
+
+def resolve_single_lesson_checkout_spec(
+    *,
+    teacher: "TeacherProfile",
+    student: "User",
+    target_lesson_option: str,
+    free_trial_message: str = "Paid trial checkout requires a positive trial price.",
+) -> SingleLessonCheckoutSpec:
+    """Validate and resolve pricing and metadata for a SINGLE_LESSON_TOPUP option."""
+    from booking.services import is_trial_eligible
+    from payments.models import Order
+
+    option = (target_lesson_option or "").strip()
+    if option not in Order.ALLOWED_SINGLE_LESSON_OPTIONS:
+        raise ValidationError("Invalid single-lesson checkout option.")
+
+    if option == "trial":
+        if not teacher.offers_trial:
+            raise ValidationError(
+                "This teacher does not currently offer trial lessons."
+            )
+        if teacher.trial_price is None or teacher.trial_price <= Decimal("0.00"):
+            raise ValidationError(free_trial_message)
+        if not is_trial_eligible(teacher, student):
+            raise ValidationError("You are not eligible for a trial lesson.")
+        return SingleLessonCheckoutSpec(
+            option="trial",
+            title="Trial Lesson (25 min)",
+            duration_minutes=25,
+            lesson_price=teacher.trial_price.quantize(Decimal("0.01")),
+        )
+    if option == "regular_25":
+        if teacher.lesson_price_25 is None or teacher.lesson_price_25 <= Decimal(
+            "0.00"
+        ):
+            raise ValidationError("25-minute lesson rate is not configured.")
+        return SingleLessonCheckoutSpec(
+            option="regular_25",
+            title="1 Lesson (25 min)",
+            duration_minutes=25,
+            lesson_price=teacher.lesson_price_25.quantize(Decimal("0.01")),
+        )
+
+    if teacher.lesson_price is None or teacher.lesson_price <= Decimal("0.00"):
+        raise ValidationError("50-minute lesson rate is not configured.")
+    return SingleLessonCheckoutSpec(
+        option="regular_50",
+        title="1 Lesson (50 min)",
+        duration_minutes=50,
+        lesson_price=teacher.lesson_price.quantize(Decimal("0.01")),
+    )
+
+
 def initiate_single_lesson_checkout(
     *,
     tenant: Tenant,
@@ -410,43 +470,20 @@ def initiate_single_lesson_checkout(
     Validate single-lesson option (including trial eligibility), wallet state,
     and shortfall, and create a SINGLE_LESSON_TOPUP Order bypassing min_topup_amount.
     """
-    from booking.services import is_trial_eligible
     from payments.models import Order
     from payments.services import create_topup_order
 
     if not tenant.payments_enabled:
         raise ValidationError("Payments are not enabled for this workspace.")
 
-    option = (target_lesson_option or "").strip()
-    if option not in Order.ALLOWED_SINGLE_LESSON_OPTIONS:
-        raise ValidationError("Invalid single-lesson checkout option.")
-
-    teacher = tenant.teacher_profile
-    if option == "trial":
-        if not teacher.offers_trial:
-            raise ValidationError(
-                "This teacher does not currently offer trial lessons."
-            )
-        if teacher.trial_price is None or teacher.trial_price <= Decimal("0.00"):
-            raise ValidationError(
-                "Paid trial checkout requires a positive trial price."
-            )
-        if not is_trial_eligible(teacher, student):
-            raise ValidationError("You are not eligible for a trial lesson.")
-        lesson_price = teacher.trial_price.quantize(Decimal("0.01"))
-        duration_minutes = 25
-    elif option == "regular_25":
-        if teacher.lesson_price_25 is None or teacher.lesson_price_25 <= Decimal(
-            "0.00"
-        ):
-            raise ValidationError("25-minute lesson rate is not configured.")
-        lesson_price = teacher.lesson_price_25.quantize(Decimal("0.01"))
-        duration_minutes = 25
-    else:
-        if teacher.lesson_price is None or teacher.lesson_price <= Decimal("0.00"):
-            raise ValidationError("50-minute lesson rate is not configured.")
-        lesson_price = teacher.lesson_price.quantize(Decimal("0.01"))
-        duration_minutes = 50
+    spec = resolve_single_lesson_checkout_spec(
+        teacher=tenant.teacher_profile,
+        student=student,
+        target_lesson_option=target_lesson_option,
+    )
+    option = spec.option
+    lesson_price = spec.lesson_price
+    duration_minutes = spec.duration_minutes
 
     wallet = get_or_create_wallet(
         tenant=tenant,

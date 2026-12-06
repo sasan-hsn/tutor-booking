@@ -171,12 +171,18 @@
         }
     }
 
-    function resetManualTopupForm(elements) {
+    function resetManualTopupForm(elements, offerData) {
         setFormValues(elements, {});
+        if (offerData !== undefined) {
+            syncManualTopupOfferUI(elements, offerData, { prefillAmount: false });
+        }
     }
 
-    function prefillManualTopupForm(claimData, elements) {
+    function prefillManualTopupForm(claimData, elements, offerData) {
         setFormValues(elements, claimData || {});
+        if (offerData !== undefined) {
+            syncManualTopupOfferUI(elements, offerData, { prefillAmount: false });
+        }
     }
 
     function callBootstrapMethod(el, componentName, methodName) {
@@ -783,9 +789,11 @@
             }, 60000);
         }
 
+        let currentManualTopupOfferData = parseManualTopupOfferData(documentRef);
+
         if (elements.openManualTopupBtn) {
             elements.openManualTopupBtn.addEventListener('click', function () {
-                resetManualTopupForm(elements);
+                resetManualTopupForm(elements, currentManualTopupOfferData);
             });
         }
 
@@ -805,7 +813,8 @@
                             reference: claimBtn.dataset.reference,
                             notes: claimBtn.dataset.notes,
                         },
-                        elements
+                        elements,
+                        currentManualTopupOfferData
                     );
                     toggleModal(elements.manualTopupModal, 'show');
                     return;
@@ -1013,22 +1022,25 @@
                     elements.manualTopupIdempotencyKey.value = generateIdempotencyToken();
                 }
             },
-            onSuccess: function () {
-                resetManualTopupForm(elements);
-                syncManualTopupOfferUI(elements, parseManualTopupOfferData(documentRef), { prefillAmount: false });
+            onSuccess: function (data) {
+                if (data && data.manual_topup_offer_data) {
+                    currentManualTopupOfferData = data.manual_topup_offer_data;
+                } else {
+                    currentManualTopupOfferData = parseManualTopupOfferData(documentRef);
+                }
+                resetManualTopupForm(elements, currentManualTopupOfferData);
             },
         });
 
-        const manualTopupOfferData = parseManualTopupOfferData(documentRef);
         if (elements.manualTopupTargetOffer) {
             elements.manualTopupTargetOffer.addEventListener('change', function () {
-                syncManualTopupOfferUI(elements, manualTopupOfferData, { prefillAmount: true });
+                syncManualTopupOfferUI(elements, currentManualTopupOfferData, { prefillAmount: true });
             });
         }
         if (elements.manualTopupStudent) {
             elements.manualTopupStudent.addEventListener('change', function () {
                 if (elements.manualTopupTargetOffer && elements.manualTopupTargetOffer.value) {
-                    syncManualTopupOfferUI(elements, manualTopupOfferData, { prefillAmount: true });
+                    syncManualTopupOfferUI(elements, currentManualTopupOfferData, { prefillAmount: true });
                 }
             });
         }

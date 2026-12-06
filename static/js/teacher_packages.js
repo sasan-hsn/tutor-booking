@@ -68,6 +68,18 @@
         const windowRef = win || (typeof window !== 'undefined' ? window : null);
         if (!documentRef) return null;
 
+        const boundMarker =
+            documentRef.getElementById('createCustomOfferModal')
+            || documentRef.getElementById('extendExpiryModal')
+            || documentRef.getElementById('teacherClawbackPreviewModal')
+            || documentRef.body;
+        if (boundMarker && boundMarker.dataset) {
+            if (boundMarker.dataset.teacherPackagesBound === 'true') {
+                return null;
+            }
+            boundMarker.dataset.teacherPackagesBound = 'true';
+        }
+
         syncCustomOfferFormGroups(documentRef);
 
         const pricingModeSelect = documentRef.getElementById('id_pricing_mode');
@@ -195,8 +207,17 @@
             return { ok: true, status: response.status, data: data };
         }
 
+        function resetClawbackPreviewFields() {
+            if (clawbackMeta) clawbackMeta.textContent = '—';
+            if (clawbackTotalPaid) clawbackTotalPaid.textContent = '$0.00';
+            if (clawbackUsedRegular) clawbackUsedRegular.textContent = '$0.00';
+            if (clawbackAmount) clawbackAmount.textContent = '$0.00';
+            if (clawbackRefund) clawbackRefund.textContent = '$0.00';
+        }
+
         async function openClawbackPreview(previewUrl) {
             if (!previewUrl) return null;
+            resetClawbackPreviewFields();
             if (clawbackError) {
                 clawbackError.textContent = '';
                 clawbackError.classList.add('d-none');
@@ -207,14 +228,29 @@
             }
             toggleModal(clawbackModal, windowRef, 'show');
 
-            const response = await fetch(previewUrl, {
-                method: 'GET',
-                headers: {
-                    'Accept': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-            });
-            const data = await response.json();
+            let response;
+            let data = null;
+            try {
+                response = await fetch(previewUrl, {
+                    method: 'GET',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                });
+                try {
+                    data = await response.json();
+                } catch (_) {
+                    data = null;
+                }
+            } catch (_) {
+                if (clawbackError) {
+                    clawbackError.textContent = 'Network error loading refund preview.';
+                    clawbackError.classList.remove('d-none');
+                }
+                return null;
+            }
+
             if (!response.ok || !data || !data.success) {
                 if (clawbackError) {
                     clawbackError.textContent = (data && data.error) || 'Failed to load preview.';

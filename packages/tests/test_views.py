@@ -276,6 +276,8 @@ class StudentPackageCheckoutAndMyPackagesViewTests(RoleTestCase):
         self.assertEqual(ok_prev.json()["refund_amount"], "75.00")
         self.assertEqual(ok_prev.json()["discount_adjustment"], "1.00")
 
+        # Cancellation succeeds even if Terms were not re-accepted (cancelling owned packages is unrestricted)
+        TermsAcceptance.objects.filter(user=self.student_user).delete()
         ok_cancel = self.student_client.post(
             reverse("packages:student_package_cancel", kwargs={"package_id": pkg.id})
         )
@@ -335,17 +337,28 @@ class PackageBookingSelectorWalletAttributionAndRosterTests(RoleTestCase):
     ):
         from packages.services import purchase_package_from_wallet
 
-        # First-time / cash student with 0 packages sees NO credit source selector
+        # First-time / cash student with 0 packages sees NO credit source selector or summary
         empty_res = self.student_client.get(reverse("booking:student_booking"))
         self.assertEqual(empty_res.status_code, 200)
         self.assertNotContains(empty_res, 'id="bookingPaymentSourceSelector"')
+        self.assertNotContains(empty_res, 'id="bookingSinglePackageSummary"')
 
-        # Purchase 2 packages; earlier expiry must be default FEFO option
-        self._seed_balance(Decimal("250.00"), ref="two-pkgs")
-        pkg_later = purchase_package_from_wallet(
+        # With 1 matching package and $0.00 wallet: selector stays hidden while single-package + horizon summary is visible
+        self._seed_balance(Decimal("95.00"), ref="single-pkg")
+        single_pkg = purchase_package_from_wallet(
             tenant=self.tenant, student=self.student_user, offer_id=self.offer_50.id
         )
-        pkg_sooner = purchase_package_from_wallet(
+        single_res = self.student_client.get(reverse("booking:student_booking"))
+        self.assertEqual(single_res.status_code, 200)
+        single_html = single_res.content.decode()
+        self.assertIn('id="bookingSinglePackageSummary"', single_html)
+        self.assertIn(single_pkg.title, single_html)
+        self.assertNotIn('id="bookingPaymentSourceSelector"', single_html)
+
+        # Purchase 2nd package; earlier expiry must be default FEFO option
+        self._seed_balance(Decimal("155.00"), ref="two-pkgs")
+        pkg_sooner = single_pkg
+        pkg_later = purchase_package_from_wallet(
             tenant=self.tenant, student=self.student_user, offer_id=self.offer_50.id
         )
         now = timezone.now()
@@ -609,3 +622,24 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
         self.assertIn('id="manualTopupTargetOffer"', html)
         self.assertIn('id="manualTopupOfferData"', html)
         self.assertIn(self.standard_50.title, html)
+
+        ajax_res = self.teacher_client.post(
+            reverse("payments:manual_topup"),
+            {
+                "student": str(self.student_user.id),
+                "amount": "25.00",
+                "reference_id": "refresh-bal-check",
+                "notes": "Cash deposit",
+                "idempotency_key": "00000000-0000-4000-8000-000000000123",
+            },
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(ajax_res.status_code, 200)
+        ajax_payload = ajax_res.json()
+        self.assertTrue(ajax_payload["success"])
+        self.assertEqual(
+            ajax_payload["manual_topup_offer_data"]["student_balances"][
+                str(self.student_user.id)
+            ],
+            "25.00",
+        )

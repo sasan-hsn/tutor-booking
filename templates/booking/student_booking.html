@@ -50,8 +50,8 @@
                     Payment Source
                 </label>
                 <div class="small text-muted" id="bookingSourceHorizonNote">
-                    {% if show_initial_source_selector and initial_matching_packages.0.horizon_label %}
-                    {{ initial_matching_packages.0.horizon_label }}
+                    {% if show_initial_source_selector and initial_selected_horizon_label %}
+                    {{ initial_selected_horizon_label }}
                     {% endif %}
                 </div>
             </div>
@@ -75,6 +75,13 @@
             </div>
         </div>
     </div>
+</div>
+{% endif %}
+{% if has_any_package %}
+<div id="bookingSinglePackageSummary" class="alert alert-success py-2 px-3 mb-4 small {% if not show_initial_single_package_summary %}d-none{% endif %}" role="status">
+    <i class="bi bi-ticket-perforated me-1"></i>
+    <span>Package credit will be used: <strong id="bookingSinglePackageLabel">{% if initial_single_package %}{{ initial_single_package.option_label }}{% endif %}</strong></span>
+    <span class="text-muted ms-2 {% if not initial_single_package.horizon_label %}d-none{% endif %}" id="bookingSinglePackageHorizon">{% if initial_single_package %}{{ initial_single_package.horizon_label }}{% endif %}</span>
 </div>
 {% endif %}
 {{ booking_sources_data|json_script:"bookingPaymentSourcesData" }}
@@ -169,7 +176,10 @@
                         </tr>
                         <tr id="modalFundingSourceRow" class="d-none">
                             <th class="text-muted fw-normal">Payment Source</th>
-                            <td id="modalFundingSource"></td>
+                            <td>
+                                <div id="modalFundingSource"></div>
+                                <div id="modalFundingSourceHorizon" class="small text-muted d-none"></div>
+                            </td>
                         </tr>
                         <tr>
                             <th class="text-muted fw-normal">Lesson Date</th>

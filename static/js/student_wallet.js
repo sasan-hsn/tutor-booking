@@ -1691,6 +1691,7 @@
         });
 
         modalEl.addEventListener('hidden.bs.modal', function () {
+            state.openingLateOrder = false;
             stopPolling();
         });
 
@@ -1782,6 +1783,7 @@
         function openExternalOrder(orderData) {
             if (!orderData) return;
             stopPolling();
+            state.activePendingOrder = Object.assign({}, orderData);
             state.openingLateOrder = true;
             if (modalEl && modalEl.dataset) {
                 modalEl.dataset.termsAccepted = 'true';

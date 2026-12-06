@@ -355,10 +355,10 @@
 {% endif %}
 {% endblock %}
 
-{% if is_student and storefront_checkout_enabled %}
 {% block extra_js %}
 {{ block.super }}
+{% if is_student and storefront_checkout_enabled %}
 <script src="{% static 'js/student_wallet.js' %}"></script>
 <script src="{% static 'js/package_checkout.js' %}"></script>
-{% endblock %}
 {% endif %}
+{% endblock %}
