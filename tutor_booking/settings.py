@@ -329,6 +329,18 @@ CELERY_BEAT_SCHEDULE = {
         "task": "payments.tasks.scan_finalized_blocks_task",
         "schedule": 60.0,
     },
+    "expire-packages-hourly": {
+        "task": "packages.tasks.expire_packages_task",
+        "schedule": 3600.0,
+    },
+    "package-expiry-warning-daily": {
+        "task": "packages.tasks.package_expiry_warning_task",
+        "schedule": 86400.0,
+    },
+    "forfeit-expired-packages-daily": {
+        "task": "packages.tasks.forfeit_expired_packages_task",
+        "schedule": 86400.0,
+    },
 }
 
 TEACHER_DAILY_DIGEST_HOUR = int(os.getenv("TEACHER_DAILY_DIGEST_HOUR", "20"))
@@ -374,6 +386,10 @@ DISPUTE_WINDOW_HOURS = int(os.getenv("DISPUTE_WINDOW_HOURS", "48"))
 DISPUTE_WINDOW_DAYS = int(os.getenv("DISPUTE_WINDOW_DAYS", "7"))
 ORDER_EXPIRY_HOURS = int(os.getenv("ORDER_EXPIRY_HOURS", "24"))
 ORDER_GRACE_HOURS = int(os.getenv("ORDER_GRACE_HOURS", "24"))
+PACKAGE_BOOKING_HORIZON_DAYS = int(os.getenv("PACKAGE_BOOKING_HORIZON_DAYS", "7"))
+PACKAGE_POST_EXPIRY_GRACE_DAYS = int(os.getenv("PACKAGE_POST_EXPIRY_GRACE_DAYS", "7"))
+PACKAGE_EXPIRE_FORFEIT_DAYS = int(os.getenv("PACKAGE_EXPIRE_FORFEIT_DAYS", "30"))
+PACKAGE_EXPIRY_WARNING_DAYS = int(os.getenv("PACKAGE_EXPIRY_WARNING_DAYS", "7"))
 PAYOUT_CONFIRMATION_HOURS = int(os.getenv("PAYOUT_CONFIRMATION_HOURS", "24"))
 PAYOUT_REMINDER_HOURS = int(os.getenv("PAYOUT_REMINDER_HOURS", "48"))
 TERMS_CURRENT_VERSION = os.getenv("TERMS_CURRENT_VERSION", "2026.1")

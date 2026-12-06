@@ -1,0 +1,44 @@
+{% extends "emails/base_email.html" %}
+
+{% block title %}Lesson Package Expiring Soon – {{ site_name }}{% endblock %}
+
+{% block content %}
+<div style="margin-bottom: 24px;">
+    <span style="display: inline-block; padding: 4px 12px; background-color: #FEF3C7; color: #92400E; font-size: 12px; font-weight: 600; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.5px;">
+        Expiry Reminder
+    </span>
+</div>
+
+<h1 style="margin: 0 0 16px; font-size: 22px; font-weight: 700; color: #2F3E32; line-height: 1.3;">
+    Your Lesson Package Is Expiring Soon
+</h1>
+
+<p style="margin: 0 0 20px; font-size: 15px; color: #5C6E61; line-height: 1.6;">
+    Hello <strong>{{ student_name }}</strong>, your <strong>{{ package.title }}</strong> package still has <strong>{{ available_credits }}</strong> unused lesson credit{{ available_credits|pluralize }} and expires in <strong>{{ days_remaining }} day{{ days_remaining|pluralize }}</strong>.
+</p>
+
+<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #F8FAF9; border-radius: 12px; border: 1px solid #E8F0EA; margin-bottom: 24px;">
+    <tr>
+        <td style="padding: 20px;">
+            <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+                <tr>
+                    <td style="padding: 6px 0; font-size: 13px; color: #5C6E61; width: 40%; font-weight: 500;">Package</td>
+                    <td style="padding: 6px 0; font-size: 14px; color: #2F3E32; font-weight: 700;">{{ package.title }}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 6px 0; font-size: 13px; color: #5C6E61; font-weight: 500;">Remaining Credits</td>
+                    <td style="padding: 6px 0; font-size: 14px; color: #2F3E32; font-weight: 600;">{{ available_credits }} of {{ package.total_credits }} ({{ package.duration_minutes }} min)</td>
+                </tr>
+                <tr>
+                    <td style="padding: 6px 0; font-size: 13px; color: #5C6E61; font-weight: 500;">Expires At</td>
+                    <td style="padding: 6px 0; font-size: 14px; color: #92400E; font-weight: 600;">{{ expires_at_display }} ({{ student_timezone }})</td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table>
+
+<p style="margin: 0; font-size: 14px; color: #5C6E61;">
+    <a href="{{ booking_url }}" style="display: inline-block; padding: 12px 24px; background-color: #2F5D46; color: #FFFFFF; text-decoration: none; font-weight: 600; border-radius: 8px;">Book a Lesson Now</a>
+</p>
+{% endblock %}

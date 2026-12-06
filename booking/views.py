@@ -29,6 +29,7 @@ from accounts.legal import (
 )
 from accounts.models import StudentProfile, Tenant
 from chat.services import record_booking_event
+from packages.exceptions import PackageError
 from portfolio.models import TeacherProfile
 from wallet.exceptions import (
     CurrencyMismatchError,
@@ -372,6 +373,8 @@ def book_slot(request):
     if not lesson_option:
         return JsonResponse({"error": "lesson_option is required."}, status=400)
 
+    student_package_id = request.POST.get("student_package_id")
+
     try:
         start_at_val = datetime.fromisoformat(start_at_str)
         if timezone.is_naive(start_at_val):
@@ -396,6 +399,7 @@ def book_slot(request):
                 start_at=start_at_val,
                 lesson_option=lesson_option,
                 resolve_fn=resolve_lesson_option,
+                student_package_id=student_package_id,
             )
 
             booking_id = booking.id
@@ -422,6 +426,8 @@ def book_slot(request):
         return JsonResponse({"error": str(e)}, status=403)
     except CurrencyMismatchError as e:
         return JsonResponse({"error": str(e)}, status=400)
+    except PackageError as e:
+        return JsonResponse({"error": str(e)}, status=e.status_code)
     except IntegrityError:
         return JsonResponse({"error": "This time is no longer available."}, status=409)
     except ValidationError as e:

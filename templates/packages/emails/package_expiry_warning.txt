@@ -1,0 +1,12 @@
+Hello {{ student_name }},
+
+Your lesson package "{{ package.title }}" has {{ available_credits }} unused lesson credit{{ available_credits|pluralize }} and will expire in {{ days_remaining }} day{{ days_remaining|pluralize }} on {{ expires_at_display }} ({{ student_timezone }}).
+
+Package: {{ package.title }}
+Remaining Credits: {{ available_credits }} of {{ package.total_credits }}
+Lesson Duration: {{ package.duration_minutes }} min
+Expires At: {{ expires_at_display }} ({{ student_timezone }})
+
+Book your next lesson before your credits expire: {{ booking_url }}
+
+Site: {{ site_domain }}

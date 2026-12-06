@@ -1,11 +1,12 @@
 import logging
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, NamedTuple
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Case, Count, DecimalField, F, Sum, Value, When
@@ -1003,15 +1004,17 @@ def settle_booking(
     action: str,
     actor: "User | None" = None,
     reason: str,
+    now: datetime | None = None,
 ) -> LedgerEntry | None:
     """
     Executes the terminal financial settlement of a booking hold under strict lock ordering:
-    TeacherProfile -> Booking -> Wallet.
+    TeacherProfile -> Booking -> Wallet (-> StudentPackage when package-funded).
 
     Returns None idempotently if the booking's payment_status is not RESERVED after locking.
     Permits settling existing holds even when the student's wallet is frozen.
     """
     from booking.models import Booking
+    from packages.models import StudentPackage
 
     if action not in ("consume", "release"):
         raise ValueError(
@@ -1023,6 +1026,8 @@ def settle_booking(
             f"Invalid settlement reason {reason!r}. Must be a valid Booking.SettlementReason."
         )
 
+    current_time = now or timezone.now()
+
     with transaction.atomic():
         _, locked_booking = _lock_tenant_booking(tenant, booking)
         if locked_booking.payment_status != Booking.PaymentStatus.RESERVED:
@@ -1031,9 +1036,125 @@ def settle_booking(
             return None
 
         amount = locked_booking.held_amount
-        _validate_positive_decimal(amount)
-
         locked_wallet = _lock_booking_wallet(tenant, locked_booking.student_id)
+        actor_label = f"user:{actor.id}" if actor is not None else "system"
+
+        if locked_booking.student_package_id is not None:
+            locked_pkg = StudentPackage.objects.select_for_update().get(
+                pk=locked_booking.student_package_id
+            )
+            if locked_pkg.reserved_credits < 1 or locked_pkg.reserved_amount < amount:
+                raise InsufficientBalanceError(
+                    f"Insufficient package credit hold to settle {amount}: "
+                    f"reserved_credits={locked_pkg.reserved_credits}, "
+                    f"reserved_amount={locked_pkg.reserved_amount}."
+                )
+
+            locked_pkg.reserved_credits -= 1
+            locked_pkg.reserved_amount = (locked_pkg.reserved_amount - amount).quantize(
+                Decimal("0.01")
+            )
+
+            if action == "release":
+                if (
+                    locked_pkg.expires_at is not None
+                    and current_time >= locked_pkg.expires_at
+                    and locked_pkg.forfeited_at is None
+                ):
+                    grace_days = int(
+                        getattr(settings, "PACKAGE_POST_EXPIRY_GRACE_DAYS", 7)
+                    )
+                    grace_deadline = current_time + timedelta(days=grace_days)
+                    if reason == Booking.SettlementReason.STUDENT_CANCELLED:
+                        if not locked_pkg.student_grace_used:
+                            locked_pkg.student_grace_used = True
+                            locked_pkg.grace_expires_at = (
+                                max(locked_pkg.grace_expires_at, grace_deadline)
+                                if locked_pkg.grace_expires_at
+                                else grace_deadline
+                            )
+                            locked_pkg.status = StudentPackage.Status.ACTIVE
+                        elif (
+                            locked_pkg.grace_expires_at is not None
+                            and current_time < locked_pkg.grace_expires_at
+                        ):
+                            locked_pkg.status = StudentPackage.Status.ACTIVE
+                        else:
+                            locked_pkg.status = StudentPackage.Status.EXPIRED
+                    else:
+                        locked_pkg.grace_expires_at = (
+                            max(locked_pkg.grace_expires_at, grace_deadline)
+                            if locked_pkg.grace_expires_at
+                            else grace_deadline
+                        )
+                        locked_pkg.status = StudentPackage.Status.ACTIVE
+
+                locked_pkg.save(
+                    update_fields=[
+                        "reserved_credits",
+                        "reserved_amount",
+                        "student_grace_used",
+                        "grace_expires_at",
+                        "status",
+                        "updated_at",
+                    ]
+                )
+                locked_booking.payment_status = Booking.PaymentStatus.RELEASED
+                locked_booking.settlement_reason = reason
+                locked_booking.save(
+                    update_fields=["payment_status", "settlement_reason", "updated_at"]
+                )
+                booking.payment_status = locked_booking.payment_status
+                booking.settlement_reason = locked_booking.settlement_reason
+                booking.updated_at = locked_booking.updated_at
+                return None
+
+            locked_pkg.used_credits += 1
+            locked_pkg.recognized_amount = (
+                locked_pkg.recognized_amount + amount
+            ).quantize(Decimal("0.01"))
+            if (
+                locked_pkg.used_credits == locked_pkg.total_credits
+                and locked_pkg.reserved_credits == 0
+            ):
+                locked_pkg.status = StudentPackage.Status.EXHAUSTED
+            locked_pkg.save(
+                update_fields=[
+                    "reserved_credits",
+                    "reserved_amount",
+                    "used_credits",
+                    "recognized_amount",
+                    "status",
+                    "updated_at",
+                ]
+            )
+            locked_booking.payment_status = Booking.PaymentStatus.CONSUMED
+            locked_booking.settlement_reason = reason
+            locked_booking.save(
+                update_fields=["payment_status", "settlement_reason", "updated_at"]
+            )
+
+            entry = None
+            if amount > Decimal("0.00"):
+                entry = consume_package_funds(
+                    locked_wallet,
+                    amount,
+                    idempotency_key=f"tenant:{tenant.id}:booking:{locked_booking.id}:settle",
+                    description=(
+                        f"Package booking settlement ({action}: {reason}) by {actor_label} "
+                        f"for booking #{locked_booking.id}"
+                    ),
+                    entry_type=LedgerEntry.EntryType.PACKAGE_CONSUME,
+                    booking=locked_booking,
+                    emit_ws_event=False,
+                )
+
+            booking.payment_status = locked_booking.payment_status
+            booking.settlement_reason = locked_booking.settlement_reason
+            booking.updated_at = locked_booking.updated_at
+            return entry
+
+        _validate_positive_decimal(amount)
 
         if action == "release":
             if locked_wallet.reserved_balance < amount:
@@ -1069,7 +1190,6 @@ def settle_booking(
             update_fields=["payment_status", "settlement_reason", "updated_at"]
         )
 
-        actor_label = f"user:{actor.id}" if actor is not None else "system"
         entry = LedgerEntry.objects.create(
             tenant=tenant,
             wallet=locked_wallet,
@@ -1098,12 +1218,15 @@ def waive_penalty(
     booking: "Booking",
     teacher_user: "User",
     reason: str = "Goodwill fee waiver",
+    now: datetime | None = None,
 ) -> LedgerEntry:
     """
-    Issues a single-use compensatory WAIVER ledger entry restoring a consumed
-    late-cancellation or student-absence fee under TeacherProfile -> Booking -> Wallet locks.
+    Issues a single-use compensatory WAIVER (or PACKAGE_WAIVER) ledger entry restoring
+    a consumed late-cancellation or student-absence fee under
+    TeacherProfile -> Booking -> Wallet (-> StudentPackage) locks.
     """
     from booking.models import Booking
+    from packages.models import StudentPackage
 
     if not isinstance(reason, str) or not reason.strip():
         raise ValidationError("Waiver reason must be a non-empty string.")
@@ -1112,6 +1235,7 @@ def waive_penalty(
         Booking.SettlementReason.LATE_CANCEL,
         Booking.SettlementReason.STUDENT_ABSENT,
     )
+    current_time = now or timezone.now()
 
     with transaction.atomic():
         locked_teacher, locked_booking = _lock_tenant_booking(tenant, booking)
@@ -1133,6 +1257,75 @@ def waive_penalty(
         _validate_positive_decimal(amount)
 
         locked_wallet = _lock_booking_wallet(tenant, locked_booking.student_id)
+
+        if locked_booking.student_package_id is not None:
+            locked_pkg = StudentPackage.objects.select_for_update().get(
+                pk=locked_booking.student_package_id
+            )
+            if locked_pkg.status == StudentPackage.Status.CANCELLED_REFUNDED:
+                raise ValidationError(
+                    "Cannot waive a penalty for a cancelled and refunded package."
+                )
+            if locked_pkg.forfeited_at is not None:
+                raise ValidationError("Cannot waive a penalty for a forfeited package.")
+            if locked_pkg.used_credits < 1 or locked_pkg.recognized_amount < amount:
+                raise InsufficientBalanceError(
+                    "Package usage counters do not match the booking penalty to waive."
+                )
+
+            locked_pkg.used_credits -= 1
+            locked_pkg.recognized_amount = (
+                locked_pkg.recognized_amount - amount
+            ).quantize(Decimal("0.01"))
+
+            if locked_pkg.status == StudentPackage.Status.EXHAUSTED:
+                locked_pkg.status = StudentPackage.Status.ACTIVE
+
+            if (
+                locked_pkg.expires_at is not None
+                and current_time >= locked_pkg.expires_at
+            ):
+                grace_days = int(getattr(settings, "PACKAGE_POST_EXPIRY_GRACE_DAYS", 7))
+                grace_deadline = current_time + timedelta(days=grace_days)
+                locked_pkg.grace_expires_at = max(
+                    locked_pkg.grace_expires_at or current_time,
+                    grace_deadline,
+                )
+                locked_pkg.status = StudentPackage.Status.ACTIVE
+
+            locked_pkg.save(
+                update_fields=[
+                    "used_credits",
+                    "recognized_amount",
+                    "status",
+                    "grace_expires_at",
+                    "updated_at",
+                ]
+            )
+
+            description = (
+                f"Package penalty waiver for booking #{locked_booking.id}: {reason.strip()}"
+            )[:255]
+            entry = waive_package_funds(
+                locked_wallet,
+                amount,
+                idempotency_key=f"tenant:{tenant.id}:booking:{locked_booking.id}:waiver",
+                description=description,
+                booking=locked_booking,
+                emit_ws_event=True,
+            )
+
+            logger.info(
+                "Package penalty waived: tenant_id=%s booking_id=%s package_id=%s teacher_user_id=%s amount=%s entry_id=%s",
+                tenant.id,
+                locked_booking.id,
+                locked_pkg.id,
+                teacher_user.id,
+                amount,
+                entry.id,
+            )
+            return entry
+
         locked_wallet.settled_balance += amount
         locked_wallet.save(update_fields=["settled_balance", "updated_at"])
 
