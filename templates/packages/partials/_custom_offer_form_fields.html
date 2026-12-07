@@ -1,0 +1,82 @@
+<div class="row g-3">
+    <div class="col-md-8">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.title.id_for_label }}">Title</label>
+        {{ form.title }}
+        {% if form.title.errors %}<div class="text-danger small">{{ form.title.errors|striptags }}</div>{% endif %}
+    </div>
+    <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.validity_days.id_for_label }}">Validity (days)</label>
+        {{ form.validity_days }}
+        {% if form.validity_days.errors %}<div class="text-danger small">{{ form.validity_days.errors|striptags }}</div>{% endif %}
+    </div>
+    <div class="col-12">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.description.id_for_label }}">Description</label>
+        {{ form.description }}
+    </div>
+    <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.duration_minutes.id_for_label }}">Duration</label>
+        {{ form.duration_minutes }}
+    </div>
+    <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.lesson_count.id_for_label }}">Lesson Count</label>
+        {{ form.lesson_count }}
+        {% if form.lesson_count.errors %}<div class="text-danger small">{{ form.lesson_count.errors|striptags }}</div>{% endif %}
+    </div>
+    <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.pricing_mode.id_for_label }}">Pricing Mode</label>
+        {{ form.pricing_mode }}
+    </div>
+    <div class="col-md-6 custom-offer-discount-group">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.discount_percent.id_for_label }}">Discount %</label>
+        {{ form.discount_percent }}
+        {% if form.discount_percent.errors %}<div class="text-danger small">{{ form.discount_percent.errors|striptags }}</div>{% endif %}
+    </div>
+    <div class="col-md-6 custom-offer-fixed-group">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.fixed_total_price.id_for_label }}">Fixed Total Price ($)</label>
+        {{ form.fixed_total_price }}
+        {% if form.fixed_total_price.errors %}<div class="text-danger small">{{ form.fixed_total_price.errors|striptags }}</div>{% endif %}
+    </div>
+    <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.visibility.id_for_label }}">Visibility</label>
+        {{ form.visibility }}
+    </div>
+    <div class="col-12 custom-offer-eligible-group">
+        <div class="d-flex align-items-center justify-content-between mb-1">
+            <label class="form-label small fw-semibold mb-0" for="eligibleStudentsSearchInput">Eligible Students (Private Offers)</label>
+            <span class="badge rounded-pill text-bg-light border small" id="eligibleStudentsSelectedCount">0 selected</span>
+        </div>
+        <div id="eligibleStudentsSelectedChips" class="d-flex flex-wrap gap-1 mb-2 d-none"></div>
+        <div class="eligible-students-picker" id="eligibleStudentsPickerWrap">
+            <input type="search"
+                class="form-control form-control-sm"
+                id="eligibleStudentsSearchInput"
+                placeholder="Search students by name, username, or email..."
+                autocomplete="off"
+                role="combobox"
+                aria-expanded="false"
+                aria-controls="eligibleStudentsChecklist">
+            <div class="eligible-students-checklist d-none" id="eligibleStudentsChecklist" role="listbox" aria-multiselectable="true">
+                <ul class="eligible-students-list" id="{{ form.eligible_students.id_for_label }}">
+                    {% for choice in form.eligible_students %}
+                    <li class="eligible-student-option">
+                        <label class="eligible-student-label" for="{{ choice.id_for_label }}">
+                            {{ choice.tag }}
+                            <span class="eligible-student-text">{{ choice.choice_label }}</span>
+                        </label>
+                    </li>
+                    {% empty %}
+                    <li class="small text-muted text-center py-2">No active students available.</li>
+                    {% endfor %}
+                </ul>
+                <div class="small text-muted text-center py-2 d-none" id="eligibleStudentsEmptyNote">No matching students found.</div>
+            </div>
+        </div>
+        {% if form.eligible_students.errors %}<div class="text-danger small mt-1">{{ form.eligible_students.errors|striptags }}</div>{% endif %}
+    </div>
+    <div class="col-12">
+        <div class="form-check">
+            {{ form.is_active }}
+            <label class="form-check-label small" for="{{ form.is_active.id_for_label }}">Active on storefront</label>
+        </div>
+    </div>
+</div>

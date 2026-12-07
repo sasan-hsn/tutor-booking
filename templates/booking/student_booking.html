@@ -32,9 +32,16 @@
             <span class="lesson-option-subtitle">{{ option.subtitle }}</span>
             {% endif %}
         </div>
+        {% if option.package_badge %}
+        <div class="mt-2">
+            <span class="badge bg-success-subtle text-success small fw-semibold">{{ option.package_badge }}</span>
+        </div>
+        {% endif %}
     </div>
     {% endfor %}
 </div>
+
+{{ booking_sources_data|json_script:"bookingPaymentSourcesData" }}
 
 <div class="booking-week-nav">
     <button type="button" class="week-nav-arrow" id="weekPrevBtn" data-week-start="{{ prev_week_start|date:'Y-m-d' }}"
@@ -123,6 +130,14 @@
                         <tr>
                             <th class="text-muted fw-normal">Price</th>
                             <td class="fw-semibold" id="modalLessonPrice"></td>
+                        </tr>
+                        <tr id="modalFundingSourceRow" class="d-none">
+                            <th class="text-muted fw-normal">Payment Source</th>
+                            <td>
+                                <select class="form-select form-select-sm d-none mb-1" id="bookingPaymentSourceSelector" name="student_package_id" aria-label="Payment Source"></select>
+                                <div id="modalFundingSource" class="d-none"></div>
+                                <div id="modalFundingSourceHorizon" class="small text-muted d-none mt-1"></div>
+                            </td>
                         </tr>
                         <tr>
                             <th class="text-muted fw-normal">Lesson Date</th>

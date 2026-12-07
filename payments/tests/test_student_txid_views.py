@@ -2,6 +2,7 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.cache import cache
 from django.test import Client, override_settings
 from django.urls import reverse
@@ -59,13 +60,13 @@ class StudentTxidSubmissionAndStatusViewsTests(RoleTestCase):
         TermsAcceptance.objects.create(
             user=self.student_user,
             tenant=self.tenant,
-            version="2026.1",
+            version=settings.TERMS_CURRENT_VERSION,
             ip_address="127.0.0.1",
         )
         TermsAcceptance.objects.create(
             user=self.other_student,
             tenant=self.tenant,
-            version="2026.1",
+            version=settings.TERMS_CURRENT_VERSION,
             ip_address="127.0.0.1",
         )
 
@@ -554,7 +555,7 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         TermsAcceptance.objects.create(
             user=self.student_user,
             tenant=self.tenant,
-            version="2026.1",
+            version=settings.TERMS_CURRENT_VERSION,
             ip_address="127.0.0.1",
         )
 

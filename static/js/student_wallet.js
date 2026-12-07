@@ -220,6 +220,7 @@
             confirmationTitle: documentRef.getElementById('topupConfirmedTitle'),
             confirmationMsg: documentRef.getElementById('topupClaimConfirmationMsg'),
             confirmationMeta: documentRef.getElementById('topupClaimConfirmationMeta'),
+            confirmationCtaContainer: documentRef.getElementById('topupConfirmedCtaContainer'),
             bep20Gate: documentRef.getElementById('topupBep20Gate'),
             withdrawalFeeNote: documentRef.getElementById('topupWithdrawalFeeNote'),
             exactOrderAmountNote: documentRef.getElementById('topupExactOrderAmountNote'),
@@ -712,7 +713,26 @@
             }
         }
 
-        function renderConfirmedState(orderData, message, titleText) {
+        function renderConfirmedCta(links) {
+            const container = elements.confirmationCtaContainer;
+            if (!container) return;
+            container.innerHTML = '';
+            if (!Array.isArray(links) || links.length === 0) {
+                if (container.classList) container.classList.add('d-none');
+                return;
+            }
+            for (let i = 0; i < links.length; i++) {
+                const link = links[i];
+                const a = documentRef.createElement('a');
+                a.href = link.href;
+                a.className = link.primary ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-outline-secondary';
+                a.textContent = link.label;
+                container.appendChild(a);
+            }
+            if (container.classList) container.classList.remove('d-none');
+        }
+
+        function renderConfirmedState(orderData, message, titleText, ctaLinks) {
             stopPolling();
             setAlert(elements.errorAlert, '');
             if (elements.confirmationTitle) {
@@ -728,6 +748,7 @@
                 elements.confirmationMeta.textContent =
                     `Order #${orderData.order_id} · $${amountVal} ${orderData.currency || 'USD'}${txPart}`;
             }
+            renderConfirmedCta(ctaLinks);
             showOnlyStep('confirmed');
         }
 
@@ -961,13 +982,55 @@
 
             if (status === 'COMPLETED') {
                 const confirmedData = Object.assign({}, state.currentOrder || {}, statusData);
-                renderConfirmedState(
-                    confirmedData,
+                let titleText = 'Deposit Verified & Credited';
+                let msgText =
                     statusData.message
-                        || statusData.status_message
-                        || 'Your deposit has been verified and credited to your wallet.',
-                    'Deposit Verified & Credited'
-                );
+                    || statusData.status_message
+                    || 'Your deposit has been verified and credited to your wallet.';
+                let ctaLinks = null;
+                if (statusData.fulfillment_outcome === 'package_activated') {
+                    titleText = 'Package Activated!';
+                    msgText =
+                        statusData.message
+                        || 'Your deposit was verified and your lesson package is now active.';
+                    ctaLinks = [
+                        {
+                            href: statusData.redirect_url || '/dashboard/student/booking/',
+                            label: 'Book a Lesson',
+                            primary: true,
+                        },
+                        {
+                            href: '/packages/my/',
+                            label: 'My Packages',
+                            primary: false,
+                        },
+                    ];
+                } else if (statusData.fulfillment_outcome === 'package_fallback') {
+                    titleText = 'Deposit Credited to Wallet';
+                    msgText =
+                        statusData.message
+                        || 'Your deposit was verified and added to your Available Balance.';
+                    ctaLinks = [
+                        {
+                            href: '/wallet/',
+                            label: 'Open My Wallet',
+                            primary: true,
+                        },
+                    ];
+                } else if (confirmedData.order_purpose === 'SINGLE_LESSON_TOPUP') {
+                    titleText = 'Deposit Verified — Ready to Book';
+                    const opt = confirmedData.target_lesson_option
+                        ? `?lesson_option=${encodeURIComponent(confirmedData.target_lesson_option)}`
+                        : '';
+                    ctaLinks = [
+                        {
+                            href: statusData.redirect_url || `/dashboard/student/booking/${opt}`,
+                            label: 'Book Lesson Now',
+                            primary: true,
+                        },
+                    ];
+                }
+                renderConfirmedState(confirmedData, msgText, titleText, ctaLinks);
                 return;
             }
 
@@ -1628,6 +1691,7 @@
         });
 
         modalEl.addEventListener('hidden.bs.modal', function () {
+            state.openingLateOrder = false;
             stopPolling();
         });
 
@@ -1691,6 +1755,11 @@
                     stopPolling();
                 }
 
+                if (detail.status === 'COMPLETED' && detail.fulfillment_outcome) {
+                    applyCryptoPaymentStatus(detail);
+                    return;
+                }
+
                 const matchedOrder = matchedCurrent ? state.currentOrder : state.activePendingOrder;
                 const pollUrl =
                     (matchedOrder && matchedOrder.poll_url)
@@ -1711,12 +1780,25 @@
 
         const refundController = initRefundControls(documentRef);
 
+        function openExternalOrder(orderData) {
+            if (!orderData) return;
+            stopPolling();
+            state.activePendingOrder = Object.assign({}, orderData);
+            state.openingLateOrder = true;
+            if (modalEl && modalEl.dataset) {
+                modalEl.dataset.termsAccepted = 'true';
+            }
+            restoreOrderState(orderData, { startPoll: true });
+            toggleModal(modalEl, windowRef, 'show');
+        }
+
         return {
             syncBep20Gate: syncBep20Gate,
             submitInitiateOrder: submitInitiateOrder,
             submitPaymentClaim: submitPaymentClaim,
             submitTxidVerification: submitTxidVerification,
             stopPolling: stopPolling,
+            openExternalOrder: openExternalOrder,
             submitRefundRequest: refundController ? refundController.submitRefundRequest : null,
             submitPayoutCancelForm: refundController ? refundController.submitPayoutCancelForm : null,
         };

@@ -111,7 +111,7 @@ class PackageLifecycleTaskTests(TestCase):
         return pkg
 
     def test_settings_constants_and_celery_beat_schedule_present(self):
-        self.assertEqual(settings.TERMS_CURRENT_VERSION, "2026.1")
+        self.assertEqual(settings.TERMS_CURRENT_VERSION, "2026.2")
         self.assertEqual(settings.PACKAGE_BOOKING_HORIZON_DAYS, 7)
         self.assertEqual(settings.PACKAGE_POST_EXPIRY_GRACE_DAYS, 7)
         self.assertEqual(settings.PACKAGE_EXPIRE_FORFEIT_DAYS, 30)

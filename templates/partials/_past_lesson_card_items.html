@@ -28,7 +28,12 @@
         </div>
         {% if user.teacher_profile %}
         <span class="lesson-card-teacher">{{ booking.student_display_name }}</span>
-        <span class="badge-lesson-type">{{ booking.get_lesson_type_display }}</span>
+        <div class="d-flex align-items-center flex-wrap gap-1">
+            <span class="badge-lesson-type">{{ booking.get_lesson_type_display }}</span>
+            {% if booking.student_package %}
+            <span class="badge-package-credit">Package</span>
+            {% endif %}
+        </div>
         {% if booking.review %}
         <span class="review-stars">
             {% for i in "12345" %}

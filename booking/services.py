@@ -321,6 +321,114 @@ def get_eligible_lesson_options(teacher, student):
     return options
 
 
+def get_student_booking_payment_sources(
+    teacher,
+    student,
+    viewer_tz: ZoneInfo,
+    *,
+    now: datetime | None = None,
+) -> dict:
+    """
+    Build active package credit sources (in FEFO order) and wallet coverage info
+    for student_booking.html without mutating balances.
+    """
+    from wallet.services import get_student_wallet_snapshot
+
+    current_time = now or timezone.now()
+    horizon_days = int(getattr(settings, "PACKAGE_BOOKING_HORIZON_DAYS", 7))
+    tenant = (
+        Tenant.objects.filter(teacher_profile=teacher).first()
+        if teacher is not None
+        else None
+    )
+    snapshot = get_student_wallet_snapshot(student)
+    packages_by_duration: dict[str, list[dict]] = {"25": [], "50": []}
+
+    if teacher is not None and tenant is not None and tenant.payments_enabled:
+        active_pkgs = list(
+            StudentPackage.objects.filter(
+                tenant=tenant,
+                student=student,
+                teacher=teacher,
+                status=StudentPackage.Status.ACTIVE,
+                used_credits__lt=F("total_credits") - F("reserved_credits"),
+            ).order_by(
+                F("expires_at").asc(nulls_last=True),
+                "purchased_at",
+                "id",
+            )
+        )
+        for pkg in active_pkgs:
+            effective_deadline = pkg.effective_expires_at
+            if effective_deadline is not None and current_time >= effective_deadline:
+                continue
+
+            dur_key = str(pkg.duration_minutes)
+            if dur_key not in packages_by_duration:
+                continue
+
+            in_grace = bool(
+                pkg.expires_at is not None
+                and pkg.grace_expires_at is not None
+                and current_time >= pkg.expires_at
+            )
+            if pkg.expires_at is None:
+                deadline_label = "No expiration"
+                horizon_dt = None
+                horizon_label = ""
+            elif in_grace:
+                local_grace = timezone.localtime(pkg.grace_expires_at, viewer_tz)
+                deadline_label = f"Grace until {local_grace.strftime('%b %d')}"
+                horizon_dt = pkg.grace_expires_at
+                horizon_label = (
+                    f"Book lessons on or before {local_grace.strftime('%b %d, %Y')}"
+                )
+            else:
+                local_exp = timezone.localtime(pkg.expires_at, viewer_tz)
+                deadline_label = f"Expires {local_exp.strftime('%b %d')}"
+                horizon_dt = pkg.expires_at + timedelta(days=horizon_days)
+                local_horizon = timezone.localtime(horizon_dt, viewer_tz)
+                horizon_label = (
+                    f"Book lessons up to {local_horizon.strftime('%b %d, %Y')}"
+                )
+
+            avail_credits = pkg.available_credits
+            credits_word = "credit" if avail_credits == 1 else "credits"
+            packages_by_duration[dur_key].append(
+                {
+                    "id": pkg.id,
+                    "title": pkg.title,
+                    "duration_minutes": pkg.duration_minutes,
+                    "available_credits": avail_credits,
+                    "total_credits": pkg.total_credits,
+                    "deadline_label": deadline_label,
+                    "horizon_iso": horizon_dt.isoformat() if horizon_dt else "",
+                    "horizon_label": horizon_label,
+                    "option_label": (
+                        f"{pkg.title} ({avail_credits} {credits_word} left · {deadline_label})"
+                    ),
+                    "badge_label": f"{avail_credits} {credits_word} left · {deadline_label}",
+                }
+            )
+
+    price_25 = (
+        teacher.lesson_price_25
+        if teacher and teacher.lesson_price_25 is not None
+        else Decimal("0.00")
+    )
+    price_50 = (
+        teacher.lesson_price
+        if teacher and teacher.lesson_price is not None
+        else Decimal("0.00")
+    )
+    return {
+        "packages_by_duration": packages_by_duration,
+        "wallet_available_balance": f"{snapshot.available_balance:.2f}",
+        "wallet_covers_25": snapshot.available_balance >= price_25,
+        "wallet_covers_50": snapshot.available_balance >= price_50,
+    }
+
+
 def resolve_lesson_option(teacher, student, lesson_option: str):
     """
     Validates and resolves a lesson_option key ('trial', 'regular_25', 'regular_50')

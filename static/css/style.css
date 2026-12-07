@@ -3783,3 +3783,122 @@ details.finance-history-disclosure > summary {
     border-bottom: 1px solid #f3e4cc;
 }
 
+/* Packages Storefront & Dashboard Polish */
+.storefront-cta-btn {
+    border-radius: var(--radius-full) !important;
+    padding: 0.65rem 1.35rem;
+    font-weight: 600;
+}
+
+.badge-offer-discount {
+    display: inline-flex;
+    align-items: center;
+    background-color: #FEF3C7;
+    color: #9A3412;
+    border: 1px solid rgba(219, 138, 82, 0.45);
+    font-weight: 700;
+    font-size: 0.72rem;
+    letter-spacing: 0.02em;
+    padding: 0.25rem 0.65rem;
+    border-radius: var(--radius-full);
+    white-space: nowrap;
+}
+
+.badge-package-credit {
+    display: inline-block;
+    width: fit-content;
+    background-color: rgba(219, 138, 82, 0.14);
+    color: #9A3412;
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.15rem 0.6rem;
+    border-radius: var(--radius-full);
+    white-space: nowrap;
+}
+
+.teacher-pkg-action-btn {
+    border-radius: var(--radius-full) !important;
+    padding: 0.25rem 0.75rem;
+}
+
+.eligible-students-picker {
+    position: relative;
+}
+
+#createCustomOfferModal .modal-content,
+#createCustomOfferModal .modal-body {
+    overflow: visible;
+}
+
+.eligible-students-checklist {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    top: auto;
+    left: 0;
+    right: 0;
+    z-index: 1060;
+    max-height: 220px;
+    overflow-y: auto;
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-sm);
+    padding: 0.35rem;
+    background-color: var(--bg-card);
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14), 0 4px 10px rgba(15, 23, 42, 0.06);
+}
+
+.eligible-students-checklist .eligible-students-list,
+.eligible-students-checklist ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
+.eligible-students-checklist .eligible-student-label,
+.eligible-students-checklist li label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    line-height: 1.4;
+    border-radius: var(--radius-sm);
+    font-size: 0.875rem;
+    width: 100%;
+    cursor: pointer;
+    margin: 0;
+}
+
+.eligible-students-checklist .eligible-student-label:hover,
+.eligible-students-checklist li label:hover {
+    background-color: var(--primary-blue-light);
+}
+
+.eligible-students-checklist .eligible-student-checkbox {
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    flex-shrink: 0;
+}
+
+.eligible-students-checklist .eligible-student-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.eligible-students-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    background-color: var(--primary-blue-light);
+    color: var(--primary-blue-hover);
+    border-radius: var(--radius-full);
+    padding: 0.15rem 0.55rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+

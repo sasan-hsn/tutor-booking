@@ -107,6 +107,7 @@
         if (!data || typeof document === 'undefined') return;
         const avail = data.available_balance;
         const reserved = data.reserved_balance;
+        const pkgBal = data.package_balance;
         const settled = data.settled_balance;
 
         const navbarAmount = document.getElementById('navbarWalletAmount');
@@ -119,7 +120,8 @@
             if (typeof navbarBadge.setAttribute === 'function') {
                 navbarBadge.setAttribute('aria-label', `Wallet balance $${avail}`);
                 if (typeof reserved !== 'undefined' && typeof settled !== 'undefined') {
-                    const popoverHtml = `<div class='small tabular-nums'><div>Available Balance: <strong>$${avail}</strong></div><div>Reserved Funds: <strong>$${reserved}</strong></div><div>Total Balance: <strong>$${settled}</strong></div></div>`;
+                    const pkgDisplay = typeof pkgBal !== 'undefined' ? pkgBal : '0.00';
+                    const popoverHtml = `<div class='small tabular-nums'><div>Available Balance: <strong>$${avail}</strong></div><div>Reserved Funds: <strong>$${reserved}</strong></div><div>Package Balance: <strong>$${pkgDisplay}</strong></div><div>Total Balance: <strong>$${settled}</strong></div></div>`;
                     navbarBadge.setAttribute('data-bs-content', popoverHtml);
                     if (
                         typeof window !== 'undefined'
@@ -139,6 +141,7 @@
         const summaryMappings = [
             ['walletAvailableBalanceValue', avail],
             ['walletReservedBalanceValue', reserved],
+            ['walletPackageBalanceValue', pkgBal],
             ['walletSettledBalanceValue', settled],
         ];
         for (let i = 0; i < summaryMappings.length; i++) {
@@ -555,7 +558,7 @@
                         dispatchNotificationEvent('tutor:chat:unread_count', data);
                     } else if (data && data.type === 'wallet_balance_updated') {
                         handleWalletBalanceUpdated(data);
-                        if (toastContainerEl) {
+                        if (toastContainerEl && data.entry_type !== 'PACKAGE_LOCK') {
                             const now = Date.now();
                             const isCreditEvent = !data.entry_type || data.entry_type === 'CREDIT';
                             const suppressedByTopupNotification = (

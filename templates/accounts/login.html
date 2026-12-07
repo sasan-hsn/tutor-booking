@@ -35,7 +35,7 @@
         </form>
 
         <p class="text-muted text-center mt-4 mb-0">
-            Don't have an account? <a href="{% url 'accounts:student_signup' %}" class="text-primary-brand fw-bold">Sign
+            Don't have an account? <a href="{% url 'accounts:student_signup' %}{% if next %}?next={{ next|urlencode:"" }}{% endif %}" class="text-primary-brand fw-bold">Sign
                 up</a>
         </p>
     </div>

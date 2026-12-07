@@ -56,9 +56,7 @@
         </div>
         <div class="lesson-detail-row">
             <span class="lesson-detail-label">Price</span>
-            <span class="lesson-detail-value">
-                {% if booking.price %}${{ booking.price }}{% else %}Free{% endif %}
-            </span>
+            <span class="lesson-detail-value">{% if booking.student_package %}Package Credit · {{ booking.student_package.title }} (${{ booking.held_amount|floatformat:2 }} value){% elif booking.price %}${{ booking.price }}{% else %}Free{% endif %}</span>
         </div>
         <div class="lesson-detail-row">
             <span class="lesson-detail-label">Status</span>

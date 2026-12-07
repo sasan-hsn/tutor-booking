@@ -215,13 +215,13 @@ class CheckoutInitiationAndGuardsTests(TestCase):
         TermsAcceptance.objects.create(
             user=self.student,
             tenant=self.tenant,
-            version="2026.1",
+            version=settings.TERMS_CURRENT_VERSION,
             ip_address="127.0.0.1",
         )
         TermsAcceptance.objects.create(
             user=self.other_student,
             tenant=self.tenant,
-            version="2026.1",
+            version=settings.TERMS_CURRENT_VERSION,
             ip_address="127.0.0.1",
         )
         self.student_client = self.client_class()
@@ -754,8 +754,8 @@ class WalletPurchaseAndAutoFulfillTests(TestCase):
             lesson_count=5,
         )  # 5 * 19.00 = 95.00
 
-    def test_terms_current_version_remains_2026_1_in_pr2(self):
-        self.assertEqual(settings.TERMS_CURRENT_VERSION, "2026.1")
+    def test_terms_current_version_is_2026_2(self):
+        self.assertEqual(settings.TERMS_CURRENT_VERSION, "2026.2")
 
     def test_purchase_package_from_wallet_locks_funds_mints_package_and_reconciles(
         self,
@@ -1163,14 +1163,18 @@ class ManualTopUpOfferIntegrationTests(TestCase):
         )
         self.private_offer.eligible_students.add(self.student)
 
-    def test_teacher_finance_does_not_render_target_offer_ui_in_pr2(self):
+    def test_teacher_finance_omits_target_offer_ui_and_manual_topup_form_excludes_field(
+        self,
+    ):
+        from payments.forms import ManualTopUpForm
+
         resp = self.teacher_client.get(reverse("payments:teacher_finance"))
         self.assertEqual(resp.status_code, 200)
         self.assertNotContains(resp, "manualTopupTargetOffer")
-        self.assertNotContains(resp, 'name="target_offer"')
+        self.assertNotContains(resp, "manualTopupOfferData")
+        self.assertNotIn("target_offer", ManualTopUpForm(tenant=self.tenant).fields)
 
-    def test_manual_topup_form_and_service_exact_shortfall_below_min_topup(self):
-        from payments.forms import ManualTopUpForm
+    def test_manual_topup_service_exact_shortfall_below_min_topup(self):
         from payments.services import process_manual_topup
 
         wallet = get_or_create_wallet(
@@ -1184,26 +1188,15 @@ class ManualTopUpOfferIntegrationTests(TestCase):
             reference_id="seed-m90",
             description="Seed 90",
         )
-        # Shortfall is $5.00 (< $20.00 min_topup_amount)
-        form = ManualTopUpForm(
-            data={
-                "student": str(self.student.id),
-                "amount": "5.00",
-                "reference_id": "bank_shortfall_5",
-                "target_offer": str(self.public_offer.id),
-            },
-            tenant=self.tenant,
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-
+        # Service still supports explicit target_offer with $5.00 shortfall (< $20.00 min)
         with self.captureOnCommitCallbacks(execute=True):
             payment = process_manual_topup(
                 tenant=self.tenant,
                 student=self.student,
-                amount=form.cleaned_data["amount"],
-                reference_id=form.cleaned_data["reference_id"],
+                amount=Decimal("5.00"),
+                reference_id="bank_shortfall_5",
                 admin_user=self.teacher_user,
-                target_offer=form.cleaned_data["target_offer"],
+                target_offer=self.public_offer,
             )
 
         self.assertEqual(payment.status, Payment.Status.COMPLETED)
@@ -1221,19 +1214,19 @@ class ManualTopUpOfferIntegrationTests(TestCase):
         self.assertEqual(reconcile_wallet_balances(tenant=self.tenant), [])
 
     def test_manual_topup_overpayment_leaves_remainder_in_available_balance(self):
-        resp = self.teacher_client.post(
-            reverse("payments:manual_topup"),
-            {
-                "student": str(self.student.id),
-                "amount": "120.00",
-                "reference_id": "bank_overpay_120",
-                "target_offer": str(self.public_offer.id),
-            },
-        )
-        self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        self.assertTrue(data["success"])
-        self.assertIsNotNone(data.get("student_package_id"))
+        from payments.services import process_manual_topup
+
+        with self.captureOnCommitCallbacks(execute=True):
+            payment = process_manual_topup(
+                tenant=self.tenant,
+                student=self.student,
+                amount=Decimal("120.00"),
+                reference_id="bank_overpay_120",
+                admin_user=self.teacher_user,
+                target_offer=self.public_offer,
+            )
+        self.assertEqual(payment.status, Payment.Status.COMPLETED)
+        self.assertIn("student_package_id", payment.raw_metadata or {})
 
         wallet = Wallet.objects.get(tenant=self.tenant, user=self.student)
         self.assertEqual(wallet.settled_balance, Decimal("120.00"))
@@ -1242,7 +1235,6 @@ class ManualTopUpOfferIntegrationTests(TestCase):
         self.assertEqual(reconcile_wallet_balances(tenant=self.tenant), [])
 
     def test_manual_topup_offer_validation_rejects_zero_insufficient_and_private(self):
-        from payments.forms import ManualTopUpForm
         from payments.services import process_manual_topup
 
         # $0.00 blocked even when wallet already covers offer
@@ -1257,16 +1249,6 @@ class ManualTopUpOfferIntegrationTests(TestCase):
             reference_id="seed-mz100",
             description="Seed 100",
         )
-        zero_form = ManualTopUpForm(
-            data={
-                "student": str(self.student.id),
-                "amount": "0.00",
-                "reference_id": "bank_zero",
-                "target_offer": str(self.public_offer.id),
-            },
-            tenant=self.tenant,
-        )
-        self.assertFalse(zero_form.is_valid())
         with self.assertRaises(ValidationError):
             process_manual_topup(
                 tenant=self.tenant,
@@ -1278,16 +1260,6 @@ class ManualTopUpOfferIntegrationTests(TestCase):
             )
 
         # Insufficient combined balance blocked (other_student has $0 + $50 < $95)
-        low_form = ManualTopUpForm(
-            data={
-                "student": str(self.other_student.id),
-                "amount": "50.00",
-                "reference_id": "bank_low_50",
-                "target_offer": str(self.public_offer.id),
-            },
-            tenant=self.tenant,
-        )
-        self.assertFalse(low_form.is_valid())
         with self.assertRaises(ValidationError):
             process_manual_topup(
                 tenant=self.tenant,
@@ -1299,16 +1271,6 @@ class ManualTopUpOfferIntegrationTests(TestCase):
             )
 
         # Unauthorized PRIVATE offer blocked for other_student even with sufficient amount
-        priv_form = ManualTopUpForm(
-            data={
-                "student": str(self.other_student.id),
-                "amount": "30.00",
-                "reference_id": "bank_priv_unauth",
-                "target_offer": str(self.private_offer.id),
-            },
-            tenant=self.tenant,
-        )
-        self.assertFalse(priv_form.is_valid())
         with self.assertRaises(ValidationError):
             process_manual_topup(
                 tenant=self.tenant,

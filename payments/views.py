@@ -611,7 +611,6 @@ def manual_topup(request):
     reference_id = cleaned["reference_id"]
     notes = cleaned.get("notes", "")
     idempotency_key = cleaned.get("idempotency_key") or None
-    target_offer = cleaned.get("target_offer")
 
     try:
         payment = process_manual_topup(
@@ -622,7 +621,6 @@ def manual_topup(request):
             admin_user=request.user,
             notes=notes,
             idempotency_key=idempotency_key,
-            target_offer=target_offer,
         )
     except IntegrityError:
         existing = Payment.objects.filter(
@@ -650,27 +648,14 @@ def manual_topup(request):
         )
 
     student_name = get_user_display_name(student)
-    meta = payment.raw_metadata or {}
-    student_package_id = meta.get("student_package_id")
-    extra_payload = {"payment_id": payment.id}
-    if student_package_id is not None:
-        extra_payload["student_package_id"] = student_package_id
-        pkg_title = meta.get("student_package_title") or "package"
-        success_msg = (
-            f"Credited ${payment.net_amount:.2f} {payment.currency} to "
-            f"{student_name} and activated {pkg_title}."
-        )
-    else:
-        success_msg = (
-            f"Credited ${payment.net_amount:.2f} {payment.currency} to {student_name}."
-        )
-
     return _build_finance_action_response(
         request,
         tenant,
         teacher,
-        message=success_msg,
-        extra=extra_payload,
+        message=(
+            f"Credited ${payment.net_amount:.2f} {payment.currency} to {student_name}."
+        ),
+        extra={"payment_id": payment.id},
         partial_keys=("overview_html", "ledger_html", "claims_html"),
     )
 

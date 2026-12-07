@@ -29,6 +29,15 @@
                     <div class="lesson-status-cell">
                         <span>Completed: {{ student.completed_count }}</span>
                         <span>Upcoming: {{ student.upcoming_count }}</span>
+                        {% if student.active_package_count %}
+                        <span class="text-success small fw-semibold">
+                            Packages: {{ student.active_package_credits }} / {{ student.total_package_credits }} credits
+                        </span>
+                        {% elif student.total_packages_owned %}
+                        <span class="text-muted small">
+                            Packages: 0 active credits
+                        </span>
+                        {% endif %}
                     </div>
                 </td>
                 <td>{{ student.previous_booking.teacher_local_start|date:"M d, Y"|default:"—" }}</td>

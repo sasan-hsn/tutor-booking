@@ -195,109 +195,180 @@
 
 
 <!-- 5. Rates & Pricing Section -->
-<section class="section-padding border-top pricing-section">
-    <div class="container max-w-5xl px-4">
-        <h2 class="section-title">Lesson Rates</h2>
-
-        <div class="row align-items-center g-5">
-            <div class="col-md-6">
-                <h3 class="mb-3">Why learn with {{ teacher.display_name }}?</h3>
-                <ul class="list-unstyled d-flex flex-column gap-3">
-                    <li class="d-flex align-items-start gap-2">
-                        <i class="bi bi-check-circle-fill text-primary-brand mt-1"></i>
-                        <span>Personalized lessons tailored to your goals and pace</span>
-                    </li>
-                    <li class="d-flex align-items-start gap-2">
-                        <i class="bi bi-check-circle-fill text-primary-brand mt-1"></i>
-                        <span>Flexible scheduling that fits your timezone</span>
-                    </li>
-                    <li class="d-flex align-items-start gap-2">
-                        <i class="bi bi-check-circle-fill text-primary-brand mt-1"></i>
-                        <span>Real, actionable feedback after every session</span>
-                    </li>
-                    {% if teacher.offers_trial %}
-                    <li class="d-flex align-items-start gap-2">
-                        <i class="bi bi-check-circle-fill text-primary-brand mt-1"></i>
-                        <span>Try a trial lesson before committing</span>
-                    </li>
-                    {% endif %}
-                </ul>
+<section id="rates" class="section-padding border-top pricing-section">
+    <div class="container max-w-5xl px-4"
+        id="storefrontRatesContainer"
+        data-auto-buy-offer="{{ auto_buy_offer_id|default:'' }}"
+        data-auto-buy-single="{{ auto_buy_single|default:'' }}">
+        <div class="d-flex flex-column flex-md-row align-items-md-end justify-content-between gap-3 mb-4">
+            <div>
+                <h2 class="section-title mb-1">Lesson Rates</h2>
+                <p class="text-muted mb-0">Choose a single session or save with a multi-lesson package.</p>
             </div>
+        </div>
 
-            <div class="col-md-6">
-                <div class="pricing-card p-4">
-                    <div class="d-flex align-items-center justify-content-between mb-3">
-                        <h4 class="mb-0 text-uppercase fw-bold letter-spacing-1">Private Sessions</h4>
-                        <span class="badge bg-white text-dark fw-semibold px-2 py-1">1-on-1 Lessons</span>
+        {% if private_offers %}
+        <div class="card border-warning bg-white shadow-sm mb-4" id="specialOffersSection">
+            <div class="card-body p-4">
+                <div class="d-flex align-items-center gap-2 mb-3">
+                    <span class="badge bg-warning text-dark fw-semibold px-2 py-1">Exclusive</span>
+                    <h4 class="mb-0 fw-bold">Special Offer for You</h4>
+                </div>
+                {% if private_offers|length == 1 %}
+                {% with card=private_offers.0 %}
+                <div class="border rounded-3 p-4 bg-light-subtle d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-4">
+                    <div>
+                        <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+                            <h5 class="mb-0 fw-bold">{{ card.offer.title }}</h5>
+                            {% if card.discount_badge %}
+                            <span class="badge-offer-discount">{{ card.discount_badge }}</span>
+                            {% endif %}
+                        </div>
+                        {% if card.offer.description %}
+                        <p class="small text-muted mb-2">{{ card.offer.description }}</p>
+                        {% endif %}
+                        <div class="small text-muted tabular-nums">
+                            {{ card.offer.lesson_count }} lessons &middot; {{ card.offer.duration_minutes }} min &middot;
+                            {% if card.offer.validity_days %}Valid {{ card.offer.validity_days }} days{% else %}No expiration{% endif %}
+                        </div>
                     </div>
-
-                    <div class="pricing-card-options">
-                        <div class="pricing-card-option-row">
-                            <div>
-                                <span class="fw-bold d-block">25-Minute Lesson</span>
-                                <span class="text-white-50 small">Focused practice session &middot; 25 min</span>
+                    <div class="d-flex flex-column align-items-md-end flex-shrink-0 gap-2">
+                        <div class="text-md-end">
+                            <div class="d-flex align-items-baseline justify-content-md-end gap-1">
+                                <span class="fs-2 fw-bold text-primary-brand tabular-nums">{% if not card.is_exact_division %}~{% endif %}${{ card.unit_price|floatformat:2 }}</span>
+                                <span class="text-muted small">/ lesson</span>
                             </div>
-                            <div class="text-end">
-                                <span class="fs-3 fw-bold text-white">${{ teacher.lesson_price_25|default:"0.00" }}</span>
-                                <span class="text-white-50 small d-block">/ 25 min</span>
-                            </div>
+                            <div class="small text-muted tabular-nums">${{ card.total_price|floatformat:2 }} total</div>
                         </div>
-
-                        <div class="pricing-card-option-row">
+                        <button type="button"
+                            class="btn btn-primary storefront-cta-btn storefront-checkout-btn"
+                            data-checkout-offer="{{ card.offer.id }}">
+                            Claim Private Offer
+                        </button>
+                    </div>
+                </div>
+                {% endwith %}
+                {% else %}
+                <div class="row g-3">
+                    {% for card in private_offers %}
+                    <div class="col-md-6">
+                        <div class="border rounded-3 p-3 h-100 d-flex flex-column justify-content-between bg-light-subtle">
                             <div>
-                                <span class="fw-bold d-block">50-Minute Lesson</span>
-                                <span class="text-white-50 small">Standard comprehensive session &middot; 50 min</span>
-                            </div>
-                            <div class="text-end">
-                                <span class="fs-3 fw-bold text-white">${{ teacher.lesson_price }}</span>
-                                <span class="text-white-50 small d-block">/ 50 min</span>
-                            </div>
-                        </div>
-
-                        {% if teacher.offers_trial %}
-                        <div class="pricing-card-option-row-trial">
-                            <div>
-                                <div class="d-flex align-items-center gap-2">
-                                    <span class="fw-bold d-block">Trial Lesson</span>
-                                    <span class="badge bg-warning text-dark px-2 py-0" style="font-size: 0.65rem;">New Students</span>
+                                <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                                    <h5 class="mb-0 fw-bold">{{ card.offer.title }}</h5>
+                                    {% if card.discount_badge %}
+                                    <span class="badge-offer-discount">{{ card.discount_badge }}</span>
+                                    {% endif %}
                                 </div>
-                                <span class="text-white-50 small">Introductory session &middot; 25 min</span>
-                            </div>
-                            <div class="text-end">
-                                {% if teacher.trial_price %}
-                                <span class="fs-3 fw-bold text-white">${{ teacher.trial_price }}</span>
-                                <span class="text-white-50 small d-block">Trial session</span>
-                                {% else %}
-                                <span class="fs-4 fw-bold text-white">Free</span>
-                                <span class="text-white-50 small d-block">First trial session free</span>
+                                {% if card.offer.description %}
+                                <p class="small text-muted mb-2">{{ card.offer.description }}</p>
                                 {% endif %}
+                                <div class="d-flex align-items-baseline gap-1 mb-1">
+                                    <span class="fs-3 fw-bold text-primary-brand tabular-nums">{% if not card.is_exact_division %}~{% endif %}${{ card.unit_price|floatformat:2 }}</span>
+                                    <span class="text-muted small">/ lesson &middot; {{ card.offer.duration_minutes }} min</span>
+                                </div>
+                                <div class="small text-muted tabular-nums mb-3">
+                                    ${{ card.total_price|floatformat:2 }} total for {{ card.offer.lesson_count }} lessons &middot;
+                                    {% if card.offer.validity_days %}Valid {{ card.offer.validity_days }} days{% else %}No expiration{% endif %}
+                                </div>
                             </div>
+                            <button type="button"
+                                class="btn btn-primary w-100 storefront-cta-btn storefront-checkout-btn"
+                                data-checkout-offer="{{ card.offer.id }}">
+                                Claim Private Offer
+                            </button>
                         </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
+
+        {% if show_trial_cta %}
+        <div class="pricing-card p-4 mb-4" id="storefrontTrialCta">
+            <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 position-relative">
+                <div>
+                    <div class="d-flex align-items-center gap-2 mb-1">
+                        <span class="fw-bold fs-5">Trial Lesson</span>
+                        <span class="badge bg-warning text-dark px-2 py-0" style="font-size: 0.7rem;">New Students</span>
+                    </div>
+                    <p class="text-white-50 small mb-0">
+                        Introductory session &middot; 25 min &middot;
+                        {% if trial_is_free %}First trial session free{% else %}Trial session{% endif %}
+                    </p>
+                </div>
+                <div class="d-flex align-items-center gap-3">
+                    <div class="text-md-end">
+                        {% if not trial_is_free %}
+                        <span class="fs-3 fw-bold text-white tabular-nums">${{ teacher.trial_price|floatformat:2 }}</span>
+                        <span class="text-white-50 small d-block">Trial session</span>
+                        {% else %}
+                        <span class="fs-3 fw-bold text-white">Free</span>
+                        <span class="text-white-50 small d-block">First trial session free</span>
                         {% endif %}
                     </div>
-
-                    <ul class="list-unstyled mb-4 d-flex flex-column gap-2">
-                        <li><i class="bi bi-check-circle-fill me-2" style="color: var(--accent-amber);"></i>All Levels Welcome</li>
-                        <li><i class="bi bi-check-circle-fill me-2" style="color: var(--accent-amber);"></i>Flexible Scheduling</li>
-                        <li><i class="bi bi-check-circle-fill me-2" style="color: var(--accent-amber);"></i>Personalized Feedback</li>
-                    </ul>
-
                     {% if user.is_authenticated and user.role == 'teacher' %}
-                    <a href="{% url 'booking:teacher_dashboard' %}" class="btn-accent shadow-sm w-100 text-center">
+                    <a href="{% url 'booking:teacher_dashboard' %}" class="btn-accent shadow-sm text-decoration-none">
                         Go to Dashboard <span class="btn-arrow">&rarr;</span>
                     </a>
-                    {% elif user.is_authenticated %}
-                    <a href="{% url 'booking:student_booking' %}" class="btn-accent shadow-sm w-100 text-center">
-                        Get Started <span class="btn-arrow">&rarr;</span>
-                    </a>
+                    {% elif trial_is_free or not storefront_checkout_enabled %}
+                        {% if user.is_authenticated %}
+                        <a href="{% url 'booking:student_booking' %}?lesson_option=trial" class="btn-accent shadow-sm text-decoration-none">
+                            Book Free Trial <span class="btn-arrow">&rarr;</span>
+                        </a>
+                        {% else %}
+                        <a href="{% url 'accounts:login' %}?next={% url 'booking:student_booking' %}%3Flesson_option%3Dtrial" class="btn-accent shadow-sm text-decoration-none">
+                            Book Free Trial <span class="btn-arrow">&rarr;</span>
+                        </a>
+                        {% endif %}
                     {% else %}
-                    <a href="{% url 'accounts:login' %}?next={% url 'booking:student_booking' %}"
-                        class="btn-accent shadow-sm w-100 text-center">
-                        Get Started <span class="btn-arrow">&rarr;</span>
-                    </a>
+                        {% if is_student %}
+                        <button type="button" class="btn-accent shadow-sm storefront-checkout-btn" data-checkout-single="trial">
+                            Book Trial Lesson <span class="btn-arrow">&rarr;</span>
+                        </button>
+                        {% else %}
+                        <a href="{% url 'accounts:login' %}?next=/?buy_single=trial" class="btn-accent shadow-sm text-decoration-none">
+                            Book Trial Lesson <span class="btn-arrow">&rarr;</span>
+                        </a>
+                        {% endif %}
                     {% endif %}
                 </div>
             </div>
+        </div>
+        {% endif %}
+
+        <ul class="nav sage-pill-tabs mb-4" id="storefrontRatesTabs" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active"
+                    id="ratesTab50"
+                    data-bs-toggle="tab"
+                    data-bs-target="#ratesPane50"
+                    type="button"
+                    role="tab"
+                    aria-controls="ratesPane50"
+                    aria-selected="true">
+                    50 mins
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link"
+                    id="ratesTab25"
+                    data-bs-toggle="tab"
+                    data-bs-target="#ratesPane25"
+                    type="button"
+                    role="tab"
+                    aria-controls="ratesPane25"
+                    aria-selected="false">
+                    25 mins
+                </button>
+            </li>
+        </ul>
+
+        <div class="tab-content" id="storefrontRatesTabContent">
+            {% include "portfolio/partials/_rates_tab_pane.html" with pane_id="ratesPane50" tab_id="ratesTab50" is_active=True duration_minutes=50 single_description="Standard comprehensive session" single_price=teacher.lesson_price single_option="regular_50" offer_cards=offers_50 %}
+            {% include "portfolio/partials/_rates_tab_pane.html" with pane_id="ratesPane25" tab_id="ratesTab25" is_active=False duration_minutes=25 single_description="Focused practice session" single_price=teacher.lesson_price_25 single_option="regular_25" offer_cards=offers_25 %}
         </div>
     </div>
 </section>
@@ -311,5 +382,19 @@
         Are you a teacher? Sign up here
     </a>
 </div>
+{% endif %}
+
+{% if is_student and storefront_checkout_enabled %}
+{% include "packages/partials/_checkout_modal.html" %}
+{% include "wallet/partials/_topup_modal.html" %}
+{% include "partials/_terms_acceptance_modal.html" %}
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+{% if is_student and storefront_checkout_enabled %}
+<script src="{% static 'js/student_wallet.js' %}"></script>
+<script src="{% static 'js/package_checkout.js' %}"></script>
 {% endif %}
 {% endblock %}
