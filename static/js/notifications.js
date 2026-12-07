@@ -558,7 +558,7 @@
                         dispatchNotificationEvent('tutor:chat:unread_count', data);
                     } else if (data && data.type === 'wallet_balance_updated') {
                         handleWalletBalanceUpdated(data);
-                        if (toastContainerEl) {
+                        if (toastContainerEl && data.entry_type !== 'PACKAGE_LOCK') {
                             const now = Date.now();
                             const isCreditEvent = !data.entry_type || data.entry_type === 'CREDIT';
                             const suppressedByTopupNotification = (

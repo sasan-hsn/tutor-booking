@@ -143,9 +143,9 @@
                             <td>
                                 <div class="d-flex align-items-center gap-2">
                                     <a href="{% url 'packages:teacher_custom_offer_update' offer_id=offer.id %}"
-                                        class="btn btn-sm btn-outline-secondary">Edit</a>
+                                        class="btn btn-sm btn-outline-secondary teacher-pkg-action-btn">Edit</a>
                                     <button type="button"
-                                        class="btn btn-sm btn-outline-primary btn-toggle-offer-active"
+                                        class="btn btn-sm btn-outline-primary teacher-pkg-action-btn btn-toggle-offer-active"
                                         data-toggle-url="{% url 'packages:teacher_offer_toggle_active' offer_id=offer.id %}">
                                         {% if offer.is_active %}Deactivate{% else %}Activate{% endif %}
                                     </button>
@@ -237,7 +237,7 @@
                             <div class="d-flex align-items-center flex-wrap gap-1">
                                 {% if row.can_extend %}
                                 <button type="button"
-                                    class="btn btn-sm btn-outline-primary btn-open-extend-expiry"
+                                    class="btn btn-sm btn-outline-primary teacher-pkg-action-btn btn-open-extend-expiry"
                                     data-package-id="{{ pkg.id }}"
                                     data-package-title="{{ pkg.title }}"
                                     data-student-name="{{ row.student_name }}"
@@ -247,9 +247,9 @@
                                 </button>
                                 {% endif %}
                                 <button type="button"
-                                    class="btn btn-sm btn-outline-secondary btn-open-teacher-clawback-preview"
+                                    class="btn btn-sm btn-outline-secondary teacher-pkg-action-btn btn-open-teacher-clawback-preview"
                                     data-preview-url="{% url 'packages:teacher_package_clawback_preview' package_id=pkg.id %}">
-                                    Clawback Preview
+                                    Refund Preview
                                 </button>
                             </div>
                         </td>
@@ -329,7 +329,7 @@
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title fw-semibold" id="teacherClawbackPreviewModalLabel">Clawback Refund Preview</h5>
+                <h5 class="modal-title fw-semibold" id="teacherClawbackPreviewModalLabel">Refund Preview</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
@@ -346,7 +346,7 @@
                             <td class="text-end" id="teacherClawbackUsedRegular">$0.00</td>
                         </tr>
                         <tr>
-                            <th class="text-muted fw-normal">Discount Clawback</th>
+                            <th class="text-muted fw-normal">Standard Rate Adjustment</th>
                             <td class="text-end" id="teacherClawbackAmount">$0.00</td>
                         </tr>
                         <tr class="table-light">

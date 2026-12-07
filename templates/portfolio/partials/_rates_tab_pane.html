@@ -16,22 +16,22 @@
                         <div class="small text-muted mb-3">Pay as you go</div>
                     </div>
                     {% if user.is_authenticated and user.role == 'teacher' %}
-                    <a href="{% url 'booking:teacher_dashboard' %}" class="btn btn-outline-primary w-100">Go to Dashboard</a>
+                    <a href="{% url 'booking:teacher_dashboard' %}" class="btn btn-outline-primary w-100 storefront-cta-btn">Go to Dashboard</a>
                     {% elif storefront_checkout_enabled %}
                         {% if is_student %}
-                        <button type="button" class="btn btn-outline-primary w-100 storefront-checkout-btn" data-checkout-single="{{ single_option }}">
+                        <button type="button" class="btn btn-outline-primary w-100 storefront-cta-btn storefront-checkout-btn" data-checkout-single="{{ single_option }}">
                             Book 1 Lesson
                         </button>
                         {% else %}
-                        <a href="{% url 'accounts:login' %}?next=/?buy_single={{ single_option }}" class="btn btn-outline-primary w-100">
+                        <a href="{% url 'accounts:login' %}?next=/?buy_single={{ single_option }}" class="btn btn-outline-primary w-100 storefront-cta-btn">
                             Book 1 Lesson
                         </a>
                         {% endif %}
                     {% else %}
                         {% if user.is_authenticated %}
-                        <a href="{% url 'booking:student_booking' %}" class="btn btn-outline-primary w-100">Book Now</a>
+                        <a href="{% url 'booking:student_booking' %}" class="btn btn-outline-primary w-100 storefront-cta-btn">Book Now</a>
                         {% else %}
-                        <a href="{% url 'accounts:login' %}?next={% url 'booking:student_booking' %}" class="btn btn-outline-primary w-100">Book Now</a>
+                        <a href="{% url 'accounts:login' %}?next={% url 'booking:student_booking' %}" class="btn btn-outline-primary w-100 storefront-cta-btn">Book Now</a>
                         {% endif %}
                     {% endif %}
                 </div>
@@ -46,7 +46,7 @@
                         <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
                             <h5 class="fw-bold mb-0">{{ card.offer.title }}</h5>
                             {% if card.discount_badge %}
-                            <span class="badge bg-success-subtle text-success fw-semibold">{{ card.discount_badge }}</span>
+                            <span class="badge-offer-discount">{{ card.discount_badge }}</span>
                             {% endif %}
                         </div>
                         <p class="small text-muted mb-3">
@@ -62,13 +62,13 @@
                         </div>
                     </div>
                     {% if user.is_authenticated and user.role == 'teacher' %}
-                    <a href="{% url 'booking:teacher_dashboard' %}" class="btn btn-outline-primary w-100">Teacher Preview</a>
+                    <a href="{% url 'booking:teacher_dashboard' %}" class="btn btn-outline-primary w-100 storefront-cta-btn">Teacher Preview</a>
                     {% elif is_student %}
-                    <button type="button" class="btn btn-primary w-100 storefront-checkout-btn" data-checkout-offer="{{ card.offer.id }}">
+                    <button type="button" class="btn btn-primary w-100 storefront-cta-btn storefront-checkout-btn" data-checkout-offer="{{ card.offer.id }}">
                         Buy Package
                     </button>
                     {% else %}
-                    <a href="{% url 'accounts:login' %}?next=/?buy_offer={{ card.offer.id }}" class="btn btn-primary w-100">
+                    <a href="{% url 'accounts:login' %}?next=/?buy_offer={{ card.offer.id }}" class="btn btn-primary w-100 storefront-cta-btn">
                         Buy Package
                     </a>
                     {% endif %}

@@ -337,13 +337,13 @@ class PackageBookingSelectorWalletAttributionAndRosterTests(RoleTestCase):
     ):
         from packages.services import purchase_package_from_wallet
 
-        # First-time / cash student with 0 packages sees NO credit source selector or summary
+        # First-time / cash student with 0 packages sees NO payment source banner above calendar
         empty_res = self.student_client.get(reverse("booking:student_booking"))
         self.assertEqual(empty_res.status_code, 200)
-        self.assertNotContains(empty_res, 'id="bookingPaymentSourceSelector"')
+        self.assertNotContains(empty_res, 'id="bookingPaymentSourceWrapper"')
         self.assertNotContains(empty_res, 'id="bookingSinglePackageSummary"')
 
-        # With 1 matching package and $0.00 wallet: selector stays hidden while single-package + horizon summary is visible
+        # With 1 matching package and $0.00 wallet: calendar remains clean; bookingPaymentSourcesData carries the single FEFO package for #confirmBookingModal
         self._seed_balance(Decimal("95.00"), ref="single-pkg")
         single_pkg = purchase_package_from_wallet(
             tenant=self.tenant, student=self.student_user, offer_id=self.offer_50.id
@@ -351,11 +351,11 @@ class PackageBookingSelectorWalletAttributionAndRosterTests(RoleTestCase):
         single_res = self.student_client.get(reverse("booking:student_booking"))
         self.assertEqual(single_res.status_code, 200)
         single_html = single_res.content.decode()
-        self.assertIn('id="bookingSinglePackageSummary"', single_html)
+        self.assertNotContains(single_res, 'id="bookingSinglePackageSummary"')
+        self.assertIn('id="modalFundingSourceRow"', single_html)
         self.assertIn(single_pkg.title, single_html)
-        self.assertNotIn('id="bookingPaymentSourceSelector"', single_html)
 
-        # Purchase 2nd package; earlier expiry must be default FEFO option
+        # Purchase 2nd package; earlier expiry must be first FEFO option in bookingPaymentSourcesData
         self._seed_balance(Decimal("155.00"), ref="two-pkgs")
         pkg_sooner = single_pkg
         pkg_later = purchase_package_from_wallet(
@@ -372,8 +372,10 @@ class PackageBookingSelectorWalletAttributionAndRosterTests(RoleTestCase):
         html = with_pkgs_res.content.decode()
         self.assertIn('id="bookingPaymentSourceSelector"', html)
         self.assertIn("5 credits left", html)
-        self.assertRegex(html, rf'<option[^>]*value="{pkg_sooner.id}"[^>]*\bselected\b')
-        self.assertIn('value="wallet"', html)
+        sources_ctx = with_pkgs_res.context["booking_sources_data"]
+        ids_50 = [p["id"] for p in sources_ctx["packages_by_duration"]["50"]]
+        self.assertEqual(ids_50, [pkg_sooner.id, pkg_later.id])
+        self.assertTrue(sources_ctx["wallet_covers_50"])
 
     def test_student_wallet_renders_package_balance_kpi_link_and_package_filter(self):
         from packages.services import purchase_package_from_wallet
@@ -403,7 +405,7 @@ class PackageBookingSelectorWalletAttributionAndRosterTests(RoleTestCase):
         from datetime import time
         from zoneinfo import ZoneInfo
 
-        from booking.models import RegularAvailability
+        from booking.models import Booking, RegularAvailability
         from booking.services import create_booking_with_hold, resolve_lesson_option
         from chat.services import record_booking_event
         from packages.services import purchase_package_from_wallet
@@ -446,6 +448,16 @@ class PackageBookingSelectorWalletAttributionAndRosterTests(RoleTestCase):
         self.assertEqual(teacher_detail.status_code, 200)
         self.assertContains(
             teacher_detail,
+            f"Package Credit · {pkg.title} ($19.00 value)",
+        )
+
+        booking.status = Booking.Status.CONFIRMED
+        booking.save(update_fields=["status"])
+        teacher_dash = self.teacher_client.get(reverse("booking:teacher_dashboard"))
+        self.assertEqual(teacher_dash.status_code, 200)
+        self.assertContains(teacher_dash, "badge-package-credit")
+        self.assertNotContains(
+            teacher_dash,
             f"Package Credit · {pkg.title} ($19.00 value)",
         )
 
@@ -621,7 +633,7 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
         html = res.content.decode()
         self.assertIn('id="manualTopupTargetOffer"', html)
         self.assertIn('id="manualTopupOfferData"', html)
-        self.assertIn(self.standard_50.title, html)
+        self.assertIn(f"{self.standard_50.title} — $95.00", html)
 
         ajax_res = self.teacher_client.post(
             reverse("payments:manual_topup"),

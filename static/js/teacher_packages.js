@@ -63,6 +63,89 @@
         }
     }
 
+    function initEligibleStudentsPicker(doc) {
+        const searchInput = doc.getElementById('eligibleStudentsSearchInput');
+        const checklist = doc.getElementById('eligibleStudentsChecklist');
+        const countBadge = doc.getElementById('eligibleStudentsSelectedCount');
+        const chipsContainer = doc.getElementById('eligibleStudentsSelectedChips');
+        const emptyNote = doc.getElementById('eligibleStudentsEmptyNote');
+        if (!checklist) return null;
+
+        function getRows() {
+            const checkboxes = checklist.querySelectorAll('.eligible-student-checkbox');
+            const rows = [];
+            for (let i = 0; i < checkboxes.length; i++) {
+                const cb = checkboxes[i];
+                const row = typeof cb.closest === 'function' ? cb.closest('li') : null;
+                const label = typeof cb.closest === 'function' ? cb.closest('label') : null;
+                rows.push({
+                    checkbox: cb,
+                    row: row || label || cb,
+                    text: label ? (label.textContent || '').trim() : (cb.value || ''),
+                });
+            }
+            return rows;
+        }
+
+        function renderSelectedSummary() {
+            const rows = getRows();
+            const selected = [];
+            for (let i = 0; i < rows.length; i++) {
+                if (rows[i].checkbox.checked) {
+                    selected.push(rows[i]);
+                }
+            }
+            if (countBadge) {
+                countBadge.textContent = `${selected.length} selected`;
+            }
+            if (chipsContainer) {
+                chipsContainer.innerHTML = '';
+                chipsContainer.classList.toggle('d-none', selected.length === 0);
+                for (let i = 0; i < selected.length; i++) {
+                    const item = selected[i];
+                    const chip = doc.createElement('button');
+                    chip.type = 'button';
+                    chip.className = 'btn btn-link p-0 text-decoration-none eligible-students-chip';
+                    chip.textContent = `${item.text.split(' · ')[0]} ×`;
+                    chip.setAttribute('aria-label', `Remove ${item.text}`);
+                    chip.dataset.studentValue = String(item.checkbox.value || '');
+                    chip.addEventListener('click', function () {
+                        item.checkbox.checked = false;
+                        renderSelectedSummary();
+                    });
+                    chipsContainer.appendChild(chip);
+                }
+            }
+        }
+
+        function filterStudentRows() {
+            const query = searchInput ? (searchInput.value || '').trim().toLowerCase() : '';
+            const rows = getRows();
+            let visibleCount = 0;
+            for (let i = 0; i < rows.length; i++) {
+                const match = !query || rows[i].text.toLowerCase().indexOf(query) !== -1;
+                rows[i].row.classList.toggle('d-none', !match);
+                if (match) visibleCount += 1;
+            }
+            if (emptyNote) {
+                emptyNote.classList.toggle('d-none', visibleCount > 0 || rows.length === 0);
+            }
+        }
+
+        if (searchInput) {
+            searchInput.addEventListener('input', filterStudentRows);
+        }
+        checklist.addEventListener('change', function () {
+            renderSelectedSummary();
+        });
+        renderSelectedSummary();
+        filterStudentRows();
+        return {
+            filterStudentRows: filterStudentRows,
+            renderSelectedSummary: renderSelectedSummary,
+        };
+    }
+
     function initTeacherPackages(doc, win) {
         const documentRef = doc || (typeof document !== 'undefined' ? document : null);
         const windowRef = win || (typeof window !== 'undefined' ? window : null);
@@ -81,6 +164,7 @@
         }
 
         syncCustomOfferFormGroups(documentRef);
+        const studentPicker = initEligibleStudentsPicker(documentRef);
 
         const pricingModeSelect = documentRef.getElementById('id_pricing_mode');
         const visibilitySelect = documentRef.getElementById('id_visibility');
@@ -320,6 +404,7 @@
 
         return {
             syncCustomOfferFormGroups: function () { syncCustomOfferFormGroups(documentRef); },
+            studentPicker: studentPicker,
             toggleOfferActive: toggleOfferActive,
             submitExtendExpiry: submitExtendExpiry,
             openClawbackPreview: openClawbackPreview,

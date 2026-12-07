@@ -107,18 +107,24 @@
                 conflictAction: documentRef.getElementById('checkoutConflictAction'),
                 loadingState: documentRef.getElementById('checkoutLoadingState'),
                 summaryContent: documentRef.getElementById('checkoutSummaryContent'),
+                modalTitle: documentRef.getElementById('packageCheckoutModalLabel'),
                 subtitle: documentRef.getElementById('checkoutSubtitle'),
                 itemTitle: documentRef.getElementById('checkoutItemTitle'),
                 itemMeta: documentRef.getElementById('checkoutItemMeta'),
                 totalPrice: documentRef.getElementById('checkoutTotalPrice'),
                 availableBalance: documentRef.getElementById('checkoutAvailableBalance'),
                 amountDue: documentRef.getElementById('checkoutAmountDue'),
+                remainingBalanceRow: documentRef.getElementById('checkoutRemainingBalanceRow'),
+                remainingBalance: documentRef.getElementById('checkoutRemainingBalance'),
                 dustFloorNote: documentRef.getElementById('checkoutDustFloorNote'),
                 quickFill20Box: documentRef.getElementById('checkoutQuickFill20Box'),
                 quickFill20Btn: documentRef.getElementById('checkoutQuickFill20Btn'),
                 successBox: documentRef.getElementById('checkoutSuccessBox'),
                 successTitle: documentRef.getElementById('checkoutSuccessTitle'),
                 successMsg: documentRef.getElementById('checkoutSuccessMsg'),
+                successBalanceMeta: documentRef.getElementById('checkoutSuccessBalanceMeta'),
+                successBookBtn: documentRef.getElementById('checkoutSuccessBookBtn'),
+                successPackagesBtn: documentRef.getElementById('checkoutSuccessPackagesBtn'),
                 footerActions: documentRef.getElementById('checkoutFooterActions'),
                 confirmWalletBtn: documentRef.getElementById('checkoutConfirmWalletBtn'),
                 bookDirectBtn: documentRef.getElementById('checkoutBookDirectBtn'),
@@ -131,9 +137,15 @@
                 toggleEl(els.conflictAction, false);
                 toggleEl(els.loadingState, false);
                 toggleEl(els.summaryContent, true);
+                if (els.modalTitle) els.modalTitle.textContent = 'Complete Checkout';
+                if (els.subtitle) els.subtitle.textContent = 'Review your balance and confirm';
+                toggleEl(els.remainingBalanceRow, false);
+                if (els.remainingBalance) els.remainingBalance.textContent = '$0.00';
                 toggleEl(els.dustFloorNote, false);
                 toggleEl(els.quickFill20Box, false);
                 toggleEl(els.successBox, false);
+                toggleEl(els.successBalanceMeta, false);
+                if (els.successBalanceMeta) els.successBalanceMeta.textContent = '';
                 toggleEl(els.confirmWalletBtn, false);
                 toggleEl(els.bookDirectBtn, false);
                 toggleEl(els.payShortfallBtn, false);
@@ -203,6 +215,17 @@
                     els.amountDue.textContent = preview.wallet_covers_full
                         ? '$0.00 (covered by wallet)'
                         : `$${preview.order_amount}`;
+                }
+                const showRemainingAfter = Boolean(
+                    preview.wallet_covers_full
+                    && preview.checkout_kind === 'package'
+                    && preview.remaining_after_purchase !== undefined
+                );
+                toggleEl(els.remainingBalanceRow, showRemainingAfter);
+                if (els.remainingBalance) {
+                    els.remainingBalance.textContent = showRemainingAfter
+                        ? `$${preview.remaining_after_purchase}`
+                        : '$0.00';
                 }
 
                 toggleEl(els.dustFloorNote, Boolean(preview.is_dust_floored));
@@ -394,12 +417,26 @@
                 }
 
                 syncNavbarWalletBalance(data);
+                toggleEl(els.summaryContent, false);
                 toggleEl(els.confirmWalletBtn, false);
+                if (els.modalTitle) els.modalTitle.textContent = 'Package Activated!';
+                if (els.subtitle) els.subtitle.textContent = 'Your credits are ready to book.';
                 toggleEl(els.successBox, true);
                 if (els.successTitle) els.successTitle.textContent = 'Package Activated!';
                 if (els.successMsg) {
                     els.successMsg.textContent =
-                        `${data.title} (${data.total_credits} lessons) is now ready in your account.`;
+                        `${data.title} (${data.total_credits} lessons) is now active in your account.`;
+                }
+                if (els.successBalanceMeta && data.available_balance !== undefined) {
+                    els.successBalanceMeta.textContent =
+                        `Remaining Available Balance: $${data.available_balance}`;
+                    toggleEl(els.successBalanceMeta, true);
+                }
+                if (els.successBookBtn && (data.booking_url || data.redirect_url)) {
+                    els.successBookBtn.href = data.booking_url || data.redirect_url;
+                }
+                if (els.successPackagesBtn && data.packages_url) {
+                    els.successPackagesBtn.href = data.packages_url;
                 }
                 return { ok: true, status: response.status, data: data };
             }

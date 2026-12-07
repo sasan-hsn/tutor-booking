@@ -337,20 +337,20 @@ function getParsedBookingSourcesData() {
 }
 
 function getSelectedBookingFundingInfo(lessonOption, durationMinutes) {
-    const sourceWrapper = document.getElementById('bookingPaymentSourceWrapper');
     const sourceSelect = document.getElementById('bookingPaymentSourceSelector');
-    const hasVisibleSource = Boolean(
-        sourceWrapper
-        && sourceSelect
-        && !sourceWrapper.classList.contains('d-none')
+    const hasSelectSource = Boolean(
+        sourceSelect
+        && !sourceSelect.classList.contains('d-none')
         && sourceSelect.value
     );
-    if (hasVisibleSource) {
+    if (hasSelectSource) {
         const selectedOpt = sourceSelect.options && sourceSelect.selectedIndex >= 0
             ? sourceSelect.options[sourceSelect.selectedIndex]
             : null;
         return {
             studentPackageId: sourceSelect.value,
+            isPackage: sourceSelect.value !== 'wallet',
+            hasDropdown: true,
             label: selectedOpt ? selectedOpt.textContent : '',
             horizonLabel: (selectedOpt && selectedOpt.dataset && selectedOpt.dataset.horizonLabel) || '',
         };
@@ -367,6 +367,8 @@ function getSelectedBookingFundingInfo(lessonOption, durationMinutes) {
         const pkg = matching[0];
         return {
             studentPackageId: String(pkg.id),
+            isPackage: true,
+            hasDropdown: false,
             label: `Package Credit · ${pkg.option_label}`,
             horizonLabel: pkg.horizon_label || '',
         };
@@ -374,25 +376,61 @@ function getSelectedBookingFundingInfo(lessonOption, durationMinutes) {
     return null;
 }
 
+function updateModalFundingDisplay(basePriceDisplay, lessonOption, durationMinutes) {
+    const confirmBtn = document.getElementById('confirmBookingBtn');
+    const priceEl = document.getElementById('modalLessonPrice');
+    const fundingRow = document.getElementById('modalFundingSourceRow');
+    const fundingCell = document.getElementById('modalFundingSource');
+    const fundingHorizonCell = document.getElementById('modalFundingSourceHorizon');
+
+    const activeOption = lessonOption || (confirmBtn && confirmBtn.dataset.lessonOption) || '';
+    const activeDuration = durationMinutes
+        || parseInt((confirmBtn && confirmBtn.dataset.lessonDurationMinutes) || '', 10)
+        || (activeOption === 'regular_25' ? 25 : 50);
+    const resolvedBasePrice = basePriceDisplay !== undefined
+        ? basePriceDisplay
+        : ((confirmBtn && confirmBtn.dataset.basePriceDisplay) || '');
+
+    const fundingInfo = getSelectedBookingFundingInfo(activeOption, activeDuration);
+    if (fundingInfo) {
+        if (confirmBtn) confirmBtn.dataset.studentPackageId = fundingInfo.studentPackageId;
+        if (fundingRow) fundingRow.classList.remove('d-none');
+        if (fundingCell) {
+            fundingCell.textContent = fundingInfo.hasDropdown ? '' : fundingInfo.label;
+            fundingCell.classList.toggle('d-none', fundingInfo.hasDropdown);
+        }
+        if (fundingHorizonCell) {
+            fundingHorizonCell.textContent = fundingInfo.horizonLabel || '';
+            fundingHorizonCell.classList.toggle('d-none', !fundingInfo.horizonLabel);
+        }
+        if (priceEl) {
+            priceEl.textContent = fundingInfo.isPackage ? '1 Package Credit' : resolvedBasePrice;
+        }
+    } else {
+        if (confirmBtn) delete confirmBtn.dataset.studentPackageId;
+        if (fundingRow) fundingRow.classList.add('d-none');
+        if (fundingCell) {
+            fundingCell.textContent = '';
+            fundingCell.classList.add('d-none');
+        }
+        if (fundingHorizonCell) {
+            fundingHorizonCell.textContent = '';
+            fundingHorizonCell.classList.add('d-none');
+        }
+        if (priceEl && resolvedBasePrice !== '') {
+            priceEl.textContent = resolvedBasePrice;
+        }
+    }
+}
+
 function updateBookingSourceHorizonNote() {
-    const sourceSelect = document.getElementById('bookingPaymentSourceSelector');
-    const horizonNote = document.getElementById('bookingSourceHorizonNote');
-    if (!sourceSelect || !horizonNote) return;
-    const selectedOpt = sourceSelect.options && sourceSelect.selectedIndex >= 0
-        ? sourceSelect.options[sourceSelect.selectedIndex]
-        : null;
-    const note = selectedOpt && selectedOpt.dataset ? (selectedOpt.dataset.horizonLabel || '') : '';
-    horizonNote.textContent = note;
+    updateModalFundingDisplay();
 }
 
 function syncBookingPaymentSourceSelector(lessonOption, durationMinutes) {
-    const wrapper = document.getElementById('bookingPaymentSourceWrapper');
     const sourceSelect = document.getElementById('bookingPaymentSourceSelector');
-    const singleSummary = document.getElementById('bookingSinglePackageSummary');
-    const singleLabel = document.getElementById('bookingSinglePackageLabel');
-    const singleHorizon = document.getElementById('bookingSinglePackageHorizon');
     const sourcesData = getParsedBookingSourcesData();
-    if (!sourcesData) return;
+    if (!sourcesData || !sourceSelect) return;
 
     const isRegular = lessonOption === 'regular_25' || lessonOption === 'regular_50';
     const durKey = String(durationMinutes || (lessonOption === 'regular_25' ? 25 : 50));
@@ -404,26 +442,11 @@ function syncBookingPaymentSourceSelector(lessonOption, durationMinutes) {
         : false;
     const hasMultipleSources = matching.length > 1 || (matching.length === 1 && walletCovers);
 
-    if (singleSummary) {
-        if (!hasMultipleSources && matching.length === 1) {
-            const pkg = matching[0];
-            if (singleLabel) singleLabel.textContent = pkg.option_label || '';
-            if (singleHorizon) {
-                singleHorizon.textContent = pkg.horizon_label || '';
-                singleHorizon.classList.toggle('d-none', !pkg.horizon_label);
-            }
-            singleSummary.classList.remove('d-none');
-        } else {
-            singleSummary.classList.add('d-none');
-        }
-    }
-
-    if (!wrapper || !sourceSelect) return;
-
     sourceSelect.innerHTML = '';
+    sourceSelect.selectedIndex = 0;
     if (!hasMultipleSources) {
-        wrapper.classList.add('d-none');
-        updateBookingSourceHorizonNote();
+        sourceSelect.classList.add('d-none');
+        updateModalFundingDisplay(undefined, lessonOption, durationMinutes);
         return;
     }
 
@@ -449,8 +472,8 @@ function syncBookingPaymentSourceSelector(lessonOption, durationMinutes) {
         sourceSelect.appendChild(walletOpt);
     }
 
-    wrapper.classList.remove('d-none');
-    updateBookingSourceHorizonNote();
+    sourceSelect.classList.remove('d-none');
+    updateModalFundingDisplay(undefined, lessonOption, durationMinutes);
 }
 
 let pendingTermsActionCallback = null;
@@ -716,32 +739,14 @@ function initBookingModal() {
         const timeEl = document.getElementById('modalLessonTime');
         if (timeEl) timeEl.textContent = `${slotBtn.dataset.start} - ${slotBtn.dataset.end}`;
 
-        const fundingRow = document.getElementById('modalFundingSourceRow');
-        const fundingCell = document.getElementById('modalFundingSource');
-        const fundingHorizonCell = document.getElementById('modalFundingSourceHorizon');
         const durationNum = parseInt(dayPicker.dataset.currentDuration || '', 10)
             || (lessonOption === 'regular_25' ? 25 : 50);
-        const fundingInfo = getSelectedBookingFundingInfo(lessonOption, durationNum);
-        if (fundingInfo) {
-            confirmBtn.dataset.studentPackageId = fundingInfo.studentPackageId;
-            if (fundingRow) fundingRow.classList.remove('d-none');
-            if (fundingCell) fundingCell.textContent = fundingInfo.label;
-            if (fundingHorizonCell) {
-                fundingHorizonCell.textContent = fundingInfo.horizonLabel || '';
-                fundingHorizonCell.classList.toggle('d-none', !fundingInfo.horizonLabel);
-            }
-        } else {
-            delete confirmBtn.dataset.studentPackageId;
-            if (fundingRow) fundingRow.classList.add('d-none');
-            if (fundingCell) fundingCell.textContent = '';
-            if (fundingHorizonCell) {
-                fundingHorizonCell.textContent = '';
-                fundingHorizonCell.classList.add('d-none');
-            }
-        }
-
+        confirmBtn.dataset.basePriceDisplay = priceDisplay;
+        confirmBtn.dataset.lessonDurationMinutes = String(durationNum);
         confirmBtn.dataset.startAt = slotBtn.dataset.startAt;
         confirmBtn.dataset.lessonOption = lessonOption;
+        syncBookingPaymentSourceSelector(lessonOption, durationNum);
+        updateModalFundingDisplay(priceDisplay, lessonOption, durationNum);
         confirmBtn.disabled = false;
         confirmBtn.textContent = 'Next';
         resetVerificationAlert();
@@ -749,6 +754,14 @@ function initBookingModal() {
 
         modal.show();
     });
+
+    const modalSourceSelect = document.getElementById('bookingPaymentSourceSelector');
+    if (modalSourceSelect && modalSourceSelect.dataset.fundingBound !== 'true') {
+        modalSourceSelect.dataset.fundingBound = 'true';
+        modalSourceSelect.addEventListener('change', () => {
+            updateModalFundingDisplay();
+        });
+    }
 
     modalEl.addEventListener('hidden.bs.modal', () => {
         resetVerificationAlert();

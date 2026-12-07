@@ -41,49 +41,6 @@
     {% endfor %}
 </div>
 
-{% if has_any_multi_source %}
-<div id="bookingPaymentSourceWrapper" class="card border-0 shadow-sm mb-4 {% if not show_initial_source_selector %}d-none{% endif %}">
-    <div class="card-body py-3 px-3">
-        <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2">
-            <div>
-                <label for="bookingPaymentSourceSelector" class="form-label fw-semibold small mb-0">
-                    Payment Source
-                </label>
-                <div class="small text-muted" id="bookingSourceHorizonNote">
-                    {% if show_initial_source_selector and initial_selected_horizon_label %}
-                    {{ initial_selected_horizon_label }}
-                    {% endif %}
-                </div>
-            </div>
-            <div style="min-width: 260px;">
-                <select class="form-select form-select-sm" id="bookingPaymentSourceSelector" name="student_package_id">
-                    {% if show_initial_source_selector %}
-                    {% for pkg in initial_matching_packages %}
-                    <option value="{{ pkg.id }}"
-                        data-horizon-label="{{ pkg.horizon_label }}"
-                        {% if initial_selected_source == pkg.id|stringformat:"s" %}selected{% endif %}>
-                        {{ pkg.option_label }}
-                    </option>
-                    {% endfor %}
-                    {% if initial_wallet_covers %}
-                    <option value="wallet" data-horizon-label="">
-                        Wallet Available Balance (${{ booking_sources_data.wallet_available_balance }})
-                    </option>
-                    {% endif %}
-                    {% endif %}
-                </select>
-            </div>
-        </div>
-    </div>
-</div>
-{% endif %}
-{% if has_any_package %}
-<div id="bookingSinglePackageSummary" class="alert alert-success py-2 px-3 mb-4 small {% if not show_initial_single_package_summary %}d-none{% endif %}" role="status">
-    <i class="bi bi-ticket-perforated me-1"></i>
-    <span>Package credit will be used: <strong id="bookingSinglePackageLabel">{% if initial_single_package %}{{ initial_single_package.option_label }}{% endif %}</strong></span>
-    <span class="text-muted ms-2 {% if not initial_single_package.horizon_label %}d-none{% endif %}" id="bookingSinglePackageHorizon">{% if initial_single_package %}{{ initial_single_package.horizon_label }}{% endif %}</span>
-</div>
-{% endif %}
 {{ booking_sources_data|json_script:"bookingPaymentSourcesData" }}
 
 <div class="booking-week-nav">
@@ -177,8 +134,9 @@
                         <tr id="modalFundingSourceRow" class="d-none">
                             <th class="text-muted fw-normal">Payment Source</th>
                             <td>
-                                <div id="modalFundingSource"></div>
-                                <div id="modalFundingSourceHorizon" class="small text-muted d-none"></div>
+                                <select class="form-select form-select-sm d-none mb-1" id="bookingPaymentSourceSelector" name="student_package_id" aria-label="Payment Source"></select>
+                                <div id="modalFundingSource" class="d-none"></div>
+                                <div id="modalFundingSourceHorizon" class="small text-muted d-none mt-1"></div>
                             </td>
                         </tr>
                         <tr>

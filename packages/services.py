@@ -291,6 +291,7 @@ class CheckoutAmountsPreview:
     available_balance: Decimal
     shortfall: Decimal
     order_amount: Decimal
+    remaining_after_purchase: Decimal
     wallet_covers_full: bool
     is_dust_floored: bool
     offer_quick_fill_20: bool
@@ -313,6 +314,9 @@ def compute_checkout_preview_amounts(
             available_balance=clean_avail,
             shortfall=Decimal("0.00"),
             order_amount=Decimal("0.00"),
+            remaining_after_purchase=(clean_avail - clean_total).quantize(
+                Decimal("0.01")
+            ),
             wallet_covers_full=True,
             is_dust_floored=False,
             offer_quick_fill_20=False,
@@ -330,6 +334,7 @@ def compute_checkout_preview_amounts(
         available_balance=clean_avail,
         shortfall=shortfall,
         order_amount=order_amount,
+        remaining_after_purchase=Decimal("0.00"),
         wallet_covers_full=False,
         is_dust_floored=shortfall < dust_floor,
         offer_quick_fill_20=shortfall < Decimal("10.00"),

@@ -3783,3 +3783,86 @@ details.finance-history-disclosure > summary {
     border-bottom: 1px solid #f3e4cc;
 }
 
+/* Packages Storefront & Dashboard Polish */
+.storefront-cta-btn {
+    border-radius: var(--radius-full) !important;
+    padding: 0.65rem 1.35rem;
+    font-weight: 600;
+}
+
+.badge-offer-discount {
+    display: inline-flex;
+    align-items: center;
+    background-color: #FEF3C7;
+    color: #9A3412;
+    border: 1px solid rgba(219, 138, 82, 0.45);
+    font-weight: 700;
+    font-size: 0.72rem;
+    letter-spacing: 0.02em;
+    padding: 0.25rem 0.65rem;
+    border-radius: var(--radius-full);
+    white-space: nowrap;
+}
+
+.badge-package-credit {
+    display: inline-block;
+    width: fit-content;
+    background-color: rgba(219, 138, 82, 0.14);
+    color: #9A3412;
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.15rem 0.6rem;
+    border-radius: var(--radius-full);
+    white-space: nowrap;
+}
+
+.teacher-pkg-action-btn {
+    border-radius: var(--radius-full) !important;
+    padding: 0.25rem 0.75rem;
+}
+
+.eligible-students-checklist {
+    max-height: 190px;
+    overflow-y: auto;
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-sm);
+    padding: 0.5rem;
+    background-color: var(--bg-card);
+}
+
+.eligible-students-checklist ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.eligible-students-checklist li label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.3rem 0.45rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.85rem;
+    cursor: pointer;
+    margin: 0;
+}
+
+.eligible-students-checklist li label:hover {
+    background-color: var(--primary-blue-light);
+}
+
+.eligible-students-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    background-color: var(--primary-blue-light);
+    color: var(--primary-blue-hover);
+    border-radius: var(--radius-full);
+    padding: 0.15rem 0.55rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+

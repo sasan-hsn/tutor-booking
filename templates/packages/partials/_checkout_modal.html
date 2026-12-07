@@ -27,23 +27,27 @@
 
                 <div id="checkoutSummaryContent">
                     <div class="border rounded-3 p-3 bg-light-subtle mb-3">
-                        <div class="fw-bold mb-1" id="checkoutItemTitle">—</div>
+                        <div class="fw-bold fs-6 mb-1" id="checkoutItemTitle">—</div>
                         <div class="small text-muted" id="checkoutItemMeta"></div>
                     </div>
 
                     <table class="table table-sm mb-3 tabular-nums">
                         <tbody>
                             <tr>
-                                <th class="text-muted fw-normal">Total Price</th>
-                                <td class="text-end fw-semibold" id="checkoutTotalPrice">$0.00</td>
+                                <th class="text-muted fw-normal py-2">Total Price</th>
+                                <td class="text-end fw-semibold py-2" id="checkoutTotalPrice">$0.00</td>
                             </tr>
                             <tr>
-                                <th class="text-muted fw-normal">Available Wallet Balance</th>
-                                <td class="text-end" id="checkoutAvailableBalance">$0.00</td>
+                                <th class="text-muted fw-normal py-2">Available Wallet Balance</th>
+                                <td class="text-end py-2" id="checkoutAvailableBalance">$0.00</td>
                             </tr>
                             <tr class="table-light">
-                                <th class="fw-semibold">Amount Due Now</th>
-                                <td class="text-end fw-bold text-primary" id="checkoutAmountDue">$0.00</td>
+                                <th class="fw-semibold py-2">Amount Due Now</th>
+                                <td class="text-end fw-bold text-primary py-2" id="checkoutAmountDue">$0.00</td>
+                            </tr>
+                            <tr id="checkoutRemainingBalanceRow" class="d-none">
+                                <th class="text-muted fw-normal py-2">Remaining Wallet Balance After Purchase</th>
+                                <td class="text-end fw-semibold text-success py-2" id="checkoutRemainingBalance">$0.00</td>
                             </tr>
                         </tbody>
                     </table>
@@ -53,7 +57,7 @@
                         Your remaining balance needed is under $1.00. Because crypto transfers have a <strong>$1.00 minimum crypto transfer</strong>, this checkout will request $1.00 and keep the extra cents in your Available Balance.
                     </div>
 
-                    <div id="checkoutQuickFill20Box" class="alert alert-light border d-none small py-2 px-3 mb-3">
+                    <div id="checkoutQuickFill20Box" class="alert alert-light border d-none small py-2 px-3 mb-0">
                         <div class="fw-semibold mb-1">Tip on exchange withdrawal minimums</div>
                         <div class="text-muted mb-2">
                             Many exchanges have minimum withdrawal amounts or network fees for transfers under $10.00. You can deposit $20.00 instead—your package activates automatically and the rest stays in your Available Balance.
@@ -62,14 +66,18 @@
                             Deposit $20.00 instead (buy + keep remainder in wallet)
                         </button>
                     </div>
+                </div>
 
-                    <div id="checkoutSuccessBox" class="alert alert-success d-none small py-2 px-3 mb-0" role="status">
-                        <div class="fw-semibold mb-1" id="checkoutSuccessTitle">Package Activated!</div>
-                        <div id="checkoutSuccessMsg" class="mb-2">Your credits are ready to book.</div>
-                        <div class="d-flex gap-2">
-                            <a href="{% url 'booking:student_booking' %}" class="btn btn-sm btn-primary">Book a Lesson</a>
-                            <a href="{% url 'packages:student_packages' %}" class="btn btn-sm btn-outline-secondary">My Packages</a>
-                        </div>
+                <div id="checkoutSuccessBox" class="d-none text-center py-4 px-2" role="status">
+                    <div class="mb-2">
+                        <i class="bi bi-check-circle-fill text-success" style="font-size: 2.5rem;" aria-hidden="true"></i>
+                    </div>
+                    <h5 class="fw-bold mb-1" id="checkoutSuccessTitle">Package Activated!</h5>
+                    <p id="checkoutSuccessMsg" class="small text-muted mb-2">Your credits are ready to book.</p>
+                    <div class="small text-muted mb-4 tabular-nums d-none" id="checkoutSuccessBalanceMeta"></div>
+                    <div class="d-flex justify-content-center gap-2 flex-wrap">
+                        <a href="{% url 'booking:student_booking' %}" class="btn btn-primary btn-sm storefront-cta-btn" id="checkoutSuccessBookBtn">Book a Lesson</a>
+                        <a href="{% url 'packages:student_packages' %}" class="btn btn-outline-secondary btn-sm storefront-cta-btn" id="checkoutSuccessPackagesBtn">My Packages</a>
                     </div>
                 </div>
             </div>

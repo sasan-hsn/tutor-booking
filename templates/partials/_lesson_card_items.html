@@ -49,10 +49,12 @@
         {% elif booking.is_awaiting_resolution and not user.teacher_profile %}
         <span class="badge-awaiting-resolution">Awaiting Resolution</span>
         {% else %}
-        <span class="badge-lesson-type">{{ booking.get_lesson_type_display }}</span>
-        {% endif %}
-        {% if booking.student_package %}
-        <span class="small text-muted d-block">Package Credit &middot; {{ booking.student_package.title }} (${{ booking.held_amount|floatformat:2 }} value)</span>
+        <div class="d-flex align-items-center flex-wrap gap-1">
+            <span class="badge-lesson-type">{{ booking.get_lesson_type_display }}</span>
+            {% if booking.student_package %}
+            <span class="badge-package-credit">Package</span>
+            {% endif %}
+        </div>
         {% endif %}
         {% if booking.is_joinable %}
             {% if booking.meeting_link %}

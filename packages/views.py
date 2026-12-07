@@ -82,6 +82,7 @@ def _build_checkout_preview_base(
         "available_balance": f"{amounts.available_balance:.2f}",
         "shortfall": f"{amounts.shortfall:.2f}",
         "order_amount": f"{amounts.order_amount:.2f}",
+        "remaining_after_purchase": f"{amounts.remaining_after_purchase:.2f}",
         "quick_fill_20_amount": "20.00",
         "wallet_covers_full": amounts.wallet_covers_full,
         "is_dust_floored": amounts.is_dust_floored,
@@ -246,6 +247,11 @@ def purchase_from_wallet(request, offer_id: int):
         return JsonResponse({"success": False, "error": msg}, status=400)
 
     snapshot = get_student_wallet_snapshot(request.user)
+    dur_opt = "regular_25" if pkg.duration_minutes == 25 else "regular_50"
+    booking_url = (
+        f"{reverse('booking:student_booking')}"
+        f"?lesson_option={dur_opt}&student_package_id={pkg.id}"
+    )
     return JsonResponse(
         {
             "success": True,
@@ -255,7 +261,8 @@ def purchase_from_wallet(request, offer_id: int):
             "available_balance": f"{snapshot.available_balance:.2f}",
             "package_balance": f"{snapshot.package_balance:.2f}",
             "settled_balance": f"{snapshot.settled_balance:.2f}",
-            "redirect_url": reverse("booking:student_booking"),
+            "booking_url": booking_url,
+            "redirect_url": booking_url,
             "packages_url": reverse("packages:student_packages"),
         }
     )

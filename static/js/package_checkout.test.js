@@ -395,13 +395,17 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         assert.strictEqual(els.topupStepInstructions.classList.contains('d-none'), false);
     });
 
-    test('syncBookingPaymentSourceSelector shows FEFO packages for matching duration and hides when none match', () => {
+    test('syncBookingPaymentSourceSelector populates modal dropdown when >1 source matches and hides when <=1 matches', () => {
         const els = {
-            bookingPaymentSourceWrapper: new MockEl('DIV', 'bookingPaymentSourceWrapper'),
             bookingPaymentSourceSelector: new MockEl('SELECT', 'bookingPaymentSourceSelector'),
-            bookingSourceHorizonNote: new MockEl('DIV', 'bookingSourceHorizonNote'),
+            confirmBookingBtn: new MockEl('BUTTON', 'confirmBookingBtn'),
+            modalLessonPrice: new MockEl('TD', 'modalLessonPrice'),
+            modalFundingSourceRow: new MockEl('TR', 'modalFundingSourceRow'),
+            modalFundingSource: new MockEl('DIV', 'modalFundingSource'),
+            modalFundingSourceHorizon: new MockEl('DIV', 'modalFundingSourceHorizon'),
             bookingPaymentSourcesData: new MockEl('SCRIPT', 'bookingPaymentSourcesData'),
         };
+        els.confirmBookingBtn.dataset.basePriceDisplay = '$12.00';
         els.bookingPaymentSourcesData.textContent = JSON.stringify({
             packages_by_duration: {
                 '25': [
@@ -428,19 +432,24 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         global.document = buildDoc(els);
         try {
             mainModule.syncBookingPaymentSourceSelector('regular_50', 50);
-            assert.strictEqual(els.bookingPaymentSourceWrapper.classList.contains('d-none'), false);
+            assert.strictEqual(els.bookingPaymentSourceSelector.classList.contains('d-none'), false);
             assert.strictEqual(els.bookingPaymentSourceSelector.options.length, 2);
             assert.strictEqual(els.bookingPaymentSourceSelector.options[0].value, '12');
             assert.strictEqual(els.bookingPaymentSourceSelector.options[1].value, 'wallet');
-            assert.strictEqual(els.bookingSourceHorizonNote.textContent, 'Book lessons up to Dec 27, 2026');
+            assert.strictEqual(els.modalFundingSourceHorizon.textContent, 'Book lessons up to Dec 27, 2026');
+            assert.strictEqual(els.modalLessonPrice.textContent, '1 Package Credit');
 
-            // 1 package + wallet insufficient for 25m -> only 1 source -> selector hidden
+            // 1 package + wallet insufficient for 25m -> dropdown hidden, static package row visible
             mainModule.syncBookingPaymentSourceSelector('regular_25', 25);
-            assert.strictEqual(els.bookingPaymentSourceWrapper.classList.contains('d-none'), true);
+            assert.strictEqual(els.bookingPaymentSourceSelector.classList.contains('d-none'), true);
+            assert.strictEqual(els.modalFundingSourceRow.classList.contains('d-none'), false);
+            assert.strictEqual(els.modalLessonPrice.textContent, '1 Package Credit');
 
-            // Switching to trial hides wrapper cleanly
+            // Switching to trial hides funding row and restores base price
+            els.confirmBookingBtn.dataset.lessonOption = 'trial';
             mainModule.syncBookingPaymentSourceSelector('trial', 25);
-            assert.strictEqual(els.bookingPaymentSourceWrapper.classList.contains('d-none'), true);
+            assert.strictEqual(els.modalFundingSourceRow.classList.contains('d-none'), true);
+            assert.strictEqual(els.modalLessonPrice.textContent, '$12.00');
         } finally {
             global.document = origDoc;
         }
@@ -524,6 +533,7 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
     test('wallet-covered 1-click purchase handles 403 terms_not_accepted without leaving button stuck and completes on retry', async () => {
         const els = {
             packageCheckoutModal: new MockEl('DIV', 'packageCheckoutModal'),
+            packageCheckoutModalLabel: new MockEl('H5', 'packageCheckoutModalLabel'),
             checkoutErrorAlert: new MockEl('DIV', 'checkoutErrorAlert'),
             checkoutConflictAction: new MockEl('DIV', 'checkoutConflictAction'),
             checkoutLoadingState: new MockEl('DIV', 'checkoutLoadingState'),
@@ -534,11 +544,16 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
             checkoutTotalPrice: new MockEl('TD', 'checkoutTotalPrice'),
             checkoutAvailableBalance: new MockEl('TD', 'checkoutAvailableBalance'),
             checkoutAmountDue: new MockEl('TD', 'checkoutAmountDue'),
+            checkoutRemainingBalanceRow: new MockEl('TR', 'checkoutRemainingBalanceRow'),
+            checkoutRemainingBalance: new MockEl('TD', 'checkoutRemainingBalance'),
             checkoutDustFloorNote: new MockEl('DIV', 'checkoutDustFloorNote'),
             checkoutQuickFill20Box: new MockEl('DIV', 'checkoutQuickFill20Box'),
             checkoutSuccessBox: new MockEl('DIV', 'checkoutSuccessBox'),
             checkoutSuccessTitle: new MockEl('H6', 'checkoutSuccessTitle'),
             checkoutSuccessMsg: new MockEl('P', 'checkoutSuccessMsg'),
+            checkoutSuccessBalanceMeta: new MockEl('DIV', 'checkoutSuccessBalanceMeta'),
+            checkoutSuccessBookBtn: new MockEl('A', 'checkoutSuccessBookBtn'),
+            checkoutSuccessPackagesBtn: new MockEl('A', 'checkoutSuccessPackagesBtn'),
             checkoutConfirmWalletBtn: new MockEl('BUTTON', 'checkoutConfirmWalletBtn'),
             checkoutBookDirectBtn: new MockEl('A', 'checkoutBookDirectBtn'),
             checkoutPayShortfallBtn: new MockEl('BUTTON', 'checkoutPayShortfallBtn'),
@@ -577,6 +592,7 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
                         available_balance: '200.00',
                         shortfall: '0.00',
                         order_amount: '0.00',
+                        remaining_after_purchase: '20.00',
                         wallet_covers_full: true,
                         is_frozen: false,
                         has_active_address: true,
@@ -601,6 +617,7 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
                         title: '10-Lesson Pack (50 min)',
                         total_credits: 10,
                         available_balance: '20.00',
+                        booking_url: '/dashboard/student/booking/?lesson_option=regular_50&student_package_id=11',
                     }),
                 };
             }
@@ -609,6 +626,8 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
 
         await ctrl.storefront.openPreview('/packages/offers/11/checkout-preview/', false);
         assert.strictEqual(els.checkoutConfirmWalletBtn.classList.contains('d-none'), false);
+        assert.strictEqual(els.checkoutRemainingBalanceRow.classList.contains('d-none'), false);
+        assert.strictEqual(els.checkoutRemainingBalance.textContent, '$20.00');
 
         const firstRes = await ctrl.storefront.submitWalletPurchase();
         assert.strictEqual(firstRes.status, 403);
@@ -619,8 +638,11 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
 
         await pendingTermsCb();
         await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.strictEqual(els.checkoutSummaryContent.classList.contains('d-none'), true);
         assert.strictEqual(els.checkoutSuccessBox.classList.contains('d-none'), false);
+        assert.strictEqual(els.packageCheckoutModalLabel.textContent, 'Package Activated!');
         assert.strictEqual(els.checkoutSuccessTitle.textContent, 'Package Activated!');
+        assert.match(els.checkoutSuccessBalanceMeta.textContent, /\$20\.00/);
         assert.strictEqual(els.navbarWalletAmount.textContent, '$20.00');
     });
 
@@ -856,21 +878,29 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         assert.strictEqual(reloaded, true);
     });
 
-    test('booking confirmation modal shows single active package + horizon and submits student_package_id even when selector is hidden', async () => {
+    test('booking confirmation modal embeds source selector and dynamically toggles Price between 1 Package Credit and cash rate', async () => {
+        const option50Card = new MockEl('DIV');
+        option50Card.dataset.lessonOption = 'regular_50';
+        option50Card.dataset.duration = '50';
+        option50Card.dataset.priceDisplay = '$12.00';
+        option50Card.dataset.durationDisplay = '50 min';
+        option50Card.dataset.lessonTypeDisplay = 'Regular Lesson';
+        option50Card.dataset.title = '50-Minute Lesson';
+        option50Card.classList.add('selected', 'lesson-option-card');
+
         const els = {
-            bookingPaymentSourceWrapper: new MockEl('DIV', 'bookingPaymentSourceWrapper'),
             bookingPaymentSourceSelector: new MockEl('SELECT', 'bookingPaymentSourceSelector'),
-            bookingSourceHorizonNote: new MockEl('DIV', 'bookingSourceHorizonNote'),
-            bookingSinglePackageSummary: new MockEl('DIV', 'bookingSinglePackageSummary'),
-            bookingSinglePackageLabel: new MockEl('SPAN', 'bookingSinglePackageLabel'),
-            bookingSinglePackageHorizon: new MockEl('SPAN', 'bookingSinglePackageHorizon'),
             bookingPaymentSourcesData: new MockEl('SCRIPT', 'bookingPaymentSourcesData'),
             dayPicker: new MockEl('DIV', 'dayPicker'),
             confirmBookingModal: new MockEl('DIV', 'confirmBookingModal'),
             confirmBookingBtn: new MockEl('BUTTON', 'confirmBookingBtn'),
+            modalLessonPrice: new MockEl('TD', 'modalLessonPrice'),
             modalFundingSourceRow: new MockEl('TR', 'modalFundingSourceRow'),
             modalFundingSource: new MockEl('DIV', 'modalFundingSource'),
             modalFundingSourceHorizon: new MockEl('DIV', 'modalFundingSourceHorizon'),
+            __qsMap: {
+                '.lesson-option-card.selected': option50Card,
+            },
         };
         els.dayPicker.dataset.currentDuration = '50';
         els.dayPicker.dataset.selectedLessonOption = 'regular_50';
@@ -927,14 +957,7 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         global.bootstrap = win.bootstrap;
 
         try {
-            // 1 package + $0.00 wallet: selector hidden, single-package summary visible
-            mainModule.syncBookingPaymentSourceSelector('regular_50', 50);
-            assert.strictEqual(els.bookingPaymentSourceWrapper.classList.contains('d-none'), true);
-            assert.strictEqual(els.bookingSinglePackageSummary.classList.contains('d-none'), false);
-            assert.match(els.bookingSinglePackageLabel.textContent, /5-Lesson Pack/);
-            assert.strictEqual(els.bookingSinglePackageHorizon.textContent, 'Book lessons up to Dec 27, 2026');
-
-            // Clicking a slot populates modalFundingSourceRow even though selector wrapper is hidden
+            // Clicking a 50m slot (1 package + $0.00 wallet): selector hidden, static label + 1 Package Credit shown
             mainModule.initBookingModal();
             const slotBtn = new MockEl('BUTTON');
             slotBtn.dataset.startAt = '2026-12-10T10:00:00Z';
@@ -950,25 +973,38 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
                 },
             });
             assert.strictEqual(els.modalFundingSourceRow.classList.contains('d-none'), false);
+            assert.strictEqual(els.bookingPaymentSourceSelector.classList.contains('d-none'), true);
             assert.match(els.modalFundingSource.textContent, /Package Credit · 5-Lesson Pack/);
+            assert.strictEqual(els.modalLessonPrice.textContent, '1 Package Credit');
             assert.strictEqual(els.modalFundingSourceHorizon.textContent, 'Book lessons up to Dec 27, 2026');
             assert.strictEqual(els.confirmBookingBtn.dataset.studentPackageId, '42');
 
             await els.confirmBookingBtn.dispatchEvent({ type: 'click' });
             assert.match(submittedBody, /student_package_id=42/);
 
-            // Multi-source tab preserves preselected_package_id & updates horizon note on change to wallet
+            // Multi-source 25m tab: dropdown shown inside modal, preselected_package_id active, toggling to wallet restores $12.00
+            option50Card.dataset.lessonOption = 'regular_25';
+            option50Card.dataset.duration = '25';
             els.dayPicker.dataset.currentDuration = '25';
-            mainModule.syncBookingPaymentSourceSelector('regular_25', 25);
-            assert.strictEqual(els.bookingSinglePackageSummary.classList.contains('d-none'), true);
-            assert.strictEqual(els.bookingPaymentSourceWrapper.classList.contains('d-none'), false);
+            await doc.dispatchEvent({
+                type: 'click',
+                target: {
+                    closest(sel) {
+                        return sel === '.slot-open' ? slotBtn : null;
+                    },
+                },
+            });
+            assert.strictEqual(els.bookingPaymentSourceSelector.classList.contains('d-none'), false);
             assert.strictEqual(els.bookingPaymentSourceSelector.value, '52');
-            assert.strictEqual(els.bookingSourceHorizonNote.textContent, 'Book lessons up to Feb 15, 2027');
+            assert.strictEqual(els.modalLessonPrice.textContent, '1 Package Credit');
+            assert.strictEqual(els.modalFundingSourceHorizon.textContent, 'Book lessons up to Feb 15, 2027');
 
-            els.bookingPaymentSourceSelector.selectedIndex = 2; // wallet option
+            els.bookingPaymentSourceSelector.selectedIndex = 2;
             els.bookingPaymentSourceSelector.value = 'wallet';
-            mainModule.updateBookingSourceHorizonNote();
-            assert.strictEqual(els.bookingSourceHorizonNote.textContent, '');
+            await els.bookingPaymentSourceSelector.dispatchEvent({ type: 'change' });
+            assert.strictEqual(els.modalLessonPrice.textContent, '$12.00');
+            assert.strictEqual(els.modalFundingSourceHorizon.textContent, '');
+            assert.strictEqual(els.confirmBookingBtn.dataset.studentPackageId, 'wallet');
         } finally {
             global.document = origDoc;
             global.window = origWin;
@@ -1162,5 +1198,54 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         } finally {
             global.FormData = origFormData;
         }
+    });
+
+    test('Teacher Packages searchable student picker filters rows and updates selected chips/count', async () => {
+        function makeStudentRow(id, labelText, checked) {
+            const li = new MockEl('LI');
+            const label = new MockEl('LABEL');
+            label.textContent = labelText;
+            const cb = new MockEl('INPUT');
+            cb.value = String(id);
+            cb.checked = checked;
+            cb.__closestMap = { 'li': li, 'label': label };
+            return { li, label, cb };
+        }
+        const row1 = makeStudentRow(1, 'Alice Smith (@alice) · alice@example.com', true);
+        const row2 = makeStudentRow(2, 'Bob Jones (@bob) · bob@example.com', false);
+        const checklist = new MockEl('DIV', 'eligibleStudentsChecklist');
+        checklist.querySelectorAll = (sel) => (
+            sel === '.eligible-student-checkbox' ? [row1.cb, row2.cb] : []
+        );
+
+        const els = {
+            createCustomOfferModal: new MockEl('DIV', 'createCustomOfferModal'),
+            eligibleStudentsSearchInput: new MockEl('INPUT', 'eligibleStudentsSearchInput'),
+            eligibleStudentsChecklist: checklist,
+            eligibleStudentsSelectedCount: new MockEl('SPAN', 'eligibleStudentsSelectedCount'),
+            eligibleStudentsSelectedChips: new MockEl('DIV', 'eligibleStudentsSelectedChips'),
+            eligibleStudentsEmptyNote: new MockEl('DIV', 'eligibleStudentsEmptyNote'),
+        };
+        const doc = buildDoc(els);
+        const win = buildMockWindow();
+        teacherPackages.initTeacherPackages(doc, win);
+
+        assert.strictEqual(els.eligibleStudentsSelectedCount.textContent, '1 selected');
+        assert.strictEqual(els.eligibleStudentsSelectedChips.children.length, 1);
+
+        els.eligibleStudentsSearchInput.value = 'bob';
+        await els.eligibleStudentsSearchInput.dispatchEvent({ type: 'input' });
+        assert.strictEqual(row1.li.classList.contains('d-none'), true);
+        assert.strictEqual(row2.li.classList.contains('d-none'), false);
+
+        els.eligibleStudentsSearchInput.value = 'zzz-none';
+        await els.eligibleStudentsSearchInput.dispatchEvent({ type: 'input' });
+        assert.strictEqual(els.eligibleStudentsEmptyNote.classList.contains('d-none'), false);
+
+        // Clicking selected chip unchecks Alice and updates count to 0 selected
+        await els.eligibleStudentsSelectedChips.children[0].dispatchEvent({ type: 'click' });
+        assert.strictEqual(row1.cb.checked, false);
+        assert.strictEqual(els.eligibleStudentsSelectedCount.textContent, '0 selected');
+        assert.strictEqual(els.eligibleStudentsSelectedChips.classList.contains('d-none'), true);
     });
 });

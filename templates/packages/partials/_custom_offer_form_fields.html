@@ -41,9 +41,21 @@
         {{ form.visibility }}
     </div>
     <div class="col-md-8 custom-offer-eligible-group">
-        <label class="form-label small fw-semibold mb-1" for="{{ form.eligible_students.id_for_label }}">Eligible Students (Private Offers)</label>
-        {{ form.eligible_students }}
-        {% if form.eligible_students.errors %}<div class="text-danger small">{{ form.eligible_students.errors|striptags }}</div>{% endif %}
+        <div class="d-flex align-items-center justify-content-between mb-1">
+            <label class="form-label small fw-semibold mb-0" for="eligibleStudentsSearchInput">Eligible Students (Private Offers)</label>
+            <span class="badge rounded-pill text-bg-light border small" id="eligibleStudentsSelectedCount">0 selected</span>
+        </div>
+        <input type="search"
+            class="form-control form-control-sm mb-2"
+            id="eligibleStudentsSearchInput"
+            placeholder="Search students by name, username, or email..."
+            autocomplete="off">
+        <div id="eligibleStudentsSelectedChips" class="d-flex flex-wrap gap-1 mb-2 d-none"></div>
+        <div class="eligible-students-checklist" id="eligibleStudentsChecklist">
+            {{ form.eligible_students }}
+            <div class="small text-muted text-center py-2 d-none" id="eligibleStudentsEmptyNote">No matching students found.</div>
+        </div>
+        {% if form.eligible_students.errors %}<div class="text-danger small mt-1">{{ form.eligible_students.errors|striptags }}</div>{% endif %}
     </div>
     <div class="col-12">
         <div class="form-check">

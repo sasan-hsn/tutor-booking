@@ -10,7 +10,10 @@ from django.utils import timezone
 from accounts.models import get_default_min_topup_amount
 from booking.models import Booking
 from packages.models import PackageOffer
-from packages.services import validate_manual_topup_offer_eligibility
+from packages.services import (
+    resolve_offer_price,
+    validate_manual_topup_offer_eligibility,
+)
 from payments.models import Payment
 from payments.services import (
     DUPLICATE_PAYOUT_EXTERNAL_REF_ERROR,
@@ -55,6 +58,25 @@ class StudentChoiceField(forms.ModelChoiceField):
         if obj.email:
             return f"{display} ({obj.email})"
         return display
+
+
+class PackageOfferChoiceField(forms.ModelChoiceField):
+    """Displays clean PackageOffer title and resolved total price in select options."""
+
+    def __init__(self, *args, teacher=None, **kwargs):
+        self.teacher = teacher
+        super().__init__(*args, **kwargs)
+
+    def label_from_instance(self, obj):
+        try:
+            resolved = resolve_offer_price(obj, teacher=self.teacher)
+            price_part = f" — ${resolved.total_price:.2f}"
+        except ValidationError:
+            price_part = ""
+        visibility_part = (
+            " (Private)" if obj.visibility == PackageOffer.Visibility.PRIVATE else ""
+        )
+        return f"{obj.title}{price_part}{visibility_part}"
 
 
 class ManualTopUpForm(forms.Form):
@@ -114,7 +136,7 @@ class ManualTopUpForm(forms.Form):
         max_length=128,
         widget=forms.HiddenInput(attrs={"id": "manualTopupIdempotencyKey"}),
     )
-    target_offer = forms.ModelChoiceField(
+    target_offer = PackageOfferChoiceField(
         queryset=PackageOffer.objects.none(),
         required=False,
         empty_label="None (General wallet credit)",
@@ -129,6 +151,9 @@ class ManualTopUpForm(forms.Form):
     def __init__(self, *args, tenant=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.tenant = tenant
+        self.fields["target_offer"].teacher = (
+            getattr(tenant, "teacher_profile", None) if tenant is not None else None
+        )
         self.fields["student"].queryset = User.objects.filter(
             role=User.Role.STUDENT,
             is_active=True,

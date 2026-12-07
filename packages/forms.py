@@ -62,14 +62,25 @@ class StandardPackageOfferForm(forms.ModelForm):
         return cleaned
 
 
+class StudentEligibleMultipleChoiceField(forms.ModelMultipleChoiceField):
+    """Render searchable student display names, usernames, and emails for checkboxes."""
+
+    def label_from_instance(self, obj):
+        full_name = obj.get_full_name().strip()
+        base = f"{full_name} (@{obj.username})" if full_name else f"@{obj.username}"
+        if obj.email:
+            return f"{base} · {obj.email}"
+        return base
+
+
 class CustomPackageOfferForm(forms.ModelForm):
     """Teacher form for creating or updating CUSTOM PUBLIC/PRIVATE PackageOffers."""
 
-    eligible_students = forms.ModelMultipleChoiceField(
+    eligible_students = StudentEligibleMultipleChoiceField(
         queryset=User.objects.none(),
         required=False,
-        widget=forms.SelectMultiple(
-            attrs={"class": "form-select form-select-sm", "size": "4"}
+        widget=forms.CheckboxSelectMultiple(
+            attrs={"class": "form-check-input eligible-student-checkbox"}
         ),
         help_text="Required when Visibility is Private.",
     )

@@ -175,7 +175,7 @@ _WALLET_CREDIT_TOAST_SPECS: dict[str, WalletToastSpec] = {
     "PACKAGE_LOCK": WalletToastSpec(
         "info",
         "Lesson Package Purchased",
-        "has been locked into your package balance.",
+        "applied toward your lesson package.",
         sign="",
     ),
     "PACKAGE_CONSUME": WalletToastSpec(
