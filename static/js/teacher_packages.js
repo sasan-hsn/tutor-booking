@@ -64,12 +64,49 @@
     }
 
     function initEligibleStudentsPicker(doc) {
+        const pickerWrap = doc.getElementById('eligibleStudentsPickerWrap');
         const searchInput = doc.getElementById('eligibleStudentsSearchInput');
         const checklist = doc.getElementById('eligibleStudentsChecklist');
         const countBadge = doc.getElementById('eligibleStudentsSelectedCount');
         const chipsContainer = doc.getElementById('eligibleStudentsSelectedChips');
         const emptyNote = doc.getElementById('eligibleStudentsEmptyNote');
         if (!checklist) return null;
+
+        function isOpen() {
+            return !checklist.classList.contains('d-none');
+        }
+
+        function openDropdown() {
+            checklist.classList.remove('d-none');
+            if (searchInput && typeof searchInput.setAttribute === 'function') {
+                searchInput.setAttribute('aria-expanded', 'true');
+            }
+            filterStudentRows();
+        }
+
+        function closeDropdown() {
+            checklist.classList.add('d-none');
+            if (searchInput && typeof searchInput.setAttribute === 'function') {
+                searchInput.setAttribute('aria-expanded', 'false');
+            }
+        }
+
+        function targetInsidePicker(target) {
+            if (!target) return false;
+            if (pickerWrap && typeof pickerWrap.contains === 'function') {
+                return pickerWrap.contains(target);
+            }
+            if (target === searchInput || target === checklist || target === pickerWrap) {
+                return true;
+            }
+            if (typeof target.closest === 'function') {
+                return Boolean(
+                    target.closest('#eligibleStudentsPickerWrap')
+                    || target.closest('#eligibleStudentsChecklist')
+                );
+            }
+            return false;
+        }
 
         function getRows() {
             const checkboxes = checklist.querySelectorAll('.eligible-student-checkbox');
@@ -109,7 +146,10 @@
                     chip.textContent = `${item.text.split(' · ')[0]} ×`;
                     chip.setAttribute('aria-label', `Remove ${item.text}`);
                     chip.dataset.studentValue = String(item.checkbox.value || '');
-                    chip.addEventListener('click', function () {
+                    chip.addEventListener('click', function (e) {
+                        if (e && typeof e.stopPropagation === 'function') {
+                            e.stopPropagation();
+                        }
                         item.checkbox.checked = false;
                         renderSelectedSummary();
                     });
@@ -133,14 +173,44 @@
         }
 
         if (searchInput) {
-            searchInput.addEventListener('input', filterStudentRows);
+            searchInput.addEventListener('focus', openDropdown);
+            searchInput.addEventListener('click', openDropdown);
+            searchInput.addEventListener('input', function () {
+                if (!isOpen()) openDropdown();
+                else filterStudentRows();
+            });
         }
         checklist.addEventListener('change', function () {
             renderSelectedSummary();
         });
+        doc.addEventListener('click', function (e) {
+            if (!isOpen()) return;
+            if (!targetInsidePicker(e && e.target)) {
+                closeDropdown();
+            }
+        });
+        doc.addEventListener(
+            'keydown',
+            function (e) {
+                if (e && e.key === 'Escape' && isOpen()) {
+                    if (typeof e.preventDefault === 'function') e.preventDefault();
+                    if (typeof e.stopPropagation === 'function') e.stopPropagation();
+                    if (typeof e.stopImmediatePropagation === 'function') {
+                        e.stopImmediatePropagation();
+                    }
+                    closeDropdown();
+                }
+            },
+            true
+        );
+
+        closeDropdown();
         renderSelectedSummary();
         filterStudentRows();
         return {
+            openDropdown: openDropdown,
+            closeDropdown: closeDropdown,
+            isOpen: isOpen,
             filterStudentRows: filterStudentRows,
             renderSelectedSummary: renderSelectedSummary,
         };

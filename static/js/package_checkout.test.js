@@ -46,7 +46,7 @@ class MockEl {
         this.src = '';
         this.action = '';
         this.textContent = '';
-        this.innerHTML = '';
+        this._innerHTML = '';
         this.classList = new MockClassList();
         this.listeners = {};
         this.children = [];
@@ -62,6 +62,15 @@ class MockEl {
         const list = this.listeners[evt.type] || [];
         for (const cb of list) {
             await cb(evt);
+        }
+    }
+    get innerHTML() {
+        return this._innerHTML;
+    }
+    set innerHTML(val) {
+        this._innerHTML = String(val);
+        if (this._innerHTML === '') {
+            this.children = [];
         }
     }
     appendChild(child) {
@@ -1200,7 +1209,7 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         }
     });
 
-    test('Teacher Packages searchable student picker filters rows and updates selected chips/count', async () => {
+    test('Teacher Packages searchable student picker opens on focus/click, stays open while selecting, filters live, and closes on outside click or Escape without closing modal', async () => {
         function makeStudentRow(id, labelText, checked) {
             const li = new MockEl('LI');
             const label = new MockEl('LABEL');
@@ -1213,14 +1222,25 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         }
         const row1 = makeStudentRow(1, 'Alice Smith (@alice) · alice@example.com', true);
         const row2 = makeStudentRow(2, 'Bob Jones (@bob) · bob@example.com', false);
+        const pickerWrap = new MockEl('DIV', 'eligibleStudentsPickerWrap');
+        const searchInput = new MockEl('INPUT', 'eligibleStudentsSearchInput');
         const checklist = new MockEl('DIV', 'eligibleStudentsChecklist');
+        checklist.classList.add('d-none');
         checklist.querySelectorAll = (sel) => (
             sel === '.eligible-student-checkbox' ? [row1.cb, row2.cb] : []
+        );
+        pickerWrap.contains = (target) => (
+            target === pickerWrap
+            || target === searchInput
+            || target === checklist
+            || target === row1.cb
+            || target === row2.cb
         );
 
         const els = {
             createCustomOfferModal: new MockEl('DIV', 'createCustomOfferModal'),
-            eligibleStudentsSearchInput: new MockEl('INPUT', 'eligibleStudentsSearchInput'),
+            eligibleStudentsPickerWrap: pickerWrap,
+            eligibleStudentsSearchInput: searchInput,
             eligibleStudentsChecklist: checklist,
             eligibleStudentsSelectedCount: new MockEl('SPAN', 'eligibleStudentsSelectedCount'),
             eligibleStudentsSelectedChips: new MockEl('DIV', 'eligibleStudentsSelectedChips'),
@@ -1228,24 +1248,61 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         };
         const doc = buildDoc(els);
         const win = buildMockWindow();
-        teacherPackages.initTeacherPackages(doc, win);
+        const ctrl = teacherPackages.initTeacherPackages(doc, win);
 
+        // Closed by default with selected chip & count synced
+        assert.strictEqual(ctrl.studentPicker.isOpen(), false);
+        assert.strictEqual(checklist.classList.contains('d-none'), true);
         assert.strictEqual(els.eligibleStudentsSelectedCount.textContent, '1 selected');
         assert.strictEqual(els.eligibleStudentsSelectedChips.children.length, 1);
 
-        els.eligibleStudentsSearchInput.value = 'bob';
-        await els.eligibleStudentsSearchInput.dispatchEvent({ type: 'input' });
+        // Focus opens dropdown
+        await searchInput.dispatchEvent({ type: 'focus' });
+        assert.strictEqual(ctrl.studentPicker.isOpen(), true);
+        assert.strictEqual(checklist.classList.contains('d-none'), false);
+        assert.strictEqual(searchInput.getAttribute('aria-expanded'), 'true');
+
+        // Live filtering narrows visible rows and toggles empty state
+        searchInput.value = 'bob';
+        await searchInput.dispatchEvent({ type: 'input' });
         assert.strictEqual(row1.li.classList.contains('d-none'), true);
         assert.strictEqual(row2.li.classList.contains('d-none'), false);
 
-        els.eligibleStudentsSearchInput.value = 'zzz-none';
-        await els.eligibleStudentsSearchInput.dispatchEvent({ type: 'input' });
+        // Clicking/toggling student checkbox updates chips while keeping dropdown OPEN
+        row2.cb.checked = true;
+        await checklist.dispatchEvent({ type: 'change', target: row2.cb });
+        await doc.dispatchEvent({ type: 'click', target: row2.cb });
+        assert.strictEqual(ctrl.studentPicker.isOpen(), true);
+        assert.strictEqual(els.eligibleStudentsSelectedCount.textContent, '2 selected');
+        assert.strictEqual(els.eligibleStudentsSelectedChips.children.length, 2);
+
+        searchInput.value = 'zzz-none';
+        await searchInput.dispatchEvent({ type: 'input' });
         assert.strictEqual(els.eligibleStudentsEmptyNote.classList.contains('d-none'), false);
 
-        // Clicking selected chip unchecks Alice and updates count to 0 selected
-        await els.eligibleStudentsSelectedChips.children[0].dispatchEvent({ type: 'click' });
+        // Pressing Escape while open closes ONLY the dropdown and halts propagation to modal
+        let escapePrevented = false;
+        let escapeStopped = false;
+        await doc.dispatchEvent({
+            type: 'keydown',
+            key: 'Escape',
+            preventDefault() { escapePrevented = true; },
+            stopPropagation() { escapeStopped = true; },
+            stopImmediatePropagation() { escapeStopped = true; },
+        });
+        assert.strictEqual(escapePrevented, true);
+        assert.strictEqual(escapeStopped, true);
+        assert.strictEqual(ctrl.studentPicker.isOpen(), false);
+
+        // Clicking search input re-opens, then clicking outside closes it
+        await searchInput.dispatchEvent({ type: 'click' });
+        assert.strictEqual(ctrl.studentPicker.isOpen(), true);
+        await doc.dispatchEvent({ type: 'click', target: new MockEl('DIV', 'outside') });
+        assert.strictEqual(ctrl.studentPicker.isOpen(), false);
+
+        // Clicking selected chip unchecks Alice and updates count
+        await els.eligibleStudentsSelectedChips.children[0].dispatchEvent({ type: 'click', stopPropagation() {} });
         assert.strictEqual(row1.cb.checked, false);
-        assert.strictEqual(els.eligibleStudentsSelectedCount.textContent, '0 selected');
-        assert.strictEqual(els.eligibleStudentsSelectedChips.classList.contains('d-none'), true);
+        assert.strictEqual(els.eligibleStudentsSelectedCount.textContent, '1 selected');
     });
 });
