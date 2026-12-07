@@ -570,55 +570,6 @@ def _first_form_error(form) -> str:
     return "Please check the form inputs and try again."
 
 
-def _build_manual_topup_offer_data(tenant: Tenant, teacher) -> dict:
-    from packages.models import PackageOffer
-    from packages.services import resolve_offer_price
-
-    offers_data = []
-    if tenant is not None and teacher is not None:
-        offers_qs = (
-            PackageOffer.objects.filter(tenant=tenant, is_active=True)
-            .prefetch_related("eligible_students")
-            .order_by("sort_order", "id")
-        )
-        for offer in offers_qs:
-            try:
-                resolved = resolve_offer_price(offer, teacher=teacher)
-            except ValidationError:
-                continue
-            offers_data.append(
-                {
-                    "id": offer.id,
-                    "title": offer.title,
-                    "total_price": f"{resolved.total_price:.2f}",
-                    "visibility": offer.visibility,
-                    "eligible_student_ids": (
-                        list(offer.eligible_students.values_list("id", flat=True))
-                        if offer.visibility == PackageOffer.Visibility.PRIVATE
-                        else []
-                    ),
-                }
-            )
-
-    student_balances = {}
-    if tenant is not None:
-        wallets = Wallet.objects.filter(
-            tenant=tenant,
-            user__role=User.Role.STUDENT,
-        )
-        for wallet in wallets:
-            student_balances[str(wallet.user_id)] = f"{wallet.available_balance:.2f}"
-
-    return {
-        "offers": offers_data,
-        "student_balances": student_balances,
-        "min_topup_amount": (
-            f"{tenant.min_topup_amount:.2f}" if tenant is not None else "20.00"
-        ),
-        "currency": tenant.default_currency if tenant is not None else "USD",
-    }
-
-
 @teacher_required
 def teacher_finance_dashboard(request):
     teacher = request.user.teacher_profile
@@ -626,7 +577,6 @@ def teacher_finance_dashboard(request):
     viewer_tz = ZoneInfo(request.user.timezone)
     context = _build_finance_context(tenant, teacher, viewer_tz)
     context["form"] = ManualTopUpForm(tenant=tenant)
-    context["manual_topup_offer_data"] = _build_manual_topup_offer_data(tenant, teacher)
     context["complete_payout_form"] = CompletePayoutForm()
     context["reject_payout_form"] = RejectPayoutForm()
     context["resolve_dispute_form"] = ResolveDisputeForm()
@@ -661,7 +611,6 @@ def manual_topup(request):
     reference_id = cleaned["reference_id"]
     notes = cleaned.get("notes", "")
     idempotency_key = cleaned.get("idempotency_key") or None
-    target_offer = cleaned.get("target_offer")
 
     try:
         payment = process_manual_topup(
@@ -672,7 +621,6 @@ def manual_topup(request):
             admin_user=request.user,
             notes=notes,
             idempotency_key=idempotency_key,
-            target_offer=target_offer,
         )
     except IntegrityError:
         existing = Payment.objects.filter(
@@ -700,30 +648,14 @@ def manual_topup(request):
         )
 
     student_name = get_user_display_name(student)
-    meta = payment.raw_metadata or {}
-    student_package_id = meta.get("student_package_id")
-    extra_payload = {
-        "payment_id": payment.id,
-        "manual_topup_offer_data": _build_manual_topup_offer_data(tenant, teacher),
-    }
-    if student_package_id is not None:
-        extra_payload["student_package_id"] = student_package_id
-        pkg_title = meta.get("student_package_title") or "package"
-        success_msg = (
-            f"Credited ${payment.net_amount:.2f} {payment.currency} to "
-            f"{student_name} and activated {pkg_title}."
-        )
-    else:
-        success_msg = (
-            f"Credited ${payment.net_amount:.2f} {payment.currency} to {student_name}."
-        )
-
     return _build_finance_action_response(
         request,
         tenant,
         teacher,
-        message=success_msg,
-        extra=extra_payload,
+        message=(
+            f"Credited ${payment.net_amount:.2f} {payment.currency} to {student_name}."
+        ),
+        extra={"payment_id": payment.id},
         partial_keys=("overview_html", "ledger_html", "claims_html"),
     )
 

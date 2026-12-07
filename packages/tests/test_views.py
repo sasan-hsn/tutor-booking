@@ -625,15 +625,15 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
         self.assertEqual(prev_res.status_code, 200)
         self.assertEqual(prev_res.json()["refund_amount"], "95.00")
 
-    def test_teacher_finance_renders_manual_topup_target_offer_selector_and_metadata(
+    def test_teacher_finance_renders_clean_manual_topup_form_without_target_offer_ui(
         self,
     ):
         res = self.teacher_client.get(reverse("payments:teacher_finance"))
         self.assertEqual(res.status_code, 200)
         html = res.content.decode()
-        self.assertIn('id="manualTopupTargetOffer"', html)
-        self.assertIn('id="manualTopupOfferData"', html)
-        self.assertIn(f"{self.standard_50.title} — $95.00", html)
+        self.assertIn('id="manualTopupForm"', html)
+        self.assertNotIn('id="manualTopupTargetOffer"', html)
+        self.assertNotIn('id="manualTopupOfferData"', html)
 
         ajax_res = self.teacher_client.post(
             reverse("payments:manual_topup"),
@@ -649,9 +649,4 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
         self.assertEqual(ajax_res.status_code, 200)
         ajax_payload = ajax_res.json()
         self.assertTrue(ajax_payload["success"])
-        self.assertEqual(
-            ajax_payload["manual_topup_offer_data"]["student_balances"][
-                str(self.student_user.id)
-            ],
-            "25.00",
-        )
+        self.assertNotIn("manual_topup_offer_data", ajax_payload)

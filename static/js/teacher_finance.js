@@ -74,7 +74,6 @@
 
     function setFormValues(elements, values) {
         if (elements.manualTopupStudent) elements.manualTopupStudent.value = String(values.studentId || '');
-        if (elements.manualTopupTargetOffer) elements.manualTopupTargetOffer.value = String(values.targetOfferId || '');
         if (elements.manualTopupAmount) elements.manualTopupAmount.value = String(values.amount || '');
         if (elements.manualTopupReference) elements.manualTopupReference.value = String(values.reference || '');
         if (elements.manualTopupNotes) elements.manualTopupNotes.value = String(values.notes || '');
@@ -84,105 +83,12 @@
         clearErrorAlert(elements.manualTopupErrorAlert);
     }
 
-    function parseManualTopupOfferData(doc) {
-        const scriptEl = doc && typeof doc.getElementById === 'function'
-            ? doc.getElementById('manualTopupOfferData')
-            : null;
-        if (!scriptEl || !scriptEl.textContent) return null;
-        try {
-            return JSON.parse(scriptEl.textContent);
-        } catch (_) {
-            return null;
-        }
-    }
-
-    function syncManualTopupOfferUI(elements, offerData, options) {
-        if (!elements || !elements.manualTopupTargetOffer) return;
-        const opts = options || {};
-        const offerIdStr = String(elements.manualTopupTargetOffer.value || '').trim();
-        const studentIdStr = elements.manualTopupStudent
-            ? String(elements.manualTopupStudent.value || '').trim()
-            : '';
-        const minTopup = (offerData && offerData.min_topup_amount) || '20.00';
-        const currency = (offerData && offerData.currency) || 'USD';
-
-        if (!offerIdStr || !offerData || !Array.isArray(offerData.offers)) {
-            if (elements.manualTopupAmount) {
-                elements.manualTopupAmount.min = minTopup;
-            }
-            if (elements.manualTopupAmountHint) {
-                elements.manualTopupAmountHint.textContent = `Minimum top-up: $${minTopup} ${currency}`;
-            }
-            if (elements.manualTopupOfferShortfallNote) {
-                elements.manualTopupOfferShortfallNote.textContent = '';
-                elements.manualTopupOfferShortfallNote.classList.add('d-none');
-            }
-            return;
-        }
-
-        const offer = offerData.offers.find(function (item) {
-            return String(item.id) === offerIdStr;
-        });
-        if (!offer) return;
-
-        if (elements.manualTopupAmount) {
-            elements.manualTopupAmount.min = '0.01';
-        }
-        if (elements.manualTopupAmountHint) {
-            elements.manualTopupAmountHint.textContent =
-                `Package checkout: any positive amount (> $0.00) accepted; larger deposits leave remainder in Available Balance.`;
-        }
-
-        const studentAvail = studentIdStr && offerData.student_balances
-            ? Number.parseFloat(offerData.student_balances[studentIdStr] || '0.00')
-            : 0;
-        const offerTotal = Number.parseFloat(offer.total_price || '0.00');
-        const shortfall = Math.max(0, Math.round((offerTotal - studentAvail) * 100) / 100);
-
-        const isPrivateBlocked = Boolean(
-            offer.visibility === 'PRIVATE'
-            && studentIdStr
-            && Array.isArray(offer.eligible_student_ids)
-            && offer.eligible_student_ids.indexOf(Number.parseInt(studentIdStr, 10)) === -1
-        );
-
-        if (elements.manualTopupOfferShortfallNote) {
-            elements.manualTopupOfferShortfallNote.classList.remove('d-none', 'text-warning', 'text-danger');
-            if (isPrivateBlocked) {
-                elements.manualTopupOfferShortfallNote.classList.add('text-danger');
-                elements.manualTopupOfferShortfallNote.textContent =
-                    'This private offer is not assigned to the selected student.';
-            } else if (shortfall <= 0) {
-                elements.manualTopupOfferShortfallNote.classList.add('text-warning');
-                elements.manualTopupOfferShortfallNote.textContent =
-                    `Student's Available Balance ($${studentAvail.toFixed(2)}) already covers this package ($${offerTotal.toFixed(2)}). Enter a positive amount (> $0.00) to credit and activate the package.`;
-            } else {
-                elements.manualTopupOfferShortfallNote.textContent =
-                    `Package total: $${offerTotal.toFixed(2)} · Available: $${studentAvail.toFixed(2)} · Shortfall pre-filled: $${shortfall.toFixed(2)}`;
-            }
-        }
-
-        if (opts.prefillAmount !== false && elements.manualTopupAmount && !isPrivateBlocked) {
-            if (shortfall > 0) {
-                elements.manualTopupAmount.value = shortfall.toFixed(2);
-            } else if (elements.manualTopupAmount.value === '0' || elements.manualTopupAmount.value === '0.00') {
-                elements.manualTopupAmount.value = '';
-            }
-        }
-    }
-
-    function resetManualTopupForm(elements, offerData) {
+    function resetManualTopupForm(elements) {
         setFormValues(elements, {});
-        if (offerData !== undefined) {
-            syncManualTopupOfferUI(elements, offerData, { prefillAmount: false });
-        }
     }
 
-    function prefillManualTopupForm(claimData, elements, offerData) {
+    function prefillManualTopupForm(claimData, elements) {
         setFormValues(elements, claimData || {});
-        if (offerData !== undefined) {
-            syncManualTopupOfferUI(elements, offerData, { prefillAmount: false });
-        }
     }
 
     function callBootstrapMethod(el, componentName, methodName) {
@@ -690,10 +596,7 @@
             manualTopupModal: documentRef.getElementById('manualTopupModal'),
             manualTopupForm: documentRef.getElementById('manualTopupForm'),
             manualTopupStudent: documentRef.getElementById('manualTopupStudent'),
-            manualTopupTargetOffer: documentRef.getElementById('manualTopupTargetOffer'),
-            manualTopupOfferShortfallNote: documentRef.getElementById('manualTopupOfferShortfallNote'),
             manualTopupAmount: documentRef.getElementById('manualTopupAmount'),
-            manualTopupAmountHint: documentRef.getElementById('manualTopupAmountHint'),
             manualTopupReference: documentRef.getElementById('manualTopupReference'),
             manualTopupNotes: documentRef.getElementById('manualTopupNotes'),
             manualTopupIdempotencyKey: documentRef.getElementById('manualTopupIdempotencyKey'),
@@ -789,11 +692,9 @@
             }, 60000);
         }
 
-        let currentManualTopupOfferData = parseManualTopupOfferData(documentRef);
-
         if (elements.openManualTopupBtn) {
             elements.openManualTopupBtn.addEventListener('click', function () {
-                resetManualTopupForm(elements, currentManualTopupOfferData);
+                resetManualTopupForm(elements);
             });
         }
 
@@ -813,8 +714,7 @@
                             reference: claimBtn.dataset.reference,
                             notes: claimBtn.dataset.notes,
                         },
-                        elements,
-                        currentManualTopupOfferData
+                        elements
                     );
                     toggleModal(elements.manualTopupModal, 'show');
                     return;
@@ -1022,28 +922,10 @@
                     elements.manualTopupIdempotencyKey.value = generateIdempotencyToken();
                 }
             },
-            onSuccess: function (data) {
-                if (data && data.manual_topup_offer_data) {
-                    currentManualTopupOfferData = data.manual_topup_offer_data;
-                } else {
-                    currentManualTopupOfferData = parseManualTopupOfferData(documentRef);
-                }
-                resetManualTopupForm(elements, currentManualTopupOfferData);
+            onSuccess: function () {
+                resetManualTopupForm(elements);
             },
         });
-
-        if (elements.manualTopupTargetOffer) {
-            elements.manualTopupTargetOffer.addEventListener('change', function () {
-                syncManualTopupOfferUI(elements, currentManualTopupOfferData, { prefillAmount: true });
-            });
-        }
-        if (elements.manualTopupStudent) {
-            elements.manualTopupStudent.addEventListener('change', function () {
-                if (elements.manualTopupTargetOffer && elements.manualTopupTargetOffer.value) {
-                    syncManualTopupOfferUI(elements, currentManualTopupOfferData, { prefillAmount: true });
-                }
-            });
-        }
 
         bindFinanceFormSubmit({
             form: elements.completePayoutForm,
@@ -1215,7 +1097,6 @@
         generateIdempotencyToken: generateIdempotencyToken,
         prefillManualTopupForm: prefillManualTopupForm,
         resetManualTopupForm: resetManualTopupForm,
-        syncManualTopupOfferUI: syncManualTopupOfferUI,
         showFinanceToast: showFinanceToast,
         copyTextToClipboard: copyTextToClipboard,
         formatDisputeCountdown: formatDisputeCountdown,

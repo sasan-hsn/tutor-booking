@@ -3,7 +3,6 @@ const assert = require('node:assert');
 
 const packageCheckout = require('./package_checkout.js');
 const studentWallet = require('./student_wallet.js');
-const teacherFinance = require('./teacher_finance.js');
 const teacherPackages = require('./teacher_packages.js');
 const mainModule = require('./main.js');
 
@@ -462,53 +461,6 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         } finally {
             global.document = origDoc;
         }
-    });
-
-    test('syncManualTopupOfferUI pre-fills positive shortfall and shows clear inline note without 0.00 on zero shortfall', () => {
-        const els = {
-            manualTopupStudent: new MockEl('SELECT', 'manualTopupStudent'),
-            manualTopupTargetOffer: new MockEl('SELECT', 'manualTopupTargetOffer'),
-            manualTopupAmount: new MockEl('INPUT', 'manualTopupAmount'),
-            manualTopupAmountHint: new MockEl('DIV', 'manualTopupAmountHint'),
-            manualTopupOfferShortfallNote: new MockEl('DIV', 'manualTopupOfferShortfallNote'),
-        };
-        const offerData = {
-            min_topup_amount: '20.00',
-            currency: 'USD',
-            offers: [
-                {
-                    id: 10,
-                    title: '5-Lesson Pack (50 min)',
-                    total_price: '95.00',
-                    visibility: 'PUBLIC',
-                    eligible_student_ids: [],
-                },
-            ],
-            student_balances: {
-                '1': '85.00',
-                '2': '120.00',
-            },
-        };
-
-        els.manualTopupTargetOffer.value = '10';
-        els.manualTopupStudent.value = '1';
-        teacherFinance.syncManualTopupOfferUI(els, offerData, { prefillAmount: true });
-        assert.strictEqual(els.manualTopupAmount.value, '10.00');
-        assert.strictEqual(els.manualTopupAmount.min, '0.01');
-        assert.match(els.manualTopupOfferShortfallNote.textContent, /Shortfall pre-filled: \$10\.00/);
-
-        // Student 2 has $120.00 >= $95.00 ($0.00 shortfall): never prefill 0.00
-        els.manualTopupStudent.value = '2';
-        els.manualTopupAmount.value = '0.00';
-        teacherFinance.syncManualTopupOfferUI(els, offerData, { prefillAmount: true });
-        assert.strictEqual(els.manualTopupAmount.value, '');
-        assert.match(els.manualTopupOfferShortfallNote.textContent, /already covers this package/);
-
-        // Clearing target_offer restores $20.00 minimum
-        els.manualTopupTargetOffer.value = '';
-        teacherFinance.syncManualTopupOfferUI(els, offerData, { prefillAmount: true });
-        assert.strictEqual(els.manualTopupAmount.min, '20.00');
-        assert.strictEqual(els.manualTopupOfferShortfallNote.classList.contains('d-none'), true);
     });
 
     test('syncCustomOfferFormGroups toggles DISCOUNT_PERCENT vs FIXED_PRICE and PUBLIC vs PRIVATE fields', () => {
@@ -1115,98 +1067,6 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         assert.strictEqual(failedPreview, null);
         assert.strictEqual(els.teacherClawbackRefund.textContent, '$0.00');
         assert.strictEqual(els.teacherClawbackErrorAlert.classList.contains('d-none'), false);
-    });
-
-    test('initTeacherFinance binds target_offer change/reset listeners and enforces private eligibility & balance refresh', async () => {
-        const els = {
-            openManualTopupBtn: new MockEl('BUTTON', 'openManualTopupBtn'),
-            manualTopupModal: new MockEl('DIV', 'manualTopupModal'),
-            manualTopupForm: new MockEl('FORM', 'manualTopupForm'),
-            manualTopupStudent: new MockEl('SELECT', 'manualTopupStudent'),
-            manualTopupTargetOffer: new MockEl('SELECT', 'manualTopupTargetOffer'),
-            manualTopupOfferShortfallNote: new MockEl('DIV', 'manualTopupOfferShortfallNote'),
-            manualTopupAmount: new MockEl('INPUT', 'manualTopupAmount'),
-            manualTopupAmountHint: new MockEl('DIV', 'manualTopupAmountHint'),
-            manualTopupReference: new MockEl('INPUT', 'manualTopupReference'),
-            manualTopupNotes: new MockEl('TEXTAREA', 'manualTopupNotes'),
-            manualTopupIdempotencyKey: new MockEl('INPUT', 'manualTopupIdempotencyKey'),
-            manualTopupErrorAlert: new MockEl('DIV', 'manualTopupErrorAlert'),
-            manualTopupSubmitBtn: new MockEl('BUTTON', 'manualTopupSubmitBtn'),
-            manualTopupOfferData: new MockEl('SCRIPT', 'manualTopupOfferData'),
-            financeOverviewContainer: new MockEl('DIV', 'financeOverviewContainer'),
-            financeClaimsContainer: new MockEl('DIV', 'financeClaimsContainer'),
-            financeLedgerContainer: new MockEl('DIV', 'financeLedgerContainer'),
-        };
-        els.manualTopupForm.setAttribute('action', '/payments/teacher/manual-topup/');
-        els.manualTopupOfferData.textContent = JSON.stringify({
-            min_topup_amount: '20.00',
-            currency: 'USD',
-            offers: [
-                {
-                    id: 14,
-                    title: 'Private 4-Pack',
-                    total_price: '70.00',
-                    visibility: 'PRIVATE',
-                    eligible_student_ids: [1],
-                },
-            ],
-            student_balances: {
-                '1': '25.00',
-                '2': '10.00',
-            },
-        });
-        const doc = buildDoc(els);
-        const win = buildMockWindow();
-        const origFormData = global.FormData;
-        global.FormData = function MockFormData(form) {
-            return { form };
-        };
-        try {
-            teacherFinance.initTeacherFinance(doc, win);
-
-            // Selecting Private offer for eligible student 1 pre-fills $45.00 shortfall
-            els.manualTopupStudent.value = '1';
-            els.manualTopupTargetOffer.value = '14';
-            await els.manualTopupTargetOffer.dispatchEvent({ type: 'change' });
-            assert.strictEqual(els.manualTopupAmount.value, '45.00');
-            assert.strictEqual(els.manualTopupAmount.min, '0.01');
-
-            // Switching to ineligible student 2 triggers private blocked warning
-            els.manualTopupStudent.value = '2';
-            await els.manualTopupStudent.dispatchEvent({ type: 'change' });
-            assert.match(els.manualTopupOfferShortfallNote.textContent, /not assigned to the selected student/);
-
-            // Clicking openManualTopupBtn resets stale target_offer note & min back to $20.00
-            await els.openManualTopupBtn.dispatchEvent({ type: 'click' });
-            assert.strictEqual(els.manualTopupTargetOffer.value, '');
-            assert.strictEqual(els.manualTopupAmount.min, '20.00');
-            assert.strictEqual(els.manualTopupOfferShortfallNote.classList.contains('d-none'), true);
-
-            // Successful AJAX submit updates student_balances from manual_topup_offer_data
-            global.fetch = async () => ({
-                ok: true,
-                status: 200,
-                json: async () => ({
-                    success: true,
-                    message: 'Credited $45.00',
-                    manual_topup_offer_data: {
-                        min_topup_amount: '20.00',
-                        currency: 'USD',
-                        offers: [
-                            { id: 14, title: 'Private 4-Pack', total_price: '70.00', visibility: 'PRIVATE', eligible_student_ids: [1] },
-                        ],
-                        student_balances: { '1': '70.00', '2': '10.00' },
-                    },
-                }),
-            });
-            await els.manualTopupForm.dispatchEvent({ type: 'submit', preventDefault() {} });
-            els.manualTopupStudent.value = '1';
-            els.manualTopupTargetOffer.value = '14';
-            await els.manualTopupTargetOffer.dispatchEvent({ type: 'change' });
-            assert.match(els.manualTopupOfferShortfallNote.textContent, /already covers this package/);
-        } finally {
-            global.FormData = origFormData;
-        }
     });
 
     test('Teacher Packages searchable student picker opens on focus/click, stays open while selecting, filters live, and closes on outside click or Escape without closing modal', async () => {

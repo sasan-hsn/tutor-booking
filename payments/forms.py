@@ -9,11 +9,6 @@ from django.utils import timezone
 
 from accounts.models import get_default_min_topup_amount
 from booking.models import Booking
-from packages.models import PackageOffer
-from packages.services import (
-    resolve_offer_price,
-    validate_manual_topup_offer_eligibility,
-)
 from payments.models import Payment
 from payments.services import (
     DUPLICATE_PAYOUT_EXTERNAL_REF_ERROR,
@@ -22,7 +17,6 @@ from payments.services import (
     has_duplicate_payout_external_ref,
     validate_bep20_address,
 )
-from wallet.models import Wallet
 
 User = get_user_model()
 
@@ -58,25 +52,6 @@ class StudentChoiceField(forms.ModelChoiceField):
         if obj.email:
             return f"{display} ({obj.email})"
         return display
-
-
-class PackageOfferChoiceField(forms.ModelChoiceField):
-    """Displays clean PackageOffer title and resolved total price in select options."""
-
-    def __init__(self, *args, teacher=None, **kwargs):
-        self.teacher = teacher
-        super().__init__(*args, **kwargs)
-
-    def label_from_instance(self, obj):
-        try:
-            resolved = resolve_offer_price(obj, teacher=self.teacher)
-            price_part = f" — ${resolved.total_price:.2f}"
-        except ValidationError:
-            price_part = ""
-        visibility_part = (
-            " (Private)" if obj.visibility == PackageOffer.Visibility.PRIVATE else ""
-        )
-        return f"{obj.title}{price_part}{visibility_part}"
 
 
 class ManualTopUpForm(forms.Form):
@@ -136,43 +111,21 @@ class ManualTopUpForm(forms.Form):
         max_length=128,
         widget=forms.HiddenInput(attrs={"id": "manualTopupIdempotencyKey"}),
     )
-    target_offer = PackageOfferChoiceField(
-        queryset=PackageOffer.objects.none(),
-        required=False,
-        empty_label="None (General wallet credit)",
-        widget=forms.Select(
-            attrs={
-                "class": "form-select",
-                "id": "manualTopupTargetOffer",
-            }
-        ),
-    )
 
     def __init__(self, *args, tenant=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.tenant = tenant
-        self.fields["target_offer"].teacher = (
-            getattr(tenant, "teacher_profile", None) if tenant is not None else None
-        )
         self.fields["student"].queryset = User.objects.filter(
             role=User.Role.STUDENT,
             is_active=True,
         ).order_by("first_name", "last_name", "username")
-        if tenant is not None:
-            self.fields["target_offer"].queryset = PackageOffer.objects.filter(
-                tenant=tenant,
-                is_active=True,
-            ).order_by("sort_order", "id")
         self.fields["amount"].widget.attrs["min"] = f"{self._min_topup_amount():.2f}"
 
     def _min_topup_amount(self) -> Decimal:
         return _resolve_min_topup_amount(self.tenant)
 
     def clean_amount(self) -> Decimal:
-        amount = self.cleaned_data["amount"]
-        if amount <= Decimal("0.00"):
-            raise ValidationError("Amount must be greater than zero.")
-        return amount
+        return _validate_min_topup_amount(self.cleaned_data["amount"], self.tenant)
 
     def clean_reference_id(self) -> str:
         ref = (self.cleaned_data.get("reference_id") or "").strip()
@@ -185,64 +138,6 @@ class ManualTopUpForm(forms.Form):
         clean_ref = cleaned_data.get("reference_id")
         idem_key = (cleaned_data.get("idempotency_key") or "").strip()
         cleaned_data["idempotency_key"] = idem_key
-
-        amount = cleaned_data.get("amount")
-        student = cleaned_data.get("student")
-        target_offer = cleaned_data.get("target_offer")
-        has_offer_error = "target_offer" in self.errors
-
-        if amount is not None and target_offer is None and not has_offer_error:
-            min_amount = self._min_topup_amount()
-            currency = (
-                self.tenant.default_currency if self.tenant is not None else "USD"
-            )
-            if amount < min_amount:
-                self.add_error(
-                    "amount",
-                    f"Amount must be at least ${min_amount:.2f} {currency}.",
-                )
-
-        if (
-            target_offer is not None
-            and not has_offer_error
-            and student is not None
-            and self.tenant is not None
-        ):
-            try:
-                resolved = validate_manual_topup_offer_eligibility(
-                    tenant=self.tenant,
-                    student=student,
-                    target_offer=target_offer,
-                )
-            except ValidationError as exc:
-                self.add_error("target_offer", exc.messages[0])
-            else:
-                if amount is not None:
-                    wallet = Wallet.objects.filter(
-                        tenant=self.tenant,
-                        user=student,
-                        currency=self.tenant.default_currency,
-                    ).first()
-                    if wallet is not None and wallet.is_frozen:
-                        self.add_error(
-                            "student",
-                            "This student's wallet is currently frozen.",
-                        )
-                    else:
-                        available = (
-                            wallet.available_balance
-                            if wallet is not None
-                            else Decimal("0.00")
-                        )
-                        if available + amount < resolved.total_price:
-                            self.add_error(
-                                "amount",
-                                (
-                                    f"Available balance (${available:.2f}) plus top-up "
-                                    f"(${amount:.2f}) is less than the package total "
-                                    f"(${resolved.total_price:.2f})."
-                                ),
-                            )
 
         if clean_ref and self.tenant is not None:
             external_id = build_manual_external_id(self.tenant.id, clean_ref)
