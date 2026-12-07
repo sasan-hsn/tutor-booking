@@ -56,7 +56,18 @@
                 aria-expanded="false"
                 aria-controls="eligibleStudentsChecklist">
             <div class="eligible-students-checklist d-none" id="eligibleStudentsChecklist" role="listbox" aria-multiselectable="true">
-                {{ form.eligible_students }}
+                <ul class="eligible-students-list" id="{{ form.eligible_students.id_for_label }}">
+                    {% for choice in form.eligible_students %}
+                    <li class="eligible-student-option">
+                        <label class="eligible-student-label" for="{{ choice.id_for_label }}">
+                            {{ choice.tag }}
+                            <span class="eligible-student-text">{{ choice.choice_label }}</span>
+                        </label>
+                    </li>
+                    {% empty %}
+                    <li class="small text-muted text-center py-2">No active students available.</li>
+                    {% endfor %}
+                </ul>
                 <div class="small text-muted text-center py-2 d-none" id="eligibleStudentsEmptyNote">No matching students found.</div>
             </div>
         </div>

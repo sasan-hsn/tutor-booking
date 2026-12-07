@@ -650,3 +650,42 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
         ajax_payload = ajax_res.json()
         self.assertTrue(ajax_payload["success"])
         self.assertNotIn("manual_topup_offer_data", ajax_payload)
+
+    def test_eligible_students_picker_excludes_admin_and_uses_list_markup(self):
+        from packages.forms import CustomPackageOfferForm
+        from payments.forms import ManualTopUpForm
+
+        admin_student = User.objects.create_user(
+            username="admin_hidden",
+            email="admin-hidden@example.com",
+            password="pw",
+            role=User.Role.STUDENT,
+            is_staff=True,
+            is_superuser=True,
+        )
+        form = CustomPackageOfferForm(tenant=self.tenant, teacher=self.teacher_user)
+        eligible_ids = list(
+            form.fields["eligible_students"].queryset.values_list("id", flat=True)
+        )
+        self.assertIn(self.student_user.id, eligible_ids)
+        self.assertNotIn(admin_student.id, eligible_ids)
+
+        topup_form = ManualTopUpForm(tenant=self.tenant)
+        self.assertNotIn(
+            admin_student.id,
+            list(topup_form.fields["student"].queryset.values_list("id", flat=True)),
+        )
+
+        res = self.teacher_client.get(reverse("packages:teacher_packages"))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode()
+        self.assertIn('<ul class="eligible-students-list"', html)
+        self.assertIn(
+            'class="form-check-input eligible-student-checkbox"',
+            html,
+        )
+        self.assertNotIn(
+            '<div id="id_eligible_students" class="form-check-input',
+            html,
+        )
+        self.assertNotIn("@admin_hidden", html)

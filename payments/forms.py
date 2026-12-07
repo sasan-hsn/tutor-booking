@@ -118,6 +118,8 @@ class ManualTopUpForm(forms.Form):
         self.fields["student"].queryset = User.objects.filter(
             role=User.Role.STUDENT,
             is_active=True,
+            is_staff=False,
+            is_superuser=False,
         ).order_by("first_name", "last_name", "username")
         self.fields["amount"].widget.attrs["min"] = f"{self._min_topup_amount():.2f}"
 
@@ -421,6 +423,8 @@ def _active_students_queryset():
     return User.objects.filter(
         role=User.Role.STUDENT,
         is_active=True,
+        is_staff=False,
+        is_superuser=False,
     ).order_by("first_name", "last_name", "username")
 
 

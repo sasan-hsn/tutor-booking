@@ -73,14 +73,27 @@ class StudentEligibleMultipleChoiceField(forms.ModelMultipleChoiceField):
         return base
 
 
+class StudentCheckboxSelectMultiple(forms.CheckboxSelectMultiple):
+    """Apply Bootstrap checkbox styling only to inputs, never the outer container."""
+
+    def create_option(
+        self, name, value, label, selected, index, subindex=None, attrs=None
+    ):
+        option = super().create_option(
+            name, value, label, selected, index, subindex=subindex, attrs=attrs
+        )
+        option["attrs"]["class"] = "form-check-input eligible-student-checkbox"
+        return option
+
+
 class CustomPackageOfferForm(forms.ModelForm):
     """Teacher form for creating or updating CUSTOM PUBLIC/PRIVATE PackageOffers."""
 
     eligible_students = StudentEligibleMultipleChoiceField(
         queryset=User.objects.none(),
         required=False,
-        widget=forms.CheckboxSelectMultiple(
-            attrs={"class": "form-check-input eligible-student-checkbox"}
+        widget=StudentCheckboxSelectMultiple(
+            attrs={"class": "eligible-students-widget"}
         ),
         help_text="Required when Visibility is Private.",
     )
@@ -150,6 +163,8 @@ class CustomPackageOfferForm(forms.ModelForm):
         self.fields["eligible_students"].queryset = User.objects.filter(
             role=User.Role.STUDENT,
             is_active=True,
+            is_staff=False,
+            is_superuser=False,
         ).order_by("first_name", "last_name", "username")
 
     def clean(self):

@@ -113,6 +113,7 @@
             const rows = [];
             for (let i = 0; i < checkboxes.length; i++) {
                 const cb = checkboxes[i];
+                if (cb.tagName && cb.tagName.toUpperCase() !== 'INPUT') continue;
                 const row = typeof cb.closest === 'function' ? cb.closest('li') : null;
                 const label = typeof cb.closest === 'function' ? cb.closest('label') : null;
                 rows.push({
