@@ -896,6 +896,73 @@ function initBookingModal() {
     const bookSlotUrl = dayPicker.dataset.bookSlotUrl;
     const defaultTopupUrl = dayPicker.dataset.topupUrl || '/wallet/?topup=1';
 
+    try {
+        if (window.sessionStorage && typeof window.sessionStorage.removeItem === 'function') {
+            window.sessionStorage.removeItem('tutor:returnToBooking');
+        }
+    } catch (_) {
+        // Ignore storage errors
+    }
+
+    function persistBookingReturnContext() {
+        try {
+            if (!window.sessionStorage || typeof window.sessionStorage.setItem !== 'function') return;
+            const activeOption =
+                (confirmBtn && confirmBtn.dataset.lessonOption)
+                || (dayPicker && dayPicker.dataset.selectedLessonOption)
+                || '';
+            const weekStart = (dayPicker && dayPicker.dataset.currentWeekStart) || '';
+            const nextPath = (dayPicker && dayPicker.dataset.studentBookingUrl) || '/dashboard/student/booking/';
+            const sourcesData = getParsedBookingSourcesData();
+            const coverage = sourcesData
+                ? getWalletCoverageForOption(sourcesData, activeOption)
+                : { price: '' };
+            window.sessionStorage.setItem(
+                'tutor:returnToBooking',
+                JSON.stringify({
+                    next: nextPath,
+                    lesson_option: activeOption,
+                    week_start: weekStart,
+                    required_amount: coverage.price || '',
+                })
+            );
+        } catch (_) {
+            // Ignore storage errors
+        }
+    }
+
+    const addFundsBtnEl = document.getElementById('modalAddFundsBtn');
+    if (addFundsBtnEl) {
+        addFundsBtnEl.addEventListener('click', persistBookingReturnContext);
+    }
+    if (modalTopupLink) {
+        modalTopupLink.addEventListener('click', persistBookingReturnContext);
+    }
+
+    document.addEventListener('tutor:wallet:updated', (event) => {
+        const detail = event && event.detail ? event.detail : null;
+        if (!detail || detail.available_balance === undefined) return;
+        const scriptEl = document.getElementById('bookingPaymentSourcesData');
+        if (!scriptEl || !scriptEl.textContent) return;
+        let sourcesData = null;
+        try {
+            sourcesData = JSON.parse(scriptEl.textContent);
+        } catch (_) {
+            return;
+        }
+        const availNum = Number.parseFloat(detail.available_balance);
+        if (Number.isNaN(availNum)) return;
+        sourcesData.wallet_available_balance = availNum.toFixed(2);
+        const priceTrial = Number.parseFloat(sourcesData.price_trial || '0');
+        const price25 = Number.parseFloat(sourcesData.price_25 || '0');
+        const price50 = Number.parseFloat(sourcesData.price_50 || '0');
+        sourcesData.wallet_covers_trial = !Number.isNaN(priceTrial) && availNum >= priceTrial;
+        sourcesData.wallet_covers_25 = !Number.isNaN(price25) && availNum >= price25;
+        sourcesData.wallet_covers_50 = !Number.isNaN(price50) && availNum >= price50;
+        scriptEl.textContent = JSON.stringify(sourcesData);
+        updateModalFundingDisplay();
+    });
+
     function resetVerificationAlert() {
         if (verificationAlert) {
             verificationAlert.classList.add('d-none');

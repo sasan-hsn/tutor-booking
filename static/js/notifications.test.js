@@ -1211,4 +1211,61 @@ describe('Notifications Client Module', () => {
             global.document.getElementById = origGetById;
         }
     });
+
+    test('WebSocket package_activated toast is suppressed when checkout modal dispatches tutor:suppress-notification-toast', () => {
+        const pkgBalEl = global.document.createElement('div');
+        pkgBalEl.id = 'walletPackageBalanceValue';
+        const navAmt = global.document.createElement('span');
+        navAmt.id = 'navbarWalletAmount';
+        const origGetById = global.document.getElementById;
+        global.document.getElementById = (id) => {
+            if (id === 'walletPackageBalanceValue') return pkgBalEl;
+            if (id === 'navbarWalletAmount') return navAmt;
+            return origGetById.call(global.document, id);
+        };
+
+        try {
+            const client = notifications.initNotifications({
+                autoConnectWs: true,
+                WebSocketClass: MockWebSocket,
+            });
+            const ws = MockWebSocket.instances[0];
+            ws.simulateOpen();
+
+            global.document.dispatchEvent(new CustomEvent('tutor:suppress-notification-toast', {
+                detail: { eventType: 'package_activated', durationMs: 8000 },
+            }));
+
+            ws.simulateMessage({
+                type: 'wallet_balance_updated',
+                wallet_id: 1,
+                entry_id: 22,
+                entry_type: 'PACKAGE_LOCK',
+                amount: '95.00',
+                currency: 'USD',
+                available_balance: '5.00',
+                reserved_balance: '0.00',
+                package_balance: '95.00',
+                settled_balance: '100.00',
+            });
+            ws.simulateMessage({
+                type: 'notification_message',
+                id: 902,
+                event_type: 'package_activated',
+                level: 'success',
+                title: 'Package Activated',
+                message: 'Your 5-Lesson Pack is active.',
+                action_url: '/dashboard/student/booking/',
+                unread_count: 1,
+            });
+
+            assert.strictEqual(navAmt.textContent, '$5.00');
+            assert.strictEqual(pkgBalEl.textContent, '$95.00');
+            assert.strictEqual(badgeCount.textContent, '1');
+            assert.strictEqual(toastContainer.children.length, 0);
+            client.disconnect();
+        } finally {
+            global.document.getElementById = origGetById;
+        }
+    });
 });

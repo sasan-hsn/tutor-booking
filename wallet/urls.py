@@ -14,6 +14,11 @@ urlpatterns = [
         name="student_topup_initiate",
     ),
     path(
+        "orders/<int:order_id>/instructions/",
+        payment_views.student_order_instructions,
+        name="student_order_instructions",
+    ),
+    path(
         "topup/<int:order_id>/claim/",
         payment_views.student_topup_claim,
         name="student_topup_claim",
