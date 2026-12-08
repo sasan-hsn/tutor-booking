@@ -1,44 +1,179 @@
 {% extends "base.html" %}
 {% load static %}
+{% load avatar_tags %}
 
 {% block content %}
 <div class="d-flex flex-column min-vh-100">
 
     <!-- Sticky Navbar -->
-    <nav class="navbar navbar-expand-md navbar-custom sticky-top py-3">
+    {% with nav_teacher=teacher|default:default_teacher %}
+    <nav class="navbar navbar-expand-lg navbar-custom sticky-top py-3">
         <div class="container max-w-5xl px-4 d-flex align-items-center justify-content-between">
+            <!-- Zone 1: Brand -->
             <a class="navbar-brand m-0" href="{% url 'portfolio:landing_page' %}">
-                {% if teacher %}
-                    English with {{ teacher.display_name }}
-                {% elif default_teacher %}
-                    English with {{ default_teacher.display_name }}
+                {% if nav_teacher %}
+                    English with {{ nav_teacher.display_name }}
                 {% else %}
                     Tutor Booking
                 {% endif %}
             </a>
 
-            <div class="d-flex align-items-center gap-4">
-                <a class="nav-link-custom d-none d-md-inline" href="{% url 'portfolio:landing_page' %}#about">About</a>
-                <a class="nav-link-custom d-none d-md-inline"
-                    href="{% url 'portfolio:landing_page' %}#testimonials">Testimonials</a>
-                <a class="nav-link-custom d-none d-md-inline"
-                    href="{% url 'portfolio:landing_page' %}#contact">Contact</a>
+            <!-- Zone 2: Center Section Anchors (Desktop >= 992px) -->
+            <div class="d-none d-lg-flex align-items-center gap-4">
+                <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#about">About</a>
+                <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#how-it-works">How it Works</a>
+                <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#rates">Lesson Rates</a>
+                {% if reviews %}
+                <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#testimonials">Testimonials</a>
+                {% endif %}
+                <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#contact">Contact</a>
+            </div>
 
-                <div class="d-flex align-items-center gap-3 ms-md-3">
-                    {% if user.is_authenticated %}
+            <!-- Zone 3: Right Role Controls (Desktop >= 992px) -->
+            <div class="d-none d-lg-flex align-items-center gap-4">
+                {% if user.is_authenticated %}
+                    {% if user.teacher_profile %}
+                    <a href="{% url 'booking:teacher_dashboard' %}" class="btn-signup fw-bold text-decoration-none">Dashboard</a>
+                    <div class="dropdown">
+                        <button class="btn dropdown-toggle d-flex align-items-center gap-2 border-0 py-1 px-0" type="button"
+                            id="landingTeacherMenuBtn" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Account menu">
+                            {% user_avatar user 32 %}
+                        </button>
+                        <ul class="dropdown-menu dropdown-menu-end mt-2 shadow-sm" aria-labelledby="landingTeacherMenuBtn">
+                            <li><a class="dropdown-item" href="{% url 'booking:teacher_calendar' %}">Calendar</a></li>
+                            <li><a class="dropdown-item" href="{% url 'booking:student_management' %}">Students</a></li>
+                            <li><a class="dropdown-item" href="{% url 'portfolio:teacher_settings_account' %}">Settings</a></li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li>
+                                <form method="post" action="{% url 'accounts:logout' %}" class="px-3 py-1">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn-logout-link">Log out</button>
+                                </form>
+                            </li>
+                        </ul>
+                    </div>
+                    {% elif user.student_profile %}
                     {% include "partials/_navbar_wallet_badge.html" %}
+                    <a href="{% url 'booking:student_dashboard' %}" class="nav-link-custom fw-medium">Dashboard</a>
+                    <div class="dropdown">
+                        <button class="btn dropdown-toggle d-flex align-items-center gap-2 border-0 py-1 px-0" type="button"
+                            id="landingStudentMenuBtn" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Account menu">
+                            {% user_avatar user 32 %}
+                        </button>
+                        <ul class="dropdown-menu dropdown-menu-end mt-2 shadow-sm" aria-labelledby="landingStudentMenuBtn">
+                            <li><a class="dropdown-item" href="{% url 'booking:student_dashboard' %}">Dashboard</a></li>
+                            <li><a class="dropdown-item" href="{% url 'booking:student_booking' %}">Book a Lesson</a></li>
+                            <li><a class="dropdown-item" href="{% url 'packages:student_packages' %}">My Packages</a></li>
+                            <li><a class="dropdown-item" href="{% url 'wallet:student_wallet' %}">Wallet</a></li>
+                            <li><a class="dropdown-item" href="{% url 'chat:inbox' %}">Messages</a></li>
+                            <li><a class="dropdown-item" href="{% url 'accounts:profile_settings' %}">Settings</a></li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li>
+                                <form method="post" action="{% url 'accounts:logout' %}" class="px-3 py-1">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn-logout-link">Log out</button>
+                                </form>
+                            </li>
+                        </ul>
+                    </div>
+                    {% else %}
                     <form method="post" action="{% url 'accounts:logout' %}">
                         {% csrf_token %}
                         <button type="submit" class="btn-login fw-bold">Log out</button>
                     </form>
-                    {% else %}
+                    {% endif %}
+                {% else %}
                     <a href="{% url 'accounts:login' %}" class="nav-link-custom">Log in</a>
                     <a href="{% url 'accounts:student_signup' %}" class="btn-signup fw-bold">Sign up</a>
-                    {% endif %}
-                </div>
+                {% endif %}
             </div>
+
+            <!-- Mobile Hamburger Trigger (< 992px) -->
+            <button class="navbar-toggler border-0 p-2 d-lg-none" type="button"
+                data-bs-toggle="offcanvas" data-bs-target="#landingNavOffcanvas"
+                aria-controls="landingNavOffcanvas" aria-label="Open navigation menu">
+                <i class="bi bi-list fs-3"></i>
+            </button>
         </div>
     </nav>
+
+    <!-- Mobile Offcanvas Drawer (< 992px) -->
+    <div class="offcanvas offcanvas-end d-lg-none" tabindex="-1" id="landingNavOffcanvas" aria-labelledby="landingNavOffcanvasLabel">
+        <div class="offcanvas-header border-bottom">
+            <h5 class="offcanvas-title font-serif fw-semibold" id="landingNavOffcanvasLabel">
+                {% if nav_teacher %}
+                    English with {{ nav_teacher.display_name }}
+                {% else %}
+                    Tutor Booking
+                {% endif %}
+            </h5>
+            <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+        </div>
+        <div class="offcanvas-body d-flex flex-column gap-3">
+            <nav class="d-flex flex-column gap-2" aria-label="Mobile navigation">
+                <a class="nav-link-custom py-2" href="{% url 'portfolio:landing_page' %}#about">About</a>
+                <a class="nav-link-custom py-2" href="{% url 'portfolio:landing_page' %}#how-it-works">How it Works</a>
+                <a class="nav-link-custom py-2" href="{% url 'portfolio:landing_page' %}#rates">Lesson Rates</a>
+                {% if reviews %}
+                <a class="nav-link-custom py-2" href="{% url 'portfolio:landing_page' %}#testimonials">Testimonials</a>
+                {% endif %}
+                <a class="nav-link-custom py-2" href="{% url 'portfolio:landing_page' %}#contact">Contact</a>
+            </nav>
+
+            <hr class="my-1">
+
+            <div class="d-flex flex-column gap-2">
+                {% if user.is_authenticated %}
+                    {% if user.teacher_profile %}
+                    <a href="{% url 'booking:teacher_dashboard' %}" class="btn-signup fw-bold text-center text-decoration-none">Dashboard</a>
+                    <a href="{% url 'booking:teacher_calendar' %}" class="nav-link-custom py-2">Calendar</a>
+                    <a href="{% url 'booking:student_management' %}" class="nav-link-custom py-2">Students</a>
+                    <a href="{% url 'portfolio:teacher_settings_account' %}" class="nav-link-custom py-2">Settings</a>
+                    <form method="post" action="{% url 'accounts:logout' %}" class="mt-2">
+                        {% csrf_token %}
+                        <button type="submit" class="btn-login fw-bold w-100">Log out</button>
+                    </form>
+                    {% elif user.student_profile %}
+                    {% if student_wallet_summary %}
+                    <div class="d-flex align-items-center gap-2 py-1">
+                        <a href="{% url 'wallet:student_wallet' %}"
+                            class="navbar-wallet-badge badge rounded-pill text-decoration-none d-inline-flex align-items-center gap-1 tabular-nums"
+                            aria-label="Wallet balance ${{ student_wallet_summary.available_balance|floatformat:2 }}">
+                            <i class="bi bi-wallet2" aria-hidden="true"></i>
+                            <span>${{ student_wallet_summary.available_balance|floatformat:2 }}</span>
+                        </a>
+                        <a href="{% url 'wallet:student_wallet' %}?topup=1"
+                            class="navbar-wallet-topup-btn badge rounded-pill text-decoration-none d-inline-flex align-items-center justify-content-center"
+                            title="Add funds"
+                            aria-label="Add funds to wallet">
+                            <i class="bi bi-plus-lg" aria-hidden="true"></i>
+                        </a>
+                    </div>
+                    {% endif %}
+                    <a href="{% url 'booking:student_dashboard' %}" class="btn-signup fw-bold text-center text-decoration-none">Dashboard</a>
+                    <a href="{% url 'booking:student_booking' %}" class="nav-link-custom py-2">Book a Lesson</a>
+                    <a href="{% url 'packages:student_packages' %}" class="nav-link-custom py-2">My Packages</a>
+                    <a href="{% url 'wallet:student_wallet' %}" class="nav-link-custom py-2">Wallet</a>
+                    <a href="{% url 'chat:inbox' %}" class="nav-link-custom py-2">Messages</a>
+                    <a href="{% url 'accounts:profile_settings' %}" class="nav-link-custom py-2">Settings</a>
+                    <form method="post" action="{% url 'accounts:logout' %}" class="mt-2">
+                        {% csrf_token %}
+                        <button type="submit" class="btn-login fw-bold w-100">Log out</button>
+                    </form>
+                    {% else %}
+                    <form method="post" action="{% url 'accounts:logout' %}" class="mt-2">
+                        {% csrf_token %}
+                        <button type="submit" class="btn-login fw-bold w-100">Log out</button>
+                    </form>
+                    {% endif %}
+                {% else %}
+                    <a href="{% url 'accounts:login' %}" class="btn-login fw-bold text-center text-decoration-none">Log in</a>
+                    <a href="{% url 'accounts:student_signup' %}" class="btn-signup fw-bold text-center text-decoration-none">Sign up</a>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    {% endwith %}
 
     <!-- Main Content -->
     <main class="flex-grow-1">
@@ -47,40 +182,46 @@
     </main>
 
     <!-- Footer -->
+    {% with footer_teacher=teacher|default:default_teacher %}
     <footer class="site-footer border-top py-5 mt-auto" id="contact" style="border-color: var(--border-color) !important;">
         <div class="container max-w-5xl px-4">
             <div class="d-flex flex-column flex-md-row align-items-center justify-content-between gap-4 mb-4">
                 <div class="text-center text-md-start">
                     <span class="font-serif fw-semibold d-block">
-                        {% if teacher %}
-                            English with {{ teacher.display_name }}
-                        {% elif default_teacher %}
-                            English with {{ default_teacher.display_name }}
+                        {% if footer_teacher %}
+                            English with {{ footer_teacher.display_name }}
                         {% else %}
                             Tutor Booking
                         {% endif %}
                     </span>
                 </div>
 
-                {% if teacher %}
+                <nav class="d-flex flex-wrap align-items-center justify-content-center gap-3 gap-md-4" aria-label="Footer navigation">
+                    <a href="{% url 'portfolio:landing_page' %}#about" class="nav-link-custom small">About</a>
+                    <a href="{% url 'portfolio:landing_page' %}#how-it-works" class="nav-link-custom small">How it Works</a>
+                    <a href="{% url 'portfolio:landing_page' %}#rates" class="nav-link-custom small">Lesson Rates</a>
+                    <a href="{% url 'portfolio:landing_page' %}#contact" class="nav-link-custom small">Contact</a>
+                </nav>
+
+                {% if footer_teacher %}
                 <div class="d-flex align-items-center gap-3">
-                    {% if teacher.contact_email %}
-                    <a href="mailto:{{ teacher.contact_email }}" class="footer-social-icon" aria-label="Email">
+                    {% if footer_teacher.contact_email %}
+                    <a href="mailto:{{ footer_teacher.contact_email }}" class="footer-social-icon" aria-label="Email">
                         <i class="bi bi-envelope-fill"></i>
                     </a>
                     {% endif %}
-                    {% if teacher.whatsapp_number %}
+                    {% if whatsapp_link %}
                     <a href="{{ whatsapp_link }}" target="_blank" rel="noopener" class="footer-social-icon" aria-label="WhatsApp">
                         <i class="bi bi-whatsapp"></i>
                     </a>
                     {% endif %}
-                    {% if teacher.telegram_username %}
-                    <a href="https://t.me/{{ teacher.telegram_username }}" target="_blank" rel="noopener" class="footer-social-icon" aria-label="Telegram">
+                    {% if footer_teacher.telegram_username %}
+                    <a href="https://t.me/{{ footer_teacher.telegram_username }}" target="_blank" rel="noopener" class="footer-social-icon" aria-label="Telegram">
                         <i class="bi bi-telegram"></i>
                     </a>
                     {% endif %}
-                    {% if teacher.instagram_username %}
-                    <a href="https://instagram.com/{{ teacher.instagram_username }}" target="_blank" rel="noopener" class="footer-social-icon" aria-label="Instagram">
+                    {% if footer_teacher.instagram_username %}
+                    <a href="https://instagram.com/{{ footer_teacher.instagram_username }}" target="_blank" rel="noopener" class="footer-social-icon" aria-label="Instagram">
                         <i class="bi bi-instagram"></i>
                     </a>
                     {% endif %}
@@ -91,10 +232,8 @@
             <!-- Copyright -->
             <div class="text-center pt-4 border-top" style="border-color: var(--border-color) !important;">
                 <span class="text-xs text-muted" style="font-size: 0.75rem;">
-                    © {% now "Y" %} {% if teacher %}
-                        English with {{ teacher.display_name }}
-                    {% elif default_teacher %}
-                        English with {{ default_teacher.display_name }}
+                    © {% now "Y" %} {% if footer_teacher %}
+                        English with {{ footer_teacher.display_name }}
                     {% else %}
                         Tutor Booking
                     {% endif %} · All rights reserved
@@ -102,6 +241,7 @@
             </div>
         </div>
     </footer>
+    {% endwith %}
 </div>
 {% if user.is_authenticated %}
 <div class="toast-container position-fixed bottom-0 end-0 p-3 notification-toast-container" style="z-index: 1090;" id="notificationToastContainer" aria-live="polite" aria-atomic="true"></div>

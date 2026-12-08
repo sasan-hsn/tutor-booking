@@ -5,7 +5,8 @@
 {% block page_content %}
 <div class="container max-w-5xl px-4 py-5">
     <div class="glass-card p-4 mx-auto" style="max-width: 420px;">
-        <h1 class="mb-4">Teacher Sign Up</h1>
+        <h1 class="h3 mb-2">Teacher Sign Up</h1>
+        <p class="text-muted small mb-4">Create your teacher account to set up your profile and schedule.</p>
         <form method="post" id="signupForm">
             {% csrf_token %}
             <input type="hidden" name="next" value="{{ next|default:'' }}">
@@ -14,8 +15,12 @@
             <div class="mb-3">
                 <label for="{{ field.id_for_label }}" class="form-label">{{ field.label }}</label>
                 {{ field }}
-                {% if field.name == 'password1' %}
-                <small class="text-muted d-block mt-1">At least 8 characters, not entirely numeric.</small>
+                {% if field.name == 'username' %}
+                <small class="text-muted d-block mt-1">Letters, numbers, and @/./+/-/_ only — no spaces.</small>
+                {% elif field.name == 'password1' %}
+                <small class="text-muted d-block mt-1">At least 8 characters, not entirely numeric or too common.</small>
+                {% elif field.name == 'timezone' %}
+                <small class="text-muted d-block mt-1">Used to show lesson times in your local clock.</small>
                 {% endif %}
                 {% if field.errors %}
                 <div class="text-danger small mt-1">{{ field.errors }}</div>
