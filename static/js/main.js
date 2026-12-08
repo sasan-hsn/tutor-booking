@@ -88,6 +88,31 @@ function initPasswordToggles() {
     });
 }
 
+function initYouTubeFacades() {
+    const facadeButtons = document.querySelectorAll('.video-facade-btn[data-youtube-id]');
+    if (!facadeButtons || facadeButtons.length === 0) return;
+
+    facadeButtons.forEach((btn) => {
+        if (btn.dataset && btn.dataset.facadeInit === 'true') return;
+        if (btn.dataset) {
+            btn.dataset.facadeInit = 'true';
+        }
+
+        btn.addEventListener('click', () => {
+            const videoId = btn.dataset && btn.dataset.youtubeId;
+            if (!videoId) return;
+
+            const iframe = document.createElement('iframe');
+            iframe.setAttribute('src', `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0`);
+            iframe.setAttribute('title', btn.getAttribute('aria-label') || 'Intro video');
+            iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+            iframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture');
+            iframe.setAttribute('allowfullscreen', '');
+            btn.replaceWith(iframe);
+        });
+    });
+}
+
 /* --------------------------------------------------------------------------
    3. UI Components (Horizontal Scroll & Carousels)
    -------------------------------------------------------------------------- */
@@ -259,12 +284,37 @@ function initLessonCardsScroll() {
         });
 
         updateArrows();
+        initTestimonialDots(scrollEl);
     });
 
     scrollToTargetLessonCard();
     if (typeof window !== 'undefined') {
         window.addEventListener('hashchange', scrollToTargetLessonCard);
     }
+}
+
+function initTestimonialDots(scrollEl) {
+    if (!scrollEl || scrollEl.id !== 'testimonialCardsScroll') return;
+    const dotsContainer = document.getElementById('testimonialDots');
+    const cards = scrollEl.querySelectorAll('.testimonial-card');
+    if (!dotsContainer || cards.length <= 1) return;
+
+    dotsContainer.innerHTML = '';
+    const dots = Array.from(cards).map((_, idx) => {
+        const dot = document.createElement('span');
+        dot.className = idx === 0 ? 'testimonial-dot is-active' : 'testimonial-dot';
+        dotsContainer.appendChild(dot);
+        return dot;
+    });
+
+    scrollEl.addEventListener('scroll', () => {
+        const firstWidth = cards[0].offsetWidth || 1;
+        const activeIdx = Math.min(
+            dots.length - 1,
+            Math.max(0, Math.round(scrollEl.scrollLeft / firstWidth))
+        );
+        dots.forEach((d, idx) => d.classList.toggle('is-active', idx === activeIdx));
+    }, { passive: true });
 }
 
 function scrollToTargetLessonCard() {
@@ -2482,6 +2532,7 @@ if (typeof document !== 'undefined') {
     document.addEventListener('DOMContentLoaded', () => {
         initSignupTimezoneDetection();
         initPasswordToggles();
+        initYouTubeFacades();
         initLessonCardsScroll();
         initWeekNav();
         initTermsAcceptanceModal();
@@ -2518,5 +2569,6 @@ if (typeof module !== 'undefined' && module.exports) {
         getSelectedBookingFundingInfo,
         initPasswordToggles,
         initSignupTimezoneDetection,
+        initYouTubeFacades,
     };
 }

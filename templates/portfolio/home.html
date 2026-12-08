@@ -30,19 +30,24 @@
                 </p>
 
                 <!-- CTA -->
-                <div>
+                <div class="d-flex flex-wrap align-items-center justify-content-center justify-content-md-start gap-3">
                     {% if user.is_authenticated and user.role == 'teacher' %}
                     <a href="{% url 'booking:teacher_dashboard' %}" class="btn-accent shadow-sm">
                         Go to Dashboard <span class="btn-arrow">&rarr;</span>
                     </a>
                     {% elif user.is_authenticated %}
                     <a href="{% url 'booking:student_booking' %}" class="btn-accent shadow-sm">
-                        Book Now <span class="btn-arrow">&rarr;</span>
+                        Book a Lesson <span class="btn-arrow">&rarr;</span>
                     </a>
                     {% else %}
                     <a href="{% url 'accounts:login' %}?next={% url 'booking:student_booking' %}"
                         class="btn-accent shadow-sm">
-                        Book Now <span class="btn-arrow">&rarr;</span>
+                        Book a Lesson <span class="btn-arrow">&rarr;</span>
+                    </a>
+                    {% endif %}
+                    {% if not user.is_authenticated or user.role != 'teacher' %}
+                    <a href="#rates" class="btn-hero-secondary">
+                        View Lesson Rates
                     </a>
                     {% endif %}
                 </div>
@@ -71,17 +76,33 @@
             <!-- About text -->
             <div class="col-md-6">
                 <h2 class="section-title">About Me</h2>
-                <p>{{ teacher.bio }}</p>
+                <p class="landing-prose">{{ teacher.bio }}</p>
             </div>
 
             <!-- Intro video -->
             <div class="col-md-6">
                 {% if teacher.intro_video_url %}
                 <div class="video-wrapper">
+                    {% if intro_youtube_id %}
+                    <button type="button"
+                        class="video-facade-btn"
+                        data-youtube-id="{{ intro_youtube_id }}"
+                        aria-label="Play intro video from {{ teacher.display_name }}">
+                        <img src="https://i.ytimg.com/vi/{{ intro_youtube_id }}/maxresdefault.jpg"
+                            alt="{{ teacher.display_name }} intro video thumbnail"
+                            class="video-facade-thumb"
+                            loading="lazy"
+                            onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='https://i.ytimg.com/vi/{{ intro_youtube_id }}/hqdefault.jpg';}">
+                        <span class="video-facade-play" aria-hidden="true">
+                            <i class="bi bi-play-fill"></i>
+                        </span>
+                    </button>
+                    {% else %}
                     <iframe src="{{ teacher.intro_video_url }}" title="Intro video"
                         referrerpolicy="strict-origin-when-cross-origin"
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                         allowfullscreen></iframe>
+                    {% endif %}
                 </div>
                 {% endif %}
             </div>
@@ -102,7 +123,7 @@
             <div class="col-md-8">
                 <h2 class="section-title">Teaching Philosophy</h2>
                 {% if teacher.teaching_philosophy %}
-                <p class="lead">{{ teacher.teaching_philosophy }}</p>
+                <p class="lead landing-prose">{{ teacher.teaching_philosophy }}</p>
                 {% endif %}
             </div>
 
@@ -151,23 +172,63 @@
 </section>
 
 
+<!-- 3b. How It Works Section -->
+<section id="how-it-works" class="section-padding border-top bg-white">
+    <div class="container max-w-5xl px-4">
+        <div class="d-flex flex-column flex-md-row align-items-md-end justify-content-between gap-2 mb-4">
+            <div>
+                <h2 class="section-title mb-1">How It Works</h2>
+                <p class="text-muted mb-0">Start learning in three simple steps.</p>
+            </div>
+            <a href="#rates" class="nav-link-custom fw-semibold text-decoration-none">
+                See lesson rates <span aria-hidden="true">&rarr;</span>
+            </a>
+        </div>
+
+        <div class="row g-4">
+            <div class="col-md-4">
+                <div class="how-it-works-step h-100 p-4 rounded-4 border">
+                    <span class="how-it-works-number mb-3">1</span>
+                    <h5 class="fw-bold mb-2">1. Book Your Lesson</h5>
+                    <p class="text-muted small mb-0">Pick a 25-minute or 50-minute slot that fits your timezone and schedule.</p>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="how-it-works-step h-100 p-4 rounded-4 border">
+                    <span class="how-it-works-number mb-3">2</span>
+                    <h5 class="fw-bold mb-2">2. Add Funds or Pick a Package</h5>
+                    <p class="text-muted small mb-0">Top up your balance or choose a multi-lesson package—your credits stay ready whenever you book.</p>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="how-it-works-step h-100 p-4 rounded-4 border">
+                    <span class="how-it-works-number mb-3">3</span>
+                    <h5 class="fw-bold mb-2">3. Learn 1-on-1 Live</h5>
+                    <p class="text-muted small mb-0">Join your live video session directly from your dashboard when it’s time.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+
 <!-- 4. Testimonials Section -->
+{% if reviews %}
 <section id="testimonials" class="section-padding border-top">
     <div class="container max-w-5xl px-4">
         <h2 class="section-title">What Students Say</h2>
 
-        {% if reviews %}
         <div class="lesson-cards-wrapper">
             <button type="button" class="scroll-arrow scroll-arrow-left" aria-label="Scroll left">
                 <i class="bi bi-chevron-left"></i>
             </button>
             <div class="lesson-cards-scroll" id="testimonialCardsScroll">
                 {% for review in reviews %}
-                <div class="glass-card testimonial-card p-4">
+                <div class="glass-card testimonial-card d-flex flex-column p-4">
                     <div class="d-flex align-items-center justify-content-between mb-3">
                         <div class="d-flex align-items-center gap-2">
                             {% user_avatar review.student 40 %}
-                            <p class="mb-0 fw-bold">{{ review.student.get_full_name|default:review.student.username }}</p>
+                            <p class="mb-0 fw-bold text-capitalize">{{ review.student.get_full_name|default:review.student.username }}</p>
                         </div>
                         <div>
                             {% for filled in review.star_range %}
@@ -179,7 +240,7 @@
                             {% endfor %}
                         </div>
                     </div>
-                    <p class="mb-0">{{ review.comment }}</p>
+                    <p class="mb-0 flex-grow-1">{{ review.comment }}</p>
                 </div>
                 {% endfor %}
             </div>
@@ -187,11 +248,12 @@
                 <i class="bi bi-chevron-right"></i>
             </button>
         </div>
-        {% else %}
-        <p class="text-muted">No reviews yet.</p>
+        {% if reviews|length > 1 %}
+        <div class="testimonial-dots d-flex d-md-none justify-content-center gap-2 mt-3" id="testimonialDots" aria-hidden="true"></div>
         {% endif %}
     </div>
 </section>
+{% endif %}
 
 
 <!-- 5. Rates & Pricing Section -->
@@ -299,8 +361,8 @@
                         {% if trial_is_free %}First trial session free{% else %}Trial session{% endif %}
                     </p>
                 </div>
-                <div class="d-flex align-items-center gap-3">
-                    <div class="text-md-end">
+                <div class="d-flex flex-column flex-sm-row align-items-stretch align-items-sm-center gap-3 trial-cta-actions">
+                    <div class="text-center text-sm-start text-md-end">
                         {% if not trial_is_free %}
                         <span class="fs-3 fw-bold text-white tabular-nums">${{ teacher.trial_price|floatformat:2 }}</span>
                         <span class="text-white-50 small d-block">Trial session</span>
@@ -310,26 +372,26 @@
                         {% endif %}
                     </div>
                     {% if user.is_authenticated and user.role == 'teacher' %}
-                    <a href="{% url 'booking:teacher_dashboard' %}" class="btn-accent shadow-sm text-decoration-none">
-                        Go to Dashboard <span class="btn-arrow">&rarr;</span>
-                    </a>
+                    <button type="button" class="btn btn-secondary opacity-75 trial-cta-btn" disabled aria-disabled="true">
+                        Teacher Preview
+                    </button>
                     {% elif trial_is_free or not storefront_checkout_enabled %}
                         {% if user.is_authenticated %}
-                        <a href="{% url 'booking:student_booking' %}?lesson_option=trial" class="btn-accent shadow-sm text-decoration-none">
+                        <a href="{% url 'booking:student_booking' %}?lesson_option=trial" class="btn-accent shadow-sm text-decoration-none trial-cta-btn">
                             Book Free Trial <span class="btn-arrow">&rarr;</span>
                         </a>
                         {% else %}
-                        <a href="{% url 'accounts:login' %}?next={% url 'booking:student_booking' %}%3Flesson_option%3Dtrial" class="btn-accent shadow-sm text-decoration-none">
+                        <a href="{% url 'accounts:login' %}?next={% url 'booking:student_booking' %}%3Flesson_option%3Dtrial" class="btn-accent shadow-sm text-decoration-none trial-cta-btn">
                             Book Free Trial <span class="btn-arrow">&rarr;</span>
                         </a>
                         {% endif %}
                     {% else %}
                         {% if is_student %}
-                        <button type="button" class="btn-accent shadow-sm storefront-checkout-btn" data-checkout-single="trial">
+                        <button type="button" class="btn-accent shadow-sm storefront-checkout-btn trial-cta-btn" data-checkout-single="trial">
                             Book Trial Lesson <span class="btn-arrow">&rarr;</span>
                         </button>
                         {% else %}
-                        <a href="{% url 'accounts:login' %}?next=/?buy_single=trial" class="btn-accent shadow-sm text-decoration-none">
+                        <a href="{% url 'accounts:login' %}?next=/?buy_single=trial" class="btn-accent shadow-sm text-decoration-none trial-cta-btn">
                             Book Trial Lesson <span class="btn-arrow">&rarr;</span>
                         </a>
                         {% endif %}
@@ -370,6 +432,11 @@
             {% include "portfolio/partials/_rates_tab_pane.html" with pane_id="ratesPane50" tab_id="ratesTab50" is_active=True duration_minutes=50 single_description="Standard comprehensive session" single_price=teacher.lesson_price single_option="regular_50" offer_cards=offers_50 %}
             {% include "portfolio/partials/_rates_tab_pane.html" with pane_id="ratesPane25" tab_id="ratesTab25" is_active=False duration_minutes=25 single_description="Focused practice session" single_price=teacher.lesson_price_25 single_option="regular_25" offer_cards=offers_25 %}
         </div>
+
+        <p class="rate-reassurance-note text-center small mt-4 mb-0">
+            <i class="bi bi-shield-check me-1 text-primary-brand" aria-hidden="true"></i>
+            Pay-as-you-go or save with a package. Unused credits remain in your wallet and are protected by our cancellation policy.
+        </p>
     </div>
 </section>
 
