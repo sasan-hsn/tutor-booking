@@ -65,6 +65,12 @@
                     class="sidebar-link {% if request.resolver_match.url_name == 'teacher_finance' %}active{% endif %}">
                     <i class="bi bi-wallet2"></i> Finance
                 </a>
+                <div class="sidebar-nav-footer">
+                    <a href="{% url 'portfolio:teacher_settings_account' %}"
+                        class="sidebar-link {% if request.resolver_match.url_name == 'teacher_settings_account' or request.resolver_match.url_name == 'teacher_settings_portfolio' or request.resolver_match.url_name == 'teacher_settings_booking' %}active{% endif %}">
+                        <i class="bi bi-gear"></i> Settings
+                    </a>
+                </div>
                 {% elif user.student_profile %}
                 <a href="{% url 'booking:student_dashboard' %}"
                     class="sidebar-link {% if request.resolver_match.url_name == 'student_dashboard' %}active{% endif %}">
@@ -90,6 +96,12 @@
                     class="sidebar-link {% if request.resolver_match.url_name == 'student_wallet' %}active{% endif %}">
                     <i class="bi bi-wallet2"></i> Wallet
                 </a>
+                <div class="sidebar-nav-footer">
+                    <a href="{% url 'accounts:profile_settings' %}"
+                        class="sidebar-link {% if request.resolver_match.url_name == 'profile_settings' %}active{% endif %}">
+                        <i class="bi bi-gear"></i> Settings
+                    </a>
+                </div>
                 {% endif %}
             </nav>
         </div>
@@ -114,7 +126,7 @@
                     id="chatInboxBtn" aria-label="Messages">
                     <i class="bi bi-chat-dots fs-5"></i>
                     <span id="chatBadge"
-                        class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger {% if unread_chat_count == 0 %}d-none{% endif %}">
+                        class="topbar-icon-badge badge rounded-pill bg-danger {% if unread_chat_count == 0 %}d-none{% endif %}">
                         <span id="chatBadgeCount">{{ unread_chat_count }}</span>
                         <span class="visually-hidden">unread messages</span>
                     </span>
@@ -127,7 +139,7 @@
                         aria-label="Notifications">
                         <i class="bi bi-bell fs-5"></i>
                         <span id="notificationBadge"
-                            class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger {% if unread_notifications_count == 0 %}d-none{% endif %}">
+                            class="topbar-icon-badge badge rounded-pill bg-danger {% if unread_notifications_count == 0 %}d-none{% endif %}">
                             <span id="notificationBadgeCount">{{ unread_notifications_count }}</span>
                             <span class="visually-hidden">unread notifications</span>
                         </span>
@@ -232,7 +244,7 @@
 </div>
 
 <!-- Real-time notification toast container -->
-<div class="toast-container position-fixed bottom-0 end-0 p-3 notification-toast-container" style="z-index: 1090;" id="notificationToastContainer" aria-live="polite" aria-atomic="true"></div>
+<div class="toast-container position-fixed bottom-0 end-0 p-3 notification-toast-container" id="notificationToastContainer" aria-live="polite" aria-atomic="true"></div>
 {% endblock %}
 
 {% block extra_js %}

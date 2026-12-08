@@ -122,7 +122,7 @@ class DashboardNotificationUITests(RoleTestCase):
         self.assertIn('id="chatBadgeCount"', content)
         # Should be hidden with d-none when 0
         self.assertIn(
-            'class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger d-none"',
+            'class="topbar-icon-badge badge rounded-pill bg-danger d-none"',
             content,
         )
 
@@ -142,6 +142,6 @@ class DashboardNotificationUITests(RoleTestCase):
         self.assertIn('id="chatBadgeCount">1</span>', content)
         # Ensure d-none is NOT in chatBadge when unread > 0
         self.assertIn(
-            'class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger "',
+            'class="topbar-icon-badge badge rounded-pill bg-danger "',
             content,
         )
