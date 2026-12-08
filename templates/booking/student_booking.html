@@ -45,24 +45,31 @@
 {{ booking_sources_data|json_script:"bookingPaymentSourcesData" }}
 
 <div class="booking-week-nav">
-    <button type="button" class="week-nav-arrow" id="weekPrevBtn" data-week-start="{{ prev_week_start|date:'Y-m-d' }}"
-        {% if not can_go_prev %}disabled{% endif %} aria-label="Previous week">
-        <i class="bi bi-chevron-left"></i>
-    </button>
+    <div class="booking-week-nav-side booking-week-nav-left">
+        <button type="button" class="week-reset-pill {% if not is_future_week %}d-none{% endif %}" id="weekResetBtn"
+            data-week-start="{{ today|date:'Y-m-d' }}">
+            <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+            <span>This week</span>
+        </button>
+    </div>
 
-    <span class="week-range-label" id="weekRangeLabel">
-        {{ week_start|date:"M d" }} – {{ week_data.6.day|date:"M d, Y" }}
-    </span>
+    <div class="booking-week-nav-center">
+        <button type="button" class="week-nav-arrow" id="weekPrevBtn" data-week-start="{{ prev_week_start|date:'Y-m-d' }}"
+            {% if not can_go_prev %}disabled{% endif %} aria-label="Previous week">
+            <i class="bi bi-chevron-left"></i>
+        </button>
 
-    <button type="button" class="week-nav-arrow" id="weekNextBtn" data-week-start="{{ next_week_start|date:'Y-m-d' }}"
-        aria-label="Next week">
-        <i class="bi bi-chevron-right"></i>
-    </button>
+        <span class="week-range-label" id="weekRangeLabel">
+            {{ week_start|date:"M d" }} – {{ week_data.6.day|date:"M d, Y" }}
+        </span>
 
-    <button type="button" class="week-reset-pill {% if not is_future_week %}d-none{% endif %}" id="weekResetBtn"
-        data-week-start="{{ today|date:'Y-m-d' }}">
-        This week
-    </button>
+        <button type="button" class="week-nav-arrow" id="weekNextBtn" data-week-start="{{ next_week_start|date:'Y-m-d' }}"
+            aria-label="Next week">
+            <i class="bi bi-chevron-right"></i>
+        </button>
+    </div>
+
+    <div class="booking-week-nav-side booking-week-nav-right" aria-hidden="true"></div>
 </div>
 
 <div class="day-picker" id="dayPicker"
