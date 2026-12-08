@@ -907,7 +907,9 @@ class StudentTopUpHttpViewTests(RoleTestCase):
         instructions_url = reverse(
             "wallet:student_order_instructions", kwargs={"order_id": wallet_order.id}
         )
-        self.assertEqual(instructions_url, f"/wallet/orders/{wallet_order.id}/instructions/")
+        self.assertEqual(
+            instructions_url, f"/wallet/orders/{wallet_order.id}/instructions/"
+        )
 
         # Other student gets 403
         TermsAcceptance.objects.create(
