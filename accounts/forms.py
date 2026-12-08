@@ -28,6 +28,23 @@ class EmailNormalizationAndUniquenessMixin:
         return email
 
 
+def _configure_signup_form_fields(form):
+    """Apply consistent widget classes, labels, and placeholders to signup forms."""
+    form.fields["timezone"].choices = [(tz, tz) for tz in get_timezone_choices()]
+    form.fields["username"].widget.attrs.update(
+        {"placeholder": "e.g. sara_ahmadi — no spaces"}
+    )
+    form.fields["email"].widget.attrs.update({"placeholder": "name@example.com"})
+    form.fields["password1"].widget.attrs.update({"placeholder": "Create a password"})
+    form.fields["password2"].label = "Confirm password"
+    form.fields["password2"].widget.attrs.update(
+        {"placeholder": "Re-enter your password"}
+    )
+    for name, field in form.fields.items():
+        widget_class = "form-select" if name == "timezone" else "form-control"
+        field.widget.attrs.update({"class": widget_class})
+
+
 class StudentSignUpForm(EmailNormalizationAndUniquenessMixin, UserCreationForm):
     email = forms.EmailField(required=True)
     timezone = forms.ChoiceField(choices=[], required=False)
@@ -38,10 +55,7 @@ class StudentSignUpForm(EmailNormalizationAndUniquenessMixin, UserCreationForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["timezone"].choices = [(tz, tz) for tz in get_timezone_choices()]
-        for name, field in self.fields.items():
-            widget_class = "form-select" if name == "timezone" else "form-control"
-            field.widget.attrs.update({"class": widget_class})
+        _configure_signup_form_fields(self)
 
     def save(self, commit=True):
         instance = super().save(commit=False)
@@ -58,6 +72,12 @@ class StyledAuthenticationForm(AuthenticationForm):
     def __init__(self, *args, rate_limited=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.rate_limited = rate_limited
+        self.fields["username"].widget.attrs.update(
+            {"placeholder": "Enter your username"}
+        )
+        self.fields["password"].widget.attrs.update(
+            {"placeholder": "Enter your password"}
+        )
         for field in self.fields.values():
             field.widget.attrs.update({"class": "form-control"})
 
@@ -70,6 +90,7 @@ class StyledAuthenticationForm(AuthenticationForm):
 class StyledPasswordResetForm(PasswordResetForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["email"].widget.attrs.update({"placeholder": "name@example.com"})
         for field in self.fields.values():
             field.widget.attrs.update({"class": "form-control"})
 
@@ -77,6 +98,13 @@ class StyledPasswordResetForm(PasswordResetForm):
 class StyledSetPasswordForm(SetPasswordForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["new_password1"].widget.attrs.update(
+            {"placeholder": "Create a new password"}
+        )
+        self.fields["new_password2"].label = "Confirm password"
+        self.fields["new_password2"].widget.attrs.update(
+            {"placeholder": "Re-enter your new password"}
+        )
         for field in self.fields.values():
             field.widget.attrs.update({"class": "form-control"})
 
@@ -136,10 +164,7 @@ class TeacherSignUpForm(EmailNormalizationAndUniquenessMixin, UserCreationForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["timezone"].choices = [(tz, tz) for tz in get_timezone_choices()]
-        for name, field in self.fields.items():
-            widget_class = "form-select" if name == "timezone" else "form-control"
-            field.widget.attrs.update({"class": widget_class})
+        _configure_signup_form_fields(self)
 
     def save(self, commit=True):
         instance = super().save(commit=False)

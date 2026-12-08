@@ -57,11 +57,31 @@ class MockElement {
     getAttribute(k) {
         return this.attributes[k] || null;
     }
+    hasAttribute(k) {
+        return Object.prototype.hasOwnProperty.call(this.attributes, k);
+    }
+
+    get parentNode() {
+        return this.parentElement;
+    }
 
     appendChild(child) {
         child.parentElement = this;
         this.children.push(child);
         return child;
+    }
+
+    insertBefore(newNode, referenceNode) {
+        if (!referenceNode) {
+            return this.appendChild(newNode);
+        }
+        const index = this.children.indexOf(referenceNode);
+        if (index === -1) {
+            return this.appendChild(newNode);
+        }
+        newNode.parentElement = this;
+        this.children.splice(index, 0, newNode);
+        return newNode;
     }
 
     replaceWith(newElement) {
@@ -179,6 +199,8 @@ const {
     initLessonJoinWindowWatcher,
     updateLessonJoinWindows,
     scrollToTargetLessonCard,
+    initPasswordToggles,
+    initSignupTimezoneDetection,
 } = require('./main.js');
 
 describe('Lesson Join Window Watcher', () => {
@@ -392,6 +414,132 @@ describe('Target Lesson Card Scrolling', () => {
 
         global.window.location.hash = '';
         assert.strictEqual(scrollToTargetLessonCard(), false);
+    });
+});
+
+describe('Auth Password Toggles', () => {
+    let originalDocument;
+
+    beforeEach(() => {
+        originalDocument = global.document;
+    });
+
+    afterEach(() => {
+        global.document = originalDocument;
+    });
+
+    test('initPasswordToggles wraps password input and toggles visibility and ARIA attributes', () => {
+        const doc = new MockDocument();
+        const formGroup = doc.createElement('div');
+        const input = doc.createElement('input');
+        input.type = 'password';
+        input.classList.add('form-control');
+        formGroup.appendChild(input);
+        doc.appendChild(formGroup);
+
+        doc.querySelectorAll = (selector) => {
+            if (selector === 'input[type="password"]') {
+                return [input];
+            }
+            return MockDocument.prototype.querySelectorAll.call(doc, selector);
+        };
+
+        global.document = doc;
+        initPasswordToggles();
+
+        const wrapper = formGroup.querySelector('.password-toggle-wrapper');
+        assert.ok(wrapper, 'Expected password input to be wrapped in .password-toggle-wrapper');
+        assert.strictEqual(input.classList.contains('has-password-toggle'), true);
+
+        const btn = wrapper.querySelector('button');
+        assert.ok(btn, 'Expected toggle button inside wrapper');
+        assert.strictEqual(btn.type, 'button');
+        assert.strictEqual(btn.getAttribute('aria-pressed'), 'false');
+        assert.strictEqual(btn.getAttribute('aria-label'), 'Show password');
+
+        // First click: reveal password
+        btn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(input.type, 'text');
+        assert.strictEqual(btn.getAttribute('aria-pressed'), 'true');
+        assert.strictEqual(btn.getAttribute('aria-label'), 'Hide password');
+
+        // Second click: hide password again
+        btn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(input.type, 'password');
+        assert.strictEqual(btn.getAttribute('aria-pressed'), 'false');
+        assert.strictEqual(btn.getAttribute('aria-label'), 'Show password');
+    });
+});
+
+describe('Signup Timezone Detection', () => {
+    let originalDocument;
+    let originalIntl;
+
+    beforeEach(() => {
+        originalDocument = global.document;
+        originalIntl = global.Intl;
+        global.Intl = {
+            DateTimeFormat: () => ({
+                resolvedOptions: () => ({ timeZone: 'Europe/London' }),
+            }),
+        };
+    });
+
+    afterEach(() => {
+        global.document = originalDocument;
+        global.Intl = originalIntl;
+    });
+
+    function createSelectWithOptions(optionsConfig) {
+        const select = new MockElement('select');
+        select.options = optionsConfig.map(({ value, selected }) => {
+            const opt = new MockElement('option');
+            opt.value = value;
+            opt.defaultSelected = Boolean(selected);
+            if (selected) {
+                opt.setAttribute('selected', '');
+            }
+            return opt;
+        });
+        const preselected = select.options.find(o => o.defaultSelected);
+        select.value = preselected ? preselected.value : (select.options[0]?.value || '');
+        return select;
+    }
+
+    test('auto-selects detected browser timezone when no option is pre-selected', () => {
+        const select = createSelectWithOptions([
+            { value: 'Africa/Abidjan', selected: false },
+            { value: 'Europe/London', selected: false },
+            { value: 'Asia/Tokyo', selected: false },
+        ]);
+
+        const doc = new MockDocument();
+        doc.querySelector = (selector) => {
+            if (selector === '#signupForm select[name="timezone"]') return select;
+            return null;
+        };
+        global.document = doc;
+
+        initSignupTimezoneDetection();
+        assert.strictEqual(select.value, 'Europe/London');
+    });
+
+    test('does not overwrite explicitly pre-selected timezone (e.g. failed POST re-render)', () => {
+        const select = createSelectWithOptions([
+            { value: 'Africa/Abidjan', selected: false },
+            { value: 'Europe/London', selected: false },
+            { value: 'Asia/Tokyo', selected: true },
+        ]);
+
+        const doc = new MockDocument();
+        doc.querySelector = (selector) => {
+            if (selector === '#signupForm select[name="timezone"]') return select;
+            return null;
+        };
+        global.document = doc;
+
+        initSignupTimezoneDetection();
+        assert.strictEqual(select.value, 'Asia/Tokyo');
     });
 });
 
