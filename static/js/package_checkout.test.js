@@ -403,6 +403,78 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         assert.strictEqual(els.topupStepInstructions.classList.contains('d-none'), false);
     });
 
+    test('package_activated toast suppression is dispatched on 1-click wallet purchase and topUpModal package_activated transition', async () => {
+        const suppressedEvents = [];
+        const doc = buildDoc({
+            packageCheckoutModal: new MockEl('DIV', 'packageCheckoutModal'),
+            checkoutErrorAlert: new MockEl('DIV', 'checkoutErrorAlert'),
+            checkoutConflictAction: new MockEl('DIV', 'checkoutConflictAction'),
+            checkoutLoadingState: new MockEl('DIV', 'checkoutLoadingState'),
+            checkoutSummaryContent: new MockEl('DIV', 'checkoutSummaryContent'),
+            checkoutSubtitle: new MockEl('P', 'checkoutSubtitle'),
+            checkoutItemTitle: new MockEl('DIV', 'checkoutItemTitle'),
+            checkoutItemMeta: new MockEl('DIV', 'checkoutItemMeta'),
+            checkoutTotalPrice: new MockEl('TD', 'checkoutTotalPrice'),
+            checkoutAvailableBalance: new MockEl('TD', 'checkoutAvailableBalance'),
+            checkoutAmountDue: new MockEl('TD', 'checkoutAmountDue'),
+            checkoutDustFloorNote: new MockEl('DIV', 'checkoutDustFloorNote'),
+            checkoutQuickFill20Box: new MockEl('DIV', 'checkoutQuickFill20Box'),
+            checkoutSuccessBox: new MockEl('DIV', 'checkoutSuccessBox'),
+            checkoutSuccessTitle: new MockEl('H5', 'checkoutSuccessTitle'),
+            checkoutSuccessMsg: new MockEl('P', 'checkoutSuccessMsg'),
+            checkoutSuccessBalanceMeta: new MockEl('DIV', 'checkoutSuccessBalanceMeta'),
+            checkoutConfirmWalletBtn: new MockEl('BUTTON', 'checkoutConfirmWalletBtn'),
+            checkoutPayShortfallBtn: new MockEl('BUTTON', 'checkoutPayShortfallBtn'),
+        });
+        doc.getElementById('packageCheckoutModal').dataset.termsRequired = 'false';
+        doc.addEventListener('tutor:suppress-notification-toast', (evt) => {
+            suppressedEvents.push(evt.detail);
+        });
+        global.document = doc;
+
+        const ctrl = packageCheckout.initPackageCheckout(doc, global.window);
+        global.fetch = async (url) => {
+            if (url === '/packages/offers/11/checkout-preview/') {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        success: true,
+                        order_purpose: 'PACKAGE_CHECKOUT',
+                        offer: { id: 11, title: '10-Lesson Pack', total_credits: 10, duration_minutes: 50, validity_days: 90, total_price: '100.00' },
+                        wallet_available_balance: '120.00',
+                        shortfall: '0.00',
+                        order_amount: '0.00',
+                        sufficient_wallet: true,
+                        wallet_purchase_url: '/packages/offers/11/purchase-wallet/',
+                    }),
+                };
+            }
+            if (url === '/packages/offers/11/purchase-wallet/') {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        success: true,
+                        title: '10-Lesson Pack',
+                        total_credits: 10,
+                        available_balance: '20.00',
+                        booking_url: '/dashboard/student/booking/',
+                    }),
+                };
+            }
+            throw new Error(`Unexpected fetch ${url}`);
+        };
+
+        await ctrl.storefront.openPreview('/packages/offers/11/checkout-preview/', false);
+        await ctrl.storefront.submitWalletPurchase();
+
+        assert.ok(
+            suppressedEvents.some((d) => d && d.eventType === 'package_activated' && d.active !== false),
+            'Expected submitWalletPurchase to suppress package_activated toast'
+        );
+    });
+
     test('syncBookingPaymentSourceSelector populates modal dropdown when >1 source matches and hides when <=1 matches', () => {
         const els = {
             bookingPaymentSourceSelector: new MockEl('SELECT', 'bookingPaymentSourceSelector'),

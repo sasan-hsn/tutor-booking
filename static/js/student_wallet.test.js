@@ -186,6 +186,9 @@ describe('Student Wallet Top-Up Modal Controller', () => {
             navbarWalletTopupBtn: new MockEl('A', 'navbarWalletTopupBtn'),
             termsAcceptanceModal: new MockEl('DIV', 'termsAcceptanceModal'),
             activeTopupOrderContainer: new MockEl('DIV', 'activeTopupOrderContainer'),
+            returnToBookingBanner: new MockEl('DIV', 'returnToBookingBanner'),
+            returnToBookingText: new MockEl('SPAN', 'returnToBookingText'),
+            returnToBookingCta: new MockEl('A', 'returnToBookingCta'),
         };
 
         if (options.ingestionEnabled) {
@@ -244,6 +247,9 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         elements.topupDepositPreview.classList.add('topup-deposit-blurred');
         elements.topupQrPreview.classList.add('topup-deposit-blurred');
         elements.topupClaimForm.classList.add('d-none');
+        elements.returnToBookingBanner.classList.add('d-none');
+        elements.returnToBookingCta.classList.add('btn-outline-secondary');
+        elements.returnToBookingCta.textContent = 'Back to Booking';
 
         if (options.activeOrder) {
             const scriptEl = new MockEl('SCRIPT', 'topupActiveOrderData');
@@ -300,8 +306,14 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         }
 
         global.bootstrap = { Modal: MockModal };
+        const sessionStore = Object.assign({}, options.sessionStorage || {});
         global.window = {
             bootstrap: global.bootstrap,
+            sessionStorage: {
+                getItem: (k) => (Object.prototype.hasOwnProperty.call(sessionStore, k) ? sessionStore[k] : null),
+                setItem: (k, v) => { sessionStore[k] = String(v); },
+                removeItem: (k) => { delete sessionStore[k]; },
+            },
             navigator: {
                 clipboard: {
                     writeText: async (text) => {
@@ -614,6 +626,166 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         assert.strictEqual(modalStates.topUpModal.shown, 1);
     });
 
+    test('Return-to-Booking funnel persists sessionStorage, ignores unsafe next, and transitions banner CTA on wallet_balance_updated', async () => {
+        // 1. Unsafe next URL is ignored
+        buildEnv({
+            search: '?topup=1&next=https%3A%2F%2Fevil.example%2Fphish',
+        });
+        studentWallet.initStudentWallet(global.document, global.window);
+        assert.strictEqual(elements.returnToBookingBanner.classList.contains('d-none'), true);
+        assert.strictEqual(global.window.sessionStorage.getItem('tutor:returnToBooking'), null);
+
+        // 2. Valid booking return context with required_amount in sessionStorage
+        buildEnv({
+            search: '?topup=1&next=%2Fdashboard%2Fstudent%2Fbooking%2F&lesson_option=regular_50&week_start=2026-12-15',
+            sessionStorage: {
+                'tutor:returnToBooking': JSON.stringify({
+                    next: '/dashboard/student/booking/',
+                    lesson_option: 'regular_50',
+                    week_start: '2026-12-15',
+                    required_amount: '40.00',
+                }),
+            },
+        });
+        studentWallet.initStudentWallet(global.document, global.window);
+
+        assert.strictEqual(elements.returnToBookingBanner.classList.contains('d-none'), false);
+        assert.strictEqual(
+            elements.returnToBookingCta.getAttribute('href'),
+            '/dashboard/student/booking/?lesson_option=regular_50&week_start=2026-12-15'
+        );
+        assert.strictEqual(elements.returnToBookingCta.textContent, 'Back to Booking');
+
+        // Balance update still below required_amount ($15.00 < $40.00) -> stays Back to Booking
+        await global.document.dispatchEvent({
+            type: 'tutor:wallet:updated',
+            detail: { available_balance: '15.00' },
+        });
+        assert.strictEqual(elements.returnToBookingCta.textContent, 'Back to Booking');
+
+        // Balance update covers required_amount ($40.00 >= $40.00) -> transitions to Continue to Booking →
+        await global.document.dispatchEvent({
+            type: 'tutor:wallet:updated',
+            detail: { available_balance: '40.00' },
+        });
+        assert.strictEqual(elements.returnToBookingCta.textContent, 'Continue to Booking \u2192');
+        assert.strictEqual(elements.returnToBookingCta.classList.contains('btn-primary'), true);
+
+        // 3. Reloading /wallet/ without query params restores banner from sessionStorage
+        const persistedRaw = global.window.sessionStorage.getItem('tutor:returnToBooking');
+        assert.ok(persistedRaw);
+        buildEnv({
+            search: '',
+            sessionStorage: { 'tutor:returnToBooking': persistedRaw },
+        });
+        studentWallet.initStudentWallet(global.document, global.window);
+        assert.strictEqual(elements.returnToBookingBanner.classList.contains('d-none'), false);
+        assert.strictEqual(
+            elements.returnToBookingCta.getAttribute('href'),
+            '/dashboard/student/booking/?lesson_option=regular_50&week_start=2026-12-15'
+        );
+    });
+
+    test('?topup=1 preloads WALLET_TOPUP, SINGLE_LESSON_TOPUP, PACKAGE_CHECKOUT, and <$20 orders via GET /wallet/orders/<id>/instructions/ and unblurs on BEP-20 ack', async () => {
+        const depositAddr = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
+        const qrUri = 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=';
+        const cases = [
+            {
+                order_id: 701,
+                order_purpose: 'WALLET_TOPUP',
+                amount: '25.00',
+            },
+            {
+                order_id: 702,
+                order_purpose: 'SINGLE_LESSON_TOPUP',
+                target_lesson_option: 'regular_25',
+                amount: '5.00',
+            },
+            {
+                order_id: 703,
+                order_purpose: 'PACKAGE_CHECKOUT',
+                target_offer_id: 12,
+                amount: '12.00',
+            },
+            {
+                order_id: 704,
+                order_purpose: 'WALLET_TOPUP',
+                amount: '10.00',
+            },
+        ];
+
+        for (const c of cases) {
+            buildEnv({
+                search: '?topup=1',
+                activeOrder: {
+                    order_id: c.order_id,
+                    order_status: 'PENDING',
+                    order_purpose: c.order_purpose,
+                    target_lesson_option: c.target_lesson_option || '',
+                    target_offer_id: c.target_offer_id || null,
+                    amount: c.amount,
+                    currency: 'USD',
+                    expires_at_display: 'Dec 10, 2026 10:00',
+                    already_claimed: false,
+                    claim_url: `/wallet/topup/${c.order_id}/claim/`,
+                    cancel_url: `/wallet/topup/${c.order_id}/cancel/`,
+                    instructions_url: `/wallet/orders/${c.order_id}/instructions/`,
+                },
+            });
+
+            global.fetch = async (url, opts) => {
+                fetchCalls.push({ url, opts });
+                if (url === `/wallet/orders/${c.order_id}/instructions/`) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            success: true,
+                            order_id: c.order_id,
+                            order_status: 'PENDING',
+                            order_purpose: c.order_purpose,
+                            amount: c.amount,
+                            currency: 'USD',
+                            address: depositAddr,
+                            qr_data_uri: qrUri,
+                            claim_url: `/wallet/topup/${c.order_id}/claim/`,
+                            cancel_url: `/wallet/topup/${c.order_id}/cancel/`,
+                            instructions_url: `/wallet/orders/${c.order_id}/instructions/`,
+                        }),
+                    };
+                }
+                throw new Error(`Unexpected URL ${url}`);
+            };
+
+            studentWallet.initStudentWallet(global.document, global.window);
+            await new Promise((r) => setTimeout(r, 0));
+
+            assert.strictEqual(modalStates.topUpModal.shown, 1);
+            assert.strictEqual(fetchCalls.length, 1);
+            assert.strictEqual(fetchCalls[0].url, `/wallet/orders/${c.order_id}/instructions/`);
+            assert.strictEqual((fetchCalls[0].opts && fetchCalls[0].opts.method) || 'GET', 'GET');
+            assert.strictEqual(elements.topupDepositAddressText.value, depositAddr);
+            assert.strictEqual(elements.topupQrImg.src, qrUri);
+            assert.strictEqual(
+                elements.topupDepositPreview.classList.contains('topup-deposit-blurred'),
+                true
+            );
+
+            elements.bep20AckCheckbox.checked = true;
+            await elements.bep20AckCheckbox.dispatchEvent({ type: 'change' });
+            assert.strictEqual(
+                elements.topupDepositPreview.classList.contains('topup-deposit-blurred'),
+                false
+            );
+            assert.strictEqual(
+                elements.topupQrPreview.classList.contains('topup-deposit-blurred'),
+                false
+            );
+            assert.strictEqual(elements.topupDepositPreview.getAttribute('aria-hidden'), 'false');
+            assert.strictEqual(elements.copyTopupAddressBtn.disabled, false);
+        }
+    });
+
     test('restoreOrderState resumes Step 2 directly for active unclaimed PENDING order and Change amount returns to Step 1', async () => {
         buildEnv({
             activeOrder: {
@@ -632,9 +804,9 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         let initiateCount = 0;
         global.fetch = async (url, opts) => {
             fetchCalls.push({ url, opts });
-            if (url === '/wallet/topup/initiate/') {
+            if (url === '/wallet/orders/66/instructions/' || url === '/wallet/topup/initiate/') {
                 initiateCount += 1;
-                if (initiateCount === 1) {
+                if (url === '/wallet/orders/66/instructions/') {
                     return {
                         ok: true,
                         status: 200,
@@ -1229,7 +1401,7 @@ describe('Student Wallet Top-Up Modal Controller', () => {
 
         global.fetch = async (url, opts) => {
             fetchCalls.push({ url, opts });
-            if (url === '/wallet/topup/initiate/') {
+            if (url === '/wallet/orders/505/instructions/') {
                 return {
                     ok: true,
                     status: 200,
@@ -1276,7 +1448,7 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         await new Promise((r) => setTimeout(r, 0));
 
         assert.strictEqual(fetchCalls.length, 1);
-        assert.strictEqual(fetchCalls[0].url, '/wallet/topup/initiate/');
+        assert.strictEqual(fetchCalls[0].url, '/wallet/orders/505/instructions/');
         assert.strictEqual(elements.topupDepositAddressText.value, depositAddr);
         assert.strictEqual(elements.topupQrImg.src, qrUri);
 
@@ -1347,7 +1519,7 @@ describe('Student Wallet Top-Up Modal Controller', () => {
                         }),
                     };
                 }
-                if (url === '/wallet/topup/initiate/') {
+                if (url === '/wallet/orders/606/instructions/') {
                     return {
                         ok: true,
                         status: 200,

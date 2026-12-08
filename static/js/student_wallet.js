@@ -241,6 +241,9 @@
             verifyingMeta: documentRef.getElementById('topupVerifyingMeta'),
             verifyingBscscanLink: documentRef.getElementById('topupVerifyingBscscanLink'),
             navbarTopupBtn: documentRef.getElementById('navbarWalletTopupBtn'),
+            returnToBookingBanner: documentRef.getElementById('returnToBookingBanner'),
+            returnToBookingText: documentRef.getElementById('returnToBookingText'),
+            returnToBookingCta: documentRef.getElementById('returnToBookingCta'),
         };
 
         const amountChips =
@@ -501,22 +504,21 @@
             if (state.instructionsFetchPromise) {
                 return state.instructionsFetchPromise;
             }
-            const initiateUrl = modalEl.dataset.initiateUrl;
-            if (!initiateUrl || typeof fetch !== 'function') {
+            const targetOrderId = state.currentOrder.order_id;
+            const instructionsUrl =
+                state.currentOrder.instructions_url
+                || (targetOrderId ? `/wallet/orders/${targetOrderId}/instructions/` : '');
+            if (!instructionsUrl || typeof fetch !== 'function') {
                 return false;
             }
-            const targetOrderId = state.currentOrder.order_id;
             state.instructionsFetchPromise = (async function () {
                 try {
-                    const response = await fetch(initiateUrl, {
-                        method: 'POST',
+                    const response = await fetch(instructionsUrl, {
+                        method: 'GET',
                         headers: {
-                            'Content-Type': 'application/x-www-form-urlencoded',
                             'Accept': 'application/json',
                             'X-Requested-With': 'XMLHttpRequest',
-                            'X-CSRFToken': getCsrfToken(documentRef),
                         },
-                        body: `amount=${encodeURIComponent(state.currentOrder.amount || '')}`,
                     });
                     if (!response.ok) return false;
                     const data = await response.json();
@@ -989,6 +991,13 @@
                     || 'Your deposit has been verified and credited to your wallet.';
                 let ctaLinks = null;
                 if (statusData.fulfillment_outcome === 'package_activated') {
+                    if (documentRef && typeof documentRef.dispatchEvent === 'function') {
+                        const detail = { eventType: 'package_activated', durationMs: 8000 };
+                        const evt = typeof CustomEvent === 'function'
+                            ? new CustomEvent('tutor:suppress-notification-toast', { detail })
+                            : { type: 'tutor:suppress-notification-toast', detail };
+                        documentRef.dispatchEvent(evt);
+                    }
                     titleText = 'Package Activated!';
                     msgText =
                         statusData.message
@@ -1657,6 +1666,114 @@
             });
         }
 
+        const RETURN_TO_BOOKING_KEY = 'tutor:returnToBooking';
+
+        function isSafeRelativePath(path) {
+            return typeof path === 'string' && path.startsWith('/') && !path.startsWith('//');
+        }
+
+        function getSessionStorage(win) {
+            try {
+                return win && win.sessionStorage ? win.sessionStorage : null;
+            } catch (_) {
+                return null;
+            }
+        }
+
+        function resolveReturnToBookingContext(win) {
+            const storage = getSessionStorage(win);
+            let stored = null;
+            if (storage && typeof storage.getItem === 'function') {
+                try {
+                    const raw = storage.getItem(RETURN_TO_BOOKING_KEY);
+                    if (raw) stored = JSON.parse(raw);
+                } catch (_) {
+                    stored = null;
+                }
+            }
+
+            const search = (win && win.location && win.location.search) || '';
+            const params = new URLSearchParams(search);
+            const nextParam = params.get('next');
+            if (nextParam) {
+                if (!isSafeRelativePath(nextParam)) {
+                    return null;
+                }
+                const ctx = {
+                    next: nextParam,
+                    lesson_option: params.get('lesson_option') || '',
+                    week_start: params.get('week_start') || '',
+                    required_amount:
+                        params.get('needed')
+                        || (stored && stored.next === nextParam ? stored.required_amount || '' : ''),
+                };
+                if (storage && typeof storage.setItem === 'function') {
+                    try {
+                        storage.setItem(RETURN_TO_BOOKING_KEY, JSON.stringify(ctx));
+                    } catch (_) {
+                        // Ignore storage quota / privacy mode errors
+                    }
+                }
+                return ctx;
+            }
+
+            if (stored && isSafeRelativePath(stored.next)) {
+                return stored;
+            }
+            return null;
+        }
+
+        function buildReturnToBookingHref(ctx) {
+            if (!ctx || !isSafeRelativePath(ctx.next)) return '';
+            const [basePath, existingQuery = ''] = ctx.next.split('?');
+            const params = new URLSearchParams(existingQuery);
+            if (ctx.lesson_option) params.set('lesson_option', ctx.lesson_option);
+            if (ctx.week_start) params.set('week_start', ctx.week_start);
+            const qs = params.toString();
+            return qs ? `${basePath}?${qs}` : basePath;
+        }
+
+        const returnToBookingCtx = resolveReturnToBookingContext(windowRef);
+
+        function syncReturnToBookingBanner(availableBalanceValue) {
+            if (!returnToBookingCtx || !elements.returnToBookingBanner) return;
+            const href = buildReturnToBookingHref(returnToBookingCtx);
+            if (!href) return;
+
+            elements.returnToBookingBanner.classList.remove('d-none');
+            if (elements.returnToBookingCta) {
+                if (typeof elements.returnToBookingCta.setAttribute === 'function') {
+                    elements.returnToBookingCta.setAttribute('href', href);
+                } else {
+                    elements.returnToBookingCta.href = href;
+                }
+            }
+
+            const requiredNum = Number.parseFloat(returnToBookingCtx.required_amount || '0');
+            const availNum = Number.parseFloat(availableBalanceValue);
+            const isCovered = (
+                !Number.isNaN(availNum)
+                && (requiredNum > 0 ? availNum >= requiredNum : availNum > 0)
+            );
+
+            if (elements.returnToBookingCta) {
+                elements.returnToBookingCta.textContent = isCovered
+                    ? 'Continue to Booking \u2192'
+                    : 'Back to Booking';
+                if (elements.returnToBookingCta.classList) {
+                    elements.returnToBookingCta.classList.toggle('btn-primary', isCovered);
+                    elements.returnToBookingCta.classList.toggle('btn-outline-secondary', !isCovered);
+                }
+            }
+            if (elements.returnToBookingText) {
+                elements.returnToBookingText.textContent = isCovered
+                    ? 'Your wallet balance is ready. Continue to complete your booking.'
+                    : 'Return to booking when your deposit is ready.';
+            }
+        }
+
+        syncReturnToBookingBanner(NaN);
+
         const initialActiveOrder = parseActiveOrderData(documentRef);
         if (isActivePendingOrderData(initialActiveOrder)) {
             state.activePendingOrder = initialActiveOrder;
@@ -1719,6 +1836,12 @@
         }
 
         if (typeof documentRef.addEventListener === 'function') {
+            documentRef.addEventListener('tutor:wallet:updated', function (event) {
+                const detail = event && event.detail ? event.detail : null;
+                if (!detail || detail.available_balance === undefined) return;
+                syncReturnToBookingBanner(detail.available_balance);
+            });
+
             documentRef.addEventListener('tutor:topup:updated', async function (event) {
                 const detail = event && event.detail ? event.detail : null;
                 if (!detail) return;

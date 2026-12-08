@@ -124,6 +124,12 @@ describe('Terms Acceptance Modal & Action Resumption', () => {
                 if (!docListeners[type]) docListeners[type] = [];
                 docListeners[type].push(fn);
             },
+            dispatchEvent: async (event) => {
+                const listeners = docListeners[event.type] || [];
+                for (const fn of listeners) {
+                    await fn(event);
+                }
+            },
         };
 
         class MockModal {
@@ -141,9 +147,15 @@ describe('Terms Acceptance Modal & Action Resumption', () => {
             }
         }
 
+        const sessionStore = {};
         global.bootstrap = { Modal: MockModal };
         global.window = {
             bootstrap: global.bootstrap,
+            sessionStorage: {
+                getItem: (k) => (Object.prototype.hasOwnProperty.call(sessionStore, k) ? sessionStore[k] : null),
+                setItem: (k, v) => { sessionStore[k] = String(v); },
+                removeItem: (k) => { delete sessionStore[k]; },
+            },
             location: {
                 reload: () => { reloaded = true; },
             },
@@ -471,5 +483,59 @@ describe('Terms Acceptance Modal & Action Resumption', () => {
         assert.strictEqual(elements.modalAddFundsBtn.classList.contains('d-none'), true);
         assert.strictEqual(elements.modalLessonPrice.textContent, '1 Package Credit');
         assert.strictEqual(elements.confirmBookingBtn.dataset.studentPackageId, '42');
+    });
+
+    test('Return-to-Booking: initBookingModal clears sessionStorage on load, saves context on Add Funds click, and updates modal on tutor:wallet:updated', async () => {
+        global.window.sessionStorage.setItem('tutor:returnToBooking', JSON.stringify({
+            next: '/dashboard/student/booking/',
+            lesson_option: 'regular_50',
+            week_start: '2026-12-15',
+            required_amount: '40.00',
+        }));
+
+        elements.bookingPaymentSourcesData = new MockEl('SCRIPT', 'bookingPaymentSourcesData');
+        elements.bookingPaymentSourcesData.textContent = JSON.stringify({
+            packages_by_duration: { '25': [], '50': [] },
+            payments_enabled: true,
+            wallet_available_balance: '5.00',
+            price_trial: '10.00',
+            price_25: '22.00',
+            price_50: '40.00',
+            wallet_covers_trial: false,
+            wallet_covers_25: false,
+            wallet_covers_50: false,
+        });
+        elements.modalAddFundsBtn = new MockEl('A', 'modalAddFundsBtn');
+        elements.modalLessonPrice = new MockEl('TD', 'modalLessonPrice');
+        elements.dayPicker.dataset.currentWeekStart = '2026-12-15';
+        elements.dayPicker.dataset.studentBookingUrl = '/dashboard/student/booking/';
+        elements.dayPicker.dataset.selectedLessonOption = 'regular_50';
+
+        mainModule.initBookingModal();
+
+        // Consumed/cleared on booking page load
+        assert.strictEqual(global.window.sessionStorage.getItem('tutor:returnToBooking'), null);
+
+        // Insufficient balance -> Add Funds visible
+        mainModule.updateModalFundingDisplay('$40.00', 'regular_50', 50);
+        assert.strictEqual(elements.modalAddFundsBtn.classList.contains('d-none'), false);
+
+        // Clicking Add Funds saves return context + required_amount to sessionStorage
+        await elements.modalAddFundsBtn.dispatchEvent({ type: 'click' });
+        const saved = JSON.parse(global.window.sessionStorage.getItem('tutor:returnToBooking'));
+        assert.strictEqual(saved.next, '/dashboard/student/booking/');
+        assert.strictEqual(saved.lesson_option, 'regular_50');
+        assert.strictEqual(saved.week_start, '2026-12-15');
+        assert.strictEqual(saved.required_amount, '40.00');
+
+        // Live wallet_balance_updated event updates sourcesData & unlocks Confirm Booking button
+        await global.document.dispatchEvent({
+            type: 'tutor:wallet:updated',
+            detail: { available_balance: '45.00' },
+        });
+        assert.strictEqual(elements.modalInsufficientBalanceAlert.classList.contains('d-none'), true);
+        assert.strictEqual(elements.confirmBookingBtn.classList.contains('d-none'), false);
+        assert.strictEqual(elements.confirmBookingBtn.disabled, false);
+        assert.strictEqual(elements.modalAddFundsBtn.classList.contains('d-none'), true);
     });
 });

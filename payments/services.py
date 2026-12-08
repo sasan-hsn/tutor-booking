@@ -307,6 +307,9 @@ def build_topup_order_payload(
         "cancel_url": reverse(
             "wallet:student_topup_cancel", kwargs={"order_id": order.id}
         ),
+        "instructions_url": reverse(
+            "wallet:student_order_instructions", kwargs={"order_id": order.id}
+        ),
         "ingestion_enabled": ingestion_enabled,
         "txid_submit_url": txid_submit_url,
         "attempts_remaining": get_order_attempts_remaining(order),

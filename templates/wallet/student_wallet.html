@@ -22,6 +22,14 @@
 </div>
 {% endif %}
 
+<div id="returnToBookingBanner" class="alert alert-info d-none d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4" role="status">
+    <div class="d-flex align-items-center gap-2">
+        <i class="bi bi-calendar-check"></i>
+        <span id="returnToBookingText">Return to booking when your deposit is ready.</span>
+    </div>
+    <a href="{% url 'booking:student_booking' %}" id="returnToBookingCta" class="btn btn-sm btn-outline-secondary">Back to Booking</a>
+</div>
+
 <section class="mb-4" aria-label="Wallet Balance Summary">
     <div class="row g-3">
         <div class="col-md-6 col-xl-3">

@@ -379,6 +379,19 @@
                     els.confirmWalletBtn.textContent = 'Activating...';
                 }
 
+                function setPackageActivatedToastSuppressed(active) {
+                    if (!documentRef || typeof documentRef.dispatchEvent !== 'function') return;
+                    const detail = active
+                        ? { eventType: 'package_activated', durationMs: 8000 }
+                        : { eventType: 'package_activated', active: false };
+                    const evt = typeof CustomEvent === 'function'
+                        ? new CustomEvent('tutor:suppress-notification-toast', { detail })
+                        : { type: 'tutor:suppress-notification-toast', detail };
+                    documentRef.dispatchEvent(evt);
+                }
+
+                setPackageActivatedToastSuppressed(true);
+
                 let response;
                 let data = null;
                 try {
@@ -398,12 +411,14 @@
                         data = null;
                     }
                 } catch (_) {
+                    setPackageActivatedToastSuppressed(false);
                     restoreWalletBtn();
                     setAlert(els.errorAlert, 'Network error. Please try again.');
                     return { ok: false, status: 0 };
                 }
 
                 if (response.status === 403 && data && data.error === 'terms_not_accepted') {
+                    setPackageActivatedToastSuppressed(false);
                     restoreWalletBtn();
                     if (handleTermsNotAccepted(response, data, submitWalletPurchase)) {
                         return { ok: false, status: 403 };
@@ -411,6 +426,7 @@
                 }
 
                 if (!response.ok || !data || !data.success) {
+                    setPackageActivatedToastSuppressed(false);
                     restoreWalletBtn();
                     setAlert(els.errorAlert, (data && data.error) || 'Could not complete purchase.');
                     return { ok: false, status: response.status, data: data };

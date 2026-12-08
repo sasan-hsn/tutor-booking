@@ -1652,6 +1652,41 @@ def student_topup_payment_status(request, payment_id: int):
     return JsonResponse(payload)
 
 
+@student_required
+@require_GET
+@terms_accepted_required
+def student_order_instructions(request, order_id: int):
+    """Return owner-scoped deposit instructions (address + QR) for an active PENDING Order."""
+    tenant = get_default_tenant()
+    if tenant is None:
+        return JsonResponse(
+            {"success": False, "error": "No active storefront tenant configured."},
+            status=400,
+        )
+
+    order = get_object_or_404(Order, pk=order_id, tenant=tenant)
+    if order.student_id != request.user.id:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": "You do not have permission to view this order.",
+            },
+            status=403,
+        )
+    if order.status != Order.Status.PENDING or order.expires_at <= timezone.now():
+        return JsonResponse(
+            {"success": False, "error": "This order is no longer active."},
+            status=409,
+        )
+
+    viewer_tz = ZoneInfo(getattr(request.user, "timezone", "UTC") or "UTC")
+    payload = build_topup_order_payload(
+        order, tenant, viewer_tz, include_instructions=True
+    )
+    payload["success"] = True
+    return JsonResponse(payload)
+
+
 def _render_student_payouts_bundle(request, tenant: Tenant, user) -> tuple[str, int]:
     viewer_tz = ZoneInfo(getattr(user, "timezone", "UTC") or "UTC")
     active_student_payouts, past_student_payouts = get_student_payout_sections(

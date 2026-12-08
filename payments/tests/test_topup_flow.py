@@ -895,3 +895,126 @@ class StudentTopUpHttpViewTests(RoleTestCase):
             HTTP_X_REQUESTED_WITH="XMLHttpRequest",
         )
         self.assertEqual(claimed_cancel_resp.status_code, 409)
+
+    def test_order_instructions_endpoint_is_owner_scoped_and_supports_all_order_purposes(
+        self,
+    ):
+        wallet_order = create_topup_order(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("25.00"),
+        )
+        instructions_url = reverse(
+            "wallet:student_order_instructions", kwargs={"order_id": wallet_order.id}
+        )
+        self.assertEqual(
+            instructions_url, f"/wallet/orders/{wallet_order.id}/instructions/"
+        )
+
+        # Other student gets 403
+        TermsAcceptance.objects.create(
+            user=self.other_student,
+            tenant=self.tenant,
+            version=settings.TERMS_CURRENT_VERSION,
+            ip_address="127.0.0.1",
+        )
+        other_client = self.client_class()
+        other_client.force_login(self.other_student)
+        self.assertEqual(
+            other_client.get(
+                instructions_url, HTTP_X_REQUESTED_WITH="XMLHttpRequest"
+            ).status_code,
+            403,
+        )
+
+        # Unaccepted terms gets 403 terms_not_accepted
+        TermsAcceptance.objects.filter(user=self.student_user).delete()
+        terms_resp = self.student_client.get(
+            instructions_url,
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(terms_resp.status_code, 403)
+        self.assertEqual(terms_resp.json().get("error"), "terms_not_accepted")
+
+        TermsAcceptance.objects.create(
+            user=self.student_user,
+            tenant=self.tenant,
+            version=settings.TERMS_CURRENT_VERSION,
+            ip_address="127.0.0.1",
+        )
+
+        # Owner gets 200 with address and QR for WALLET_TOPUP
+        ok_resp = self.student_client.get(
+            instructions_url, HTTP_X_REQUESTED_WITH="XMLHttpRequest"
+        )
+        self.assertEqual(ok_resp.status_code, 200)
+        ok_data = ok_resp.json()
+        self.assertTrue(ok_data["success"])
+        self.assertEqual(ok_data["order_id"], wallet_order.id)
+        self.assertEqual(ok_data["address"], self.VALID_ADDRESS)
+        self.assertTrue(ok_data["qr_data_uri"].startswith("data:image/"))
+
+        # Cancel wallet_order, then test < $20 SINGLE_LESSON_TOPUP and PACKAGE_CHECKOUT
+        wallet_order.status = Order.Status.CANCELLED
+        wallet_order.save(update_fields=["status"])
+
+        single_order = Order.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("5.00"),
+            currency="USD",
+            order_purpose=Order.Purpose.SINGLE_LESSON_TOPUP,
+            target_lesson_option="regular_25",
+            idempotency_key="test-instr-single-1",
+            expires_at=timezone.now() + timedelta(hours=24),
+        )
+        single_resp = self.student_client.get(
+            reverse(
+                "wallet:student_order_instructions",
+                kwargs={"order_id": single_order.id},
+            ),
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(single_resp.status_code, 200)
+        self.assertEqual(single_resp.json()["address"], self.VALID_ADDRESS)
+        self.assertEqual(
+            single_resp.json()["order_purpose"], Order.Purpose.SINGLE_LESSON_TOPUP
+        )
+
+        single_order.status = Order.Status.CANCELLED
+        single_order.save(update_fields=["status"])
+
+        pkg_order = Order.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("12.00"),
+            currency="USD",
+            order_purpose=Order.Purpose.PACKAGE_CHECKOUT,
+            idempotency_key="test-instr-pkg-1",
+            expires_at=timezone.now() + timedelta(hours=24),
+        )
+        pkg_resp = self.student_client.get(
+            reverse(
+                "wallet:student_order_instructions",
+                kwargs={"order_id": pkg_order.id},
+            ),
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(pkg_resp.status_code, 200)
+        self.assertEqual(pkg_resp.json()["address"], self.VALID_ADDRESS)
+        self.assertEqual(
+            pkg_resp.json()["order_purpose"], Order.Purpose.PACKAGE_CHECKOUT
+        )
+
+        # Cancelled / expired order returns 409
+        pkg_order.status = Order.Status.EXPIRED
+        pkg_order.save(update_fields=["status"])
+        expired_resp = self.student_client.get(
+            reverse(
+                "wallet:student_order_instructions",
+                kwargs={"order_id": pkg_order.id},
+            ),
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(expired_resp.status_code, 409)
