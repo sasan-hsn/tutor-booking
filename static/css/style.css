@@ -1557,45 +1557,58 @@ h1, h2, h3, h4, h5, h6,
 /* --------------------------------------------------------------------------
    7. Components: Booking Flow
    -------------------------------------------------------------------------- */
-.timezone-note {
+.booking-page-header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
-    font-size: 0.85rem;
-    color: var(--text-muted);
-    background-color: var(--primary-blue-light);
-    padding: 0.6rem 1rem;
-    border-radius: var(--radius-md);
+    justify-content: space-between;
+    gap: 0.75rem;
 }
 
-.timezone-note a {
+.booking-tz-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: var(--text-main);
+    background-color: var(--primary-blue-light);
+    border: 1px solid var(--sage-border, var(--border-soft));
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-full);
+    text-decoration: none;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.booking-tz-pill:hover {
+    background-color: #dce8df;
+    border-color: var(--primary-blue);
+    color: var(--text-main);
+}
+
+.booking-tz-change {
     color: var(--primary-blue);
     font-weight: 600;
-    text-decoration: none;
-}
-
-.timezone-note a:hover {
-    text-decoration: underline;
 }
 
 /* Lesson Option Selector Cards */
 .lesson-option-cards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 0.85rem;
 }
 
 .lesson-option-card {
     background-color: var(--bg-card);
     border: 1.5px solid var(--border-soft);
     border-radius: var(--radius-lg);
-    padding: 1.15rem 1.25rem;
+    padding: 0.85rem 1rem;
     cursor: pointer;
     transition: all 0.2s ease;
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: 0.35rem;
     user-select: none;
 }
 
@@ -1626,28 +1639,63 @@ h1, h2, h3, h4, h5, h6,
 
 .lesson-option-title {
     font-weight: 700;
-    font-size: 0.95rem;
+    font-size: 0.92rem;
     color: var(--text-main);
+}
+
+.lesson-option-check {
+    color: var(--primary-blue);
+    font-size: 1rem;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    flex-shrink: 0;
+}
+
+.lesson-option-card.selected .lesson-option-check {
+    opacity: 1;
 }
 
 .lesson-option-price-row {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
-    margin-top: 0.25rem;
 }
 
 .lesson-option-price {
     font-family: 'Outfit', sans-serif;
-    font-size: 1.35rem;
+    font-size: 1.25rem;
     font-weight: 800;
     color: var(--text-main);
 }
 
-.lesson-option-subtitle {
-    font-size: 0.78rem;
-    color: var(--text-muted);
+.lesson-option-context-badge {
+    font-size: 0.72rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.lesson-option-trial-badge {
+    background-color: rgba(79, 122, 98, 0.12);
+    color: var(--primary-blue-hover, var(--primary-blue));
+}
+
+.week-reset-pill {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--primary-blue);
+    background-color: var(--primary-blue-light);
+    border: 1px solid var(--sage-border, var(--border-soft));
+    border-radius: var(--radius-full);
+    padding: 0.3rem 0.75rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.week-reset-pill:hover {
+    background-color: var(--primary-blue);
+    border-color: var(--primary-blue);
+    color: #ffffff;
 }
 
 .booking-week-nav {
@@ -1695,6 +1743,18 @@ h1, h2, h3, h4, h5, h6,
 }
 
 .day-picker {
+    display: block;
+}
+
+.mobile-day-strip {
+    display: none;
+}
+
+.mobile-empty-week-state {
+    display: none;
+}
+
+.day-picker-columns {
     display: grid;
     grid-template-columns: repeat(7, 1fr);
     gap: 0.75rem;
@@ -1784,27 +1844,149 @@ h1, h2, h3, h4, h5, h6,
     border-color: var(--border-soft);
 }
 
-@media (max-width: 767px) {
-    .day-picker {
-        display: flex;
+@media (min-width: 768px) and (max-width: 1199px) {
+    .day-picker-scroll-wrap {
         overflow-x: auto;
-        scroll-snap-type: x proximity;
+        -webkit-overflow-scrolling: touch;
         padding-bottom: 0.5rem;
-        scrollbar-width: none;
-        -ms-overflow-style: none;
+        scrollbar-width: thin;
+        background:
+            linear-gradient(to right, var(--bg-main) 30%, rgba(255, 255, 255, 0)),
+            linear-gradient(to right, rgba(255, 255, 255, 0), var(--bg-main) 70%) 100% 0,
+            radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0)),
+            radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0)) 100% 0;
+        background-repeat: no-repeat;
+        background-size: 28px 100%, 28px 100%, 10px 100%, 10px 100%;
+        background-attachment: local, local, scroll, scroll;
     }
 
-    .day-picker::-webkit-scrollbar {
-        display: none;
+    .day-picker-columns {
+        grid-template-columns: repeat(7, minmax(118px, 1fr));
+    }
+}
+
+@media (max-width: 767px) {
+    .mobile-day-strip {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        gap: 0.35rem;
+        margin-bottom: 0.85rem;
+    }
+
+    .mobile-day-pill {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.15rem;
+        padding: 0.45rem 0.2rem;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--border-soft);
+        background-color: var(--bg-card);
+        color: var(--text-main);
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+
+    .mobile-day-pill-empty {
+        opacity: 0.6;
+    }
+
+    .mobile-day-pill.mobile-day-active {
+        opacity: 1;
+        border-color: var(--primary-blue);
+        background-color: var(--primary-blue-light);
+        box-shadow: 0 0 0 1px var(--primary-blue);
+    }
+
+    .mobile-day-weekday {
+        font-size: 0.68rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        line-height: 1.1;
+    }
+
+    .mobile-day-date {
+        font-family: 'Outfit', sans-serif;
+        font-size: 0.95rem;
+        font-weight: 800;
+        color: var(--text-main);
+        line-height: 1.1;
+    }
+
+    .mobile-day-pill.mobile-day-active .mobile-day-date,
+    .mobile-day-pill.mobile-day-active .mobile-day-weekday {
+        color: var(--primary-blue);
+    }
+
+    .mobile-day-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background-color: transparent;
+        margin-top: 1px;
+    }
+
+    .mobile-day-dot.has-slots {
+        background-color: var(--primary-blue);
+    }
+
+    .day-picker-columns {
+        display: block;
     }
 
     .day-column {
-        flex: 0 0 110px;
-        scroll-snap-align: start;
+        display: none;
+        width: 100%;
+        min-height: auto;
+        padding: 0.75rem;
+    }
+
+    .day-column.mobile-day-active {
+        display: flex;
+    }
+
+    .day-column-header {
+        display: none;
+    }
+
+    .day-column-slots {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.5rem;
+    }
+
+    .day-column-no-slots {
+        grid-column: 1 / -1;
+    }
+
+    .mobile-empty-week-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 1.25rem 1rem;
+        margin-top: 0.5rem;
+        background-color: var(--bg-card);
+        border: 1px dashed var(--border-soft);
+        border-radius: var(--radius-md);
+    }
+
+    .mobile-empty-week-state .bi {
+        font-size: 1.5rem;
     }
 
     .booking-week-nav {
-        padding: 0 2.5rem;
+        flex-wrap: wrap;
+        padding: 0 0.5rem;
+    }
+}
+
+@media (max-width: 419px) {
+    .day-column-slots {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
@@ -3411,7 +3593,29 @@ h1, h2, h3, h4, h5, h6,
     border-color: #f59e0b;
 }
 
-/* Terms of Service Modal Scrollable Body */
+/* Terms of Service Modal Quick Summary, Disabled CTA & Scrollable Body */
+.terms-quick-summary {
+    background-color: var(--primary-blue-light);
+    border: 1px solid var(--sage-border, var(--border-soft));
+    color: var(--text-main);
+}
+
+#acceptTermsContinueBtn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
+#confirmBookingModal .modal-footer .btn-accent,
+#confirmBookingModal .modal-footer .btn-minimal,
+#termsAcceptanceModal .modal-footer .btn-accent,
+#termsAcceptanceModal .modal-footer .btn-minimal {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+}
+
 .terms-scroll-body {
     max-height: 50vh;
     overflow-y: auto;

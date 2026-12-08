@@ -18,6 +18,15 @@ class MockClassList {
     contains(name) {
         return this.classes.has(name);
     }
+    toggle(name, force) {
+        const shouldAdd = force !== undefined ? Boolean(force) : !this.classes.has(name);
+        if (shouldAdd) {
+            this.add(name);
+        } else {
+            this.remove(name);
+        }
+        return shouldAdd;
+    }
 }
 
 class MockElement {
@@ -26,6 +35,7 @@ class MockElement {
         this._className = '';
         this.classList = new MockClassList(this);
         this.dataset = {};
+        this.style = {};
         this.attributes = {};
         this.children = [];
         this.parentElement = null;
@@ -572,6 +582,203 @@ describe('YouTube Facade', () => {
             'https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0'
         );
         assert.ok(iframe.hasAttribute('allowfullscreen'));
+    });
+});
+
+describe('Booking Week Sync & Mobile Day Strip', () => {
+    let originalDocument;
+    let originalWindow;
+    let originalFetch;
+
+    beforeEach(() => {
+        originalDocument = global.document;
+        originalWindow = global.window;
+        originalFetch = global.fetch;
+    });
+
+    afterEach(() => {
+        global.document = originalDocument;
+        global.window = originalWindow;
+        global.fetch = originalFetch;
+    });
+
+    test('syncBookingUrlState persists week_start and lesson_option and drops legacy week param', () => {
+        const { syncBookingUrlState } = require('./main.js');
+        const replaceCalls = [];
+        global.window = {
+            location: {
+                pathname: '/dashboard/student/booking/',
+                search: '?week=2026-12-01&foo=bar',
+                hash: '',
+            },
+            history: {
+                replaceState: (_state, _title, url) => replaceCalls.push(url),
+            },
+        };
+
+        syncBookingUrlState('2026-12-15', 'regular_50');
+        assert.strictEqual(replaceCalls.length, 1);
+        const parsed = new URL(replaceCalls[0], 'https://example.test');
+        assert.strictEqual(parsed.searchParams.get('week_start'), '2026-12-15');
+        assert.strictEqual(parsed.searchParams.get('lesson_option'), 'regular_50');
+        assert.strictEqual(parsed.searchParams.get('week'), null);
+        assert.strictEqual(parsed.searchParams.get('foo'), 'bar');
+    });
+
+    test('initWeekNav updates This week pill and URL state on Next and Reset clicks', async () => {
+        const { initWeekNav } = require('./main.js');
+        const replaceCalls = [];
+
+        const dayPicker = new MockElement('div');
+        dayPicker.id = 'dayPicker';
+        dayPicker.dataset.weekAjaxUrl = '/dashboard/student/booking/week/';
+        dayPicker.dataset.currentWeekStart = '2026-12-08';
+        dayPicker.dataset.currentDuration = '50';
+        dayPicker.dataset.selectedLessonOption = 'regular_50';
+
+        const prevBtn = new MockElement('button');
+        prevBtn.id = 'weekPrevBtn';
+        prevBtn.dataset.weekStart = '2026-12-01';
+        prevBtn.disabled = true;
+
+        const nextBtn = new MockElement('button');
+        nextBtn.id = 'weekNextBtn';
+        nextBtn.dataset.weekStart = '2026-12-15';
+
+        const resetBtn = new MockElement('button');
+        resetBtn.id = 'weekResetBtn';
+        resetBtn.dataset.weekStart = '2026-12-08';
+        resetBtn.classList.add('d-none');
+
+        const label = new MockElement('span');
+        label.id = 'weekRangeLabel';
+
+        const byId = {
+            dayPicker,
+            weekPrevBtn: prevBtn,
+            weekNextBtn: nextBtn,
+            weekResetBtn: resetBtn,
+            weekRangeLabel: label,
+        };
+
+        const doc = new MockDocument();
+        doc.getElementById = (id) => byId[id] || null;
+        doc.querySelectorAll = () => [];
+        global.document = doc;
+        global.window = {
+            location: {
+                pathname: '/dashboard/student/booking/',
+                search: '',
+                hash: '',
+            },
+            history: {
+                replaceState: (_s, _t, url) => replaceCalls.push(url),
+            },
+        };
+
+        global.fetch = async (url) => {
+            if (url.includes('week_start=2026-12-15')) {
+                return {
+                    ok: true,
+                    json: async () => ({
+                        html: '<div class="day-column" data-day-index="0"></div>',
+                        week_label: 'Dec 15 – Dec 21, 2026',
+                        prev_week_start: '2026-12-08',
+                        next_week_start: '2026-12-22',
+                        can_go_prev: true,
+                        is_future_week: true,
+                        duration_minutes: 50,
+                    }),
+                };
+            }
+            return {
+                ok: true,
+                json: async () => ({
+                    html: '<div class="day-column" data-day-index="0"></div>',
+                    week_label: 'Dec 08 – Dec 14, 2026',
+                    prev_week_start: '2026-12-01',
+                    next_week_start: '2026-12-15',
+                    can_go_prev: false,
+                    is_future_week: false,
+                    duration_minutes: 50,
+                }),
+            };
+        };
+
+        initWeekNav();
+
+        nextBtn.dispatchEvent({ type: 'click' });
+        await new Promise((r) => setTimeout(r, 10));
+        assert.strictEqual(label.textContent, 'Dec 15 – Dec 21, 2026');
+        assert.strictEqual(resetBtn.classList.contains('d-none'), false);
+        assert.strictEqual(dayPicker.dataset.currentWeekStart, '2026-12-15');
+        assert.ok(replaceCalls.at(-1).includes('week_start=2026-12-15'));
+
+        resetBtn.dispatchEvent({ type: 'click' });
+        await new Promise((r) => setTimeout(r, 10));
+        assert.strictEqual(label.textContent, 'Dec 08 – Dec 14, 2026');
+        assert.strictEqual(resetBtn.classList.contains('d-none'), true);
+        assert.strictEqual(dayPicker.dataset.currentWeekStart, '2026-12-08');
+        assert.ok(replaceCalls.at(-1).includes('week_start=2026-12-08'));
+    });
+
+    test('syncMobileDayStrip selects first open day or falls back to day 0 with empty state', () => {
+        const { syncMobileDayStrip } = require('./main.js');
+
+        function buildStrip(hasSlotsAt2) {
+            const dayPicker = new MockElement('div');
+            dayPicker.id = 'dayPicker';
+            const emptyState = new MockElement('div');
+            emptyState.id = 'mobileEmptyWeekState';
+            emptyState.classList.add('d-none');
+
+            const pills = [];
+            const cols = [];
+            for (let i = 0; i < 7; i++) {
+                const pill = new MockElement('button');
+                pill.classList.add('mobile-day-pill');
+                pill.dataset.dayIndex = String(i);
+                pill.dataset.hasSlots = (hasSlotsAt2 && i === 2) ? 'true' : 'false';
+                pills.push(pill);
+
+                const col = new MockElement('div');
+                col.classList.add('day-column');
+                col.dataset.dayIndex = String(i);
+                cols.push(col);
+            }
+
+            dayPicker.querySelectorAll = (sel) => {
+                if (sel === '.mobile-day-pill') return pills;
+                if (sel === '.day-column') return cols;
+                return [];
+            };
+            dayPicker.querySelector = (sel) => {
+                if (sel === '#mobileEmptyWeekState') return emptyState;
+                return null;
+            };
+            return { dayPicker, emptyState, pills, cols };
+        }
+
+        // Case 1: slots exist on day index 2
+        const withSlots = buildStrip(true);
+        syncMobileDayStrip(withSlots.dayPicker);
+        assert.strictEqual(withSlots.pills[2].classList.contains('mobile-day-active'), true);
+        assert.strictEqual(withSlots.pills[2].getAttribute('aria-selected'), 'true');
+        assert.strictEqual(withSlots.cols[2].classList.contains('mobile-day-active'), true);
+        assert.strictEqual(withSlots.emptyState.classList.contains('d-none'), true);
+
+        // Clicking day 4 switches active day
+        withSlots.pills[4].dispatchEvent({ type: 'click' });
+        assert.strictEqual(withSlots.pills[4].classList.contains('mobile-day-active'), true);
+        assert.strictEqual(withSlots.pills[2].classList.contains('mobile-day-active'), false);
+        assert.strictEqual(withSlots.cols[4].classList.contains('mobile-day-active'), true);
+
+        // Case 2: zero slots in week
+        const noSlots = buildStrip(false);
+        syncMobileDayStrip(noSlots.dayPicker);
+        assert.strictEqual(noSlots.pills[0].classList.contains('mobile-day-active'), true);
+        assert.strictEqual(noSlots.cols[0].classList.contains('mobile-day-active'), true);
+        assert.strictEqual(noSlots.emptyState.classList.contains('d-none'), false);
     });
 });
 

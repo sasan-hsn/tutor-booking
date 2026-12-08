@@ -1,12 +1,14 @@
 {% extends "dashboard_base.html" %}
 
 {% block page_content %}
-<h2 class="mb-3">Book a Lesson</h2>
-
-<div class="timezone-note mb-3">
-    <i class="bi bi-globe2"></i>
-    All times shown are in your local timezone: <strong>{{ viewer_timezone }}</strong>
-    (<a href="{% url 'accounts:profile_settings' %}">change</a>)
+<div class="booking-page-header d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <h2 class="mb-0">Book a Lesson</h2>
+    <a href="{% url 'accounts:profile_settings' %}" class="booking-tz-pill" title="Change timezone in profile settings">
+        <i class="bi bi-globe2" aria-hidden="true"></i>
+        <span>{{ viewer_timezone }}</span>
+        <span class="booking-tz-sep" aria-hidden="true">&middot;</span>
+        <span class="booking-tz-change">Change</span>
+    </a>
 </div>
 
 <div class="lesson-option-cards mb-4" id="lessonOptionCards" role="radiogroup" aria-label="Select lesson option">
@@ -24,19 +26,18 @@
         data-title="{{ option.title }}">
         <div class="lesson-option-card-header">
             <span class="lesson-option-title">{{ option.title }}</span>
-            <span class="badge-duration">{{ option.duration_display }}</span>
+            <span class="lesson-option-check" aria-hidden="true">
+                <i class="bi bi-check-circle-fill"></i>
+            </span>
         </div>
         <div class="lesson-option-price-row">
             <span class="lesson-option-price">{{ option.price_display }}</span>
-            {% if option.subtitle %}
-            <span class="lesson-option-subtitle">{{ option.subtitle }}</span>
+            {% if option.package_badge %}
+            <span class="badge bg-success-subtle text-success lesson-option-context-badge">{{ option.package_badge }}</span>
+            {% elif option.key == "trial" %}
+            <span class="badge lesson-option-trial-badge lesson-option-context-badge">New student</span>
             {% endif %}
         </div>
-        {% if option.package_badge %}
-        <div class="mt-2">
-            <span class="badge bg-success-subtle text-success small fw-semibold">{{ option.package_badge }}</span>
-        </div>
-        {% endif %}
     </div>
     {% endfor %}
 </div>
@@ -57,6 +58,11 @@
         aria-label="Next week">
         <i class="bi bi-chevron-right"></i>
     </button>
+
+    <button type="button" class="week-reset-pill {% if not is_future_week %}d-none{% endif %}" id="weekResetBtn"
+        data-week-start="{{ today|date:'Y-m-d' }}">
+        This week
+    </button>
 </div>
 
 <div class="day-picker" id="dayPicker"
@@ -65,6 +71,7 @@
     data-teacher-avatar-url="{{ teacher_profile_picture|default:'' }}"
     data-teacher-avatar-color="{{ teacher_avatar_color }}"
     data-week-ajax-url="{% url 'booking:student_booking_week_ajax' %}"
+    data-student-booking-url="{% url 'booking:student_booking' %}"
     data-book-slot-url="{% url 'booking:book_slot' %}"
     data-topup-url="{% url 'wallet:student_wallet' %}?topup=1"
     data-resend-verification-url="{% url 'accounts:resend_verification_email' %}"
@@ -145,7 +152,10 @@
                         </tr>
                         <tr>
                             <th class="text-muted fw-normal">Lesson Time</th>
-                            <td id="modalLessonTime"></td>
+                            <td>
+                                <span id="modalLessonTime"></span>
+                                <span class="text-muted small ms-1" id="modalLessonTimezone">({{ viewer_timezone }})</span>
+                            </td>
                         </tr>
                     </tbody>
                 </table>
@@ -153,6 +163,7 @@
             <div class="modal-footer">
                 <button type="button" class="btn-minimal" data-bs-dismiss="modal">Cancel</button>
                 <button type="button" class="btn-accent" id="confirmBookingBtn">Next</button>
+                <a href="{% url 'wallet:student_wallet' %}?topup=1" class="btn-accent d-none" id="modalAddFundsBtn">Add Funds to Book &rarr;</a>
             </div>
         </div>
     </div>

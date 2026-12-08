@@ -1,20 +1,47 @@
-{% for day_info in week_data %}
-<div class="day-column {% if not day_info.slots %}day-column-empty{% endif %}">
-    <div class="day-column-header">
-        <span class="day-column-weekday">{{ day_info.day|date:"D" }}</span>
-        <span class="day-column-date">{{ day_info.day|date:"d" }}</span>
-    </div>
+<div class="mobile-day-strip" id="mobileDayStrip" role="tablist" aria-label="Select a day">
+    {% for day_info in week_data %}
+    <button type="button"
+        class="mobile-day-pill {% if not day_info.slots %}mobile-day-pill-empty{% endif %}"
+        role="tab"
+        aria-selected="false"
+        data-day-index="{{ forloop.counter0 }}"
+        data-has-slots="{% if day_info.slots %}true{% else %}false{% endif %}">
+        <span class="mobile-day-weekday">{{ day_info.day|date:"D" }}</span>
+        <span class="mobile-day-date">{{ day_info.day|date:"d" }}</span>
+        <span class="mobile-day-dot {% if day_info.slots %}has-slots{% endif %}" aria-hidden="true"></span>
+    </button>
+    {% endfor %}
+</div>
 
-    <div class="day-column-slots">
-        {% for slot in day_info.slots %}
-        <button type="button" class="slot-pill slot-open" data-weekday="{{ day_info.day|date:'D, M d' }}"
-            data-start-at="{{ slot.start_at.isoformat }}" data-start="{{ slot.local_start_time|time:'H:i' }}"
-            data-end="{{ slot.local_end_time|time:'H:i' }}">
-            {{ slot.local_start_time|time:"H:i" }}
-        </button>
-        {% empty %}
-        <span class="day-column-no-slots">—</span>
+<div class="day-picker-scroll-wrap">
+    <div class="day-picker-columns">
+        {% for day_info in week_data %}
+        <div class="day-column {% if not day_info.slots %}day-column-empty{% endif %}" data-day-index="{{ forloop.counter0 }}">
+            <div class="day-column-header">
+                <span class="day-column-weekday">{{ day_info.day|date:"D" }}</span>
+                <span class="day-column-date">{{ day_info.day|date:"d" }}</span>
+            </div>
+
+            <div class="day-column-slots">
+                {% for slot in day_info.slots %}
+                <button type="button" class="slot-pill slot-open" data-weekday="{{ day_info.day|date:'D, M d' }}"
+                    data-start-at="{{ slot.start_at.isoformat }}" data-start="{{ slot.local_start_time|time:'H:i' }}"
+                    data-end="{{ slot.local_end_time|time:'H:i' }}">
+                    {{ slot.local_start_time|time:"H:i" }}
+                </button>
+                {% empty %}
+                <span class="day-column-no-slots">&mdash;</span>
+                {% endfor %}
+            </div>
+        </div>
         {% endfor %}
     </div>
 </div>
-{% endfor %}
+
+<div class="mobile-empty-week-state d-none" id="mobileEmptyWeekState">
+    <i class="bi bi-calendar-x text-muted mb-2" aria-hidden="true"></i>
+    <p class="text-muted small mb-2">No open slots available this week.</p>
+    <button type="button" class="btn-accent btn-sm mobile-check-next-week-btn" id="mobileCheckNextWeekBtn">
+        Check Next Week &rarr;
+    </button>
+</div>

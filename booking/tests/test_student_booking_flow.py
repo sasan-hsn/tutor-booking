@@ -161,3 +161,98 @@ class StudentBookingFlowTests(RoleTestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data.get("duration_minutes"), 50)
+
+    def test_student_booking_accepts_week_start_and_week_fallback_alias(self):
+        today = timezone.localdate()
+        next_week = today + timedelta(days=7)
+        two_weeks = today + timedelta(days=14)
+
+        resp_week_start = self.student_client.get(
+            reverse("booking:student_booking"),
+            {"week_start": next_week.isoformat()},
+        )
+        self.assertEqual(resp_week_start.status_code, 200)
+        self.assertEqual(resp_week_start.context["week_start"], next_week)
+        self.assertTrue(resp_week_start.context["is_future_week"])
+        self.assertEqual(
+            resp_week_start.context["viewer_timezone"], self.student_user.timezone
+        )
+
+        # Fallback alias ?week=YYYY-MM-DD
+        resp_week_alias = self.student_client.get(
+            reverse("booking:student_booking"),
+            {"week": two_weeks.isoformat()},
+        )
+        self.assertEqual(resp_week_alias.status_code, 200)
+        self.assertEqual(resp_week_alias.context["week_start"], two_weeks)
+        self.assertTrue(resp_week_alias.context["is_future_week"])
+
+        # week_start takes precedence over week
+        resp_precedence = self.student_client.get(
+            reverse("booking:student_booking"),
+            {"week_start": next_week.isoformat(), "week": two_weeks.isoformat()},
+        )
+        self.assertEqual(resp_precedence.status_code, 200)
+        self.assertEqual(resp_precedence.context["week_start"], next_week)
+
+    def test_ajax_week_reload_returns_is_future_week_flag(self):
+        today = timezone.localdate()
+        next_week = today + timedelta(days=7)
+
+        resp_current = self.student_client.get(
+            reverse("booking:student_booking_week_ajax"),
+            {"week_start": today.isoformat()},
+        )
+        self.assertEqual(resp_current.status_code, 200)
+        self.assertFalse(resp_current.json()["is_future_week"])
+
+        resp_future = self.student_client.get(
+            reverse("booking:student_booking_week_ajax"),
+            {"week_start": next_week.isoformat()},
+        )
+        self.assertEqual(resp_future.status_code, 200)
+        self.assertTrue(resp_future.json()["is_future_week"])
+
+    def test_booking_sources_data_exposes_prices_and_trial_coverage(self):
+        response = self.student_client.get(reverse("booking:student_booking"))
+        self.assertEqual(response.status_code, 200)
+        sources = response.context["booking_sources_data"]
+        self.assertEqual(sources["price_trial"], "10.00")
+        self.assertEqual(sources["price_25"], "22.00")
+        self.assertEqual(sources["price_50"], "40.00")
+        self.assertIn("wallet_covers_trial", sources)
+        self.assertIn("payments_enabled", sources)
+
+    def test_booking_page_renders_compact_header_this_week_pill_and_terms_summary(self):
+        today = timezone.localdate()
+        next_week = today + timedelta(days=7)
+
+        resp_current = self.student_client.get(reverse("booking:student_booking"))
+        self.assertEqual(resp_current.status_code, 200)
+        html_current = resp_current.content.decode()
+        self.assertIn("booking-tz-pill", html_current)
+        self.assertIn(self.student_user.timezone, html_current)
+        self.assertIn("New student", html_current)
+        self.assertIn('id="weekResetBtn"', html_current)
+        self.assertIn('id="modalLessonTimezone"', html_current)
+        self.assertIn('id="modalAddFundsBtn"', html_current)
+        self.assertIn("Quick Summary", html_current)
+        self.assertNotIn("or payout requests", html_current)
+
+        # Future week removes d-none from This week pill
+        resp_future = self.student_client.get(
+            reverse("booking:student_booking"),
+            {"week_start": next_week.isoformat()},
+        )
+        self.assertEqual(resp_future.status_code, 200)
+        html_future = resp_future.content.decode()
+        self.assertIn('class="week-reset-pill "', html_future)
+
+    def test_mobile_day_strip_and_empty_week_state_rendered_in_day_picker(self):
+        response = self.student_client.get(reverse("booking:student_booking"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn('id="mobileDayStrip"', html)
+        self.assertIn('id="mobileEmptyWeekState"', html)
+        self.assertIn('id="mobileCheckNextWeekBtn"', html)
+        self.assertIn("Check Next Week", html)
