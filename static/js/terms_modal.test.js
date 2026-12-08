@@ -17,6 +17,15 @@ class MockClassList {
     contains(name) {
         return this.classes.has(name);
     }
+    toggle(name, force) {
+        const shouldAdd = force !== undefined ? Boolean(force) : !this.classes.has(name);
+        if (shouldAdd) {
+            this.add(name);
+        } else {
+            this.remove(name);
+        }
+        return shouldAdd;
+    }
 }
 
 class MockEl {
@@ -380,5 +389,87 @@ describe('Terms Acceptance Modal & Action Resumption', () => {
         );
         assert.strictEqual(elements.modalTopupLink.attributes.href, '/wallet/?topup=1');
         assert.strictEqual(elements.confirmBookingBtn.disabled, false);
+    });
+
+    test('Source-aware gate: insufficient wallet replaces Next with Add Funds to Book and builds return URL', () => {
+        elements.bookingPaymentSourcesData = new MockEl('SCRIPT', 'bookingPaymentSourcesData');
+        elements.bookingPaymentSourcesData.textContent = JSON.stringify({
+            packages_by_duration: { '25': [], '50': [] },
+            payments_enabled: true,
+            wallet_available_balance: '5.00',
+            price_trial: '10.00',
+            price_25: '22.00',
+            price_50: '40.00',
+            wallet_covers_trial: false,
+            wallet_covers_25: false,
+            wallet_covers_50: false,
+        });
+        elements.modalAddFundsBtn = new MockEl('A', 'modalAddFundsBtn');
+        elements.modalAddFundsBtn.classList.add('d-none');
+        elements.modalLessonPrice = new MockEl('TD', 'modalLessonPrice');
+        elements.modalFundingSourceRow = new MockEl('TR', 'modalFundingSourceRow');
+        elements.modalFundingSource = new MockEl('DIV', 'modalFundingSource');
+        elements.modalFundingSourceHorizon = new MockEl('DIV', 'modalFundingSourceHorizon');
+        elements.dayPicker.dataset.currentWeekStart = '2026-12-15';
+        elements.dayPicker.dataset.studentBookingUrl = '/dashboard/student/booking/';
+
+        mainModule.updateModalFundingDisplay('$40.00', 'regular_50', 50);
+
+        assert.strictEqual(elements.modalInsufficientBalanceAlert.classList.contains('d-none'), false);
+        assert.strictEqual(
+            elements.modalInsufficientBalanceText.textContent,
+            'You need $40.00 to book this lesson (your available balance is $5.00).'
+        );
+        assert.strictEqual(elements.confirmBookingBtn.classList.contains('d-none'), true);
+        assert.strictEqual(elements.confirmBookingBtn.disabled, true);
+        assert.strictEqual(elements.modalAddFundsBtn.classList.contains('d-none'), false);
+        assert.strictEqual(
+            elements.modalAddFundsBtn.attributes.href,
+            '/wallet/?topup=1&next=%2Fdashboard%2Fstudent%2Fbooking%2F&lesson_option=regular_50&week_start=2026-12-15'
+        );
+    });
+
+    test('Source-aware gate: $0.00 wallet student with eligible package credit defaults to package and can book', () => {
+        elements.bookingPaymentSourcesData = new MockEl('SCRIPT', 'bookingPaymentSourcesData');
+        elements.bookingPaymentSourcesData.textContent = JSON.stringify({
+            packages_by_duration: {
+                '25': [],
+                '50': [
+                    {
+                        id: 42,
+                        title: '5-Pack 50m',
+                        duration_minutes: 50,
+                        available_credits: 4,
+                        total_credits: 5,
+                        deadline_label: 'Expires Jan 10',
+                        horizon_label: 'Book lessons up to Jan 17, 2027',
+                        option_label: '5-Pack 50m (4 credits left · Expires Jan 10)',
+                    },
+                ],
+            },
+            payments_enabled: true,
+            wallet_available_balance: '0.00',
+            price_trial: '10.00',
+            price_25: '22.00',
+            price_50: '40.00',
+            wallet_covers_trial: false,
+            wallet_covers_25: false,
+            wallet_covers_50: false,
+        });
+        elements.modalAddFundsBtn = new MockEl('A', 'modalAddFundsBtn');
+        elements.modalAddFundsBtn.classList.add('d-none');
+        elements.modalLessonPrice = new MockEl('TD', 'modalLessonPrice');
+        elements.modalFundingSourceRow = new MockEl('TR', 'modalFundingSourceRow');
+        elements.modalFundingSource = new MockEl('DIV', 'modalFundingSource');
+        elements.modalFundingSourceHorizon = new MockEl('DIV', 'modalFundingSourceHorizon');
+
+        mainModule.updateModalFundingDisplay('$40.00', 'regular_50', 50);
+
+        assert.strictEqual(elements.modalInsufficientBalanceAlert.classList.contains('d-none'), true);
+        assert.strictEqual(elements.confirmBookingBtn.classList.contains('d-none'), false);
+        assert.strictEqual(elements.confirmBookingBtn.disabled, false);
+        assert.strictEqual(elements.modalAddFundsBtn.classList.contains('d-none'), true);
+        assert.strictEqual(elements.modalLessonPrice.textContent, '1 Package Credit');
+        assert.strictEqual(elements.confirmBookingBtn.dataset.studentPackageId, '42');
     });
 });

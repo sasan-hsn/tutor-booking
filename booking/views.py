@@ -236,7 +236,7 @@ def student_booking(request):
     student_tz = ZoneInfo(request.user.timezone)
     today = timezone.localtime(timezone.now(), student_tz).date()
 
-    week_start_param = request.GET.get("week_start")
+    week_start_param = request.GET.get("week_start") or request.GET.get("week")
     if week_start_param:
         try:
             week_start = date.fromisoformat(week_start_param)
@@ -333,6 +333,7 @@ def student_booking(request):
         "next_week_start": week_start + timedelta(days=7),
         "prev_week_start": prev_week_start,
         "can_go_prev": can_go_prev,
+        "is_future_week": week_start > today,
         "today": today,
         "teacher": teacher,
         "lesson_options": lesson_options,
@@ -425,6 +426,8 @@ def student_booking_week_ajax(request):
             "prev_week_start": prev_week_start.isoformat(),
             "next_week_start": (week_start + timedelta(days=7)).isoformat(),
             "can_go_prev": can_go_prev,
+            "is_future_week": week_start > today,
+            "today_week_start": today.isoformat(),
             "viewer_timezone": request.user.timezone,
             "duration_minutes": duration_minutes,
         }

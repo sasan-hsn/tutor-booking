@@ -9,8 +9,16 @@
             </div>
             <div class="modal-body">
                 <p class="small text-muted mb-2">
-                    Please review and accept Version {{ terms_version }} before continuing with bookings, wallet top-ups, or payout requests.
+                    Please review and accept Version {{ terms_version }} before continuing with bookings or wallet top-ups.
                 </p>
+                <div class="terms-quick-summary rounded p-3 mb-3">
+                    <div class="fw-semibold small text-uppercase text-muted mb-2">Quick Summary</div>
+                    <ul class="small mb-0 ps-3">
+                        <li>Lessons are funded from your active package credits or wallet available balance.</li>
+                        <li>Cancellations more than 24 hours before start time are refunded in full; late cancellations may incur a policy fee.</li>
+                        <li>Wallet top-ups, package expirations, and dispute resolutions follow the platform's financial policy below.</li>
+                    </ul>
+                </div>
                 <div class="terms-scroll-body border rounded p-3 mb-3 bg-light" id="termsDocumentBody">
                     {{ terms_html }}
                 </div>

@@ -335,14 +335,88 @@ function scrollToTargetLessonCard() {
 /* --------------------------------------------------------------------------
    4. Student Booking Flow
    -------------------------------------------------------------------------- */
+function syncBookingUrlState(weekStart, lessonOption) {
+    if (
+        typeof window === 'undefined'
+        || !window.location
+        || !window.history
+        || typeof window.history.replaceState !== 'function'
+    ) {
+        return;
+    }
+    const params = new URLSearchParams(window.location.search || '');
+    params.delete('week');
+    if (weekStart) {
+        params.set('week_start', weekStart);
+    }
+    if (lessonOption) {
+        params.set('lesson_option', lessonOption);
+    }
+    const queryString = params.toString();
+    const nextUrl = `${window.location.pathname || ''}${queryString ? `?${queryString}` : ''}${window.location.hash || ''}`;
+    window.history.replaceState(null, '', nextUrl);
+}
+
+function syncMobileDayStrip(dayPickerEl) {
+    const root = dayPickerEl || document.getElementById('dayPicker');
+    if (!root) return;
+
+    const pills = root.querySelectorAll('.mobile-day-pill');
+    const cols = root.querySelectorAll('.day-column');
+    const emptyState = root.querySelector('#mobileEmptyWeekState');
+    if (!pills.length || !cols.length) return;
+
+    function activateDay(dayIdx) {
+        const targetIdx = String(dayIdx);
+        pills.forEach((pill) => {
+            const isActive = String(pill.dataset.dayIndex) === targetIdx;
+            pill.classList.toggle('mobile-day-active', isActive);
+            pill.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        });
+        cols.forEach((col) => {
+            const isActive = String(col.dataset.dayIndex) === targetIdx;
+            col.classList.toggle('mobile-day-active', isActive);
+        });
+    }
+
+    const firstOpenPill = Array.from(pills).find((p) => p.dataset.hasSlots === 'true');
+    const hasAnySlots = Boolean(firstOpenPill);
+    const initialIdx = firstOpenPill ? firstOpenPill.dataset.dayIndex : (pills[0].dataset.dayIndex || '0');
+    activateDay(initialIdx);
+
+    if (emptyState) {
+        emptyState.classList.toggle('d-none', hasAnySlots);
+    }
+
+    pills.forEach((pill) => {
+        if (pill.dataset.stripBound === 'true') return;
+        pill.dataset.stripBound = 'true';
+        pill.addEventListener('click', () => {
+            activateDay(pill.dataset.dayIndex);
+        });
+    });
+
+    const checkNextBtn = root.querySelector('#mobileCheckNextWeekBtn');
+    if (checkNextBtn && checkNextBtn.dataset.stripBound !== 'true') {
+        checkNextBtn.dataset.stripBound = 'true';
+        checkNextBtn.addEventListener('click', () => {
+            const nextBtn = document.getElementById('weekNextBtn');
+            if (nextBtn) nextBtn.click();
+        });
+    }
+}
+
 function initWeekNav() {
     const dayPicker = document.getElementById('dayPicker');
     if (!dayPicker) return;
 
     const prevBtn = document.getElementById('weekPrevBtn');
     const nextBtn = document.getElementById('weekNextBtn');
+    const resetBtn = document.getElementById('weekResetBtn');
     const label = document.getElementById('weekRangeLabel');
     const weekAjaxUrl = dayPicker.dataset.weekAjaxUrl;
+
+    syncMobileDayStrip(dayPicker);
 
     async function loadWeek(weekStart, duration) {
         if (!duration) {
@@ -364,6 +438,16 @@ function initWeekNav() {
             nextBtn.dataset.weekStart = data.next_week_start;
             dayPicker.dataset.currentWeekStart = weekStart;
             dayPicker.dataset.currentDuration = data.duration_minutes || duration;
+
+            if (resetBtn) {
+                resetBtn.classList.toggle('d-none', !data.is_future_week);
+                if (data.today_week_start) {
+                    resetBtn.dataset.weekStart = data.today_week_start;
+                }
+            }
+
+            syncMobileDayStrip(dayPicker);
+            syncBookingUrlState(weekStart, dayPicker.dataset.selectedLessonOption || '');
         } catch (err) {
             console.error('Error loading week slots:', err);
         } finally {
@@ -379,6 +463,11 @@ function initWeekNav() {
     if (nextBtn) {
         nextBtn.addEventListener('click', () => {
             loadWeek(nextBtn.dataset.weekStart, dayPicker.dataset.currentDuration);
+        });
+    }
+    if (resetBtn) {
+        resetBtn.addEventListener('click', () => {
+            loadWeek(resetBtn.dataset.weekStart, dayPicker.dataset.currentDuration);
         });
     }
 
@@ -400,9 +489,10 @@ function initWeekNav() {
         dayPicker.dataset.selectedLessonOption = newOption;
 
         const currentLoadedDuration = parseInt(dayPicker.dataset.currentDuration, 10);
+        const currentWeekStart = dayPicker.dataset.currentWeekStart || '';
         syncBookingPaymentSourceSelector(newOption, newDuration);
+        syncBookingUrlState(currentWeekStart, newOption);
         if (newDuration !== currentLoadedDuration) {
-            const currentWeekStart = dayPicker.dataset.currentWeekStart || '';
             loadWeek(currentWeekStart, newDuration);
         }
     }
@@ -473,12 +563,56 @@ function getSelectedBookingFundingInfo(lessonOption, durationMinutes) {
     return null;
 }
 
+function buildBookingTopupUrl(lessonOption, weekStart) {
+    const dayPicker = document.getElementById('dayPicker');
+    const baseTopupUrl = (dayPicker && dayPicker.dataset.topupUrl) || '/wallet/?topup=1';
+    const nextPath = (dayPicker && dayPicker.dataset.studentBookingUrl) || '/dashboard/student/booking/';
+    const [basePath, existingQuery = ''] = baseTopupUrl.split('?');
+    const params = new URLSearchParams(existingQuery);
+    params.set('next', nextPath);
+    if (lessonOption) params.set('lesson_option', lessonOption);
+    if (weekStart) params.set('week_start', weekStart);
+    return `${basePath}?${params.toString()}`;
+}
+
+function getWalletCoverageForOption(sourcesData, lessonOption) {
+    if (!sourcesData || sourcesData.payments_enabled === false) {
+        return {
+            sufficient: true,
+            price: '0.00',
+            balance: sourcesData ? (sourcesData.wallet_available_balance || '0.00') : '0.00',
+        };
+    }
+    let sufficient = true;
+    let price = '0.00';
+    if (lessonOption === 'trial') {
+        sufficient = Boolean(sourcesData.wallet_covers_trial);
+        price = sourcesData.price_trial || '0.00';
+    } else if (lessonOption === 'regular_25') {
+        sufficient = Boolean(sourcesData.wallet_covers_25);
+        price = sourcesData.price_25 || '0.00';
+    } else {
+        sufficient = Boolean(sourcesData.wallet_covers_50);
+        price = sourcesData.price_50 || '0.00';
+    }
+    return {
+        sufficient,
+        price,
+        balance: sourcesData.wallet_available_balance || '0.00',
+    };
+}
+
 function updateModalFundingDisplay(basePriceDisplay, lessonOption, durationMinutes) {
     const confirmBtn = document.getElementById('confirmBookingBtn');
+    const addFundsBtn = document.getElementById('modalAddFundsBtn');
     const priceEl = document.getElementById('modalLessonPrice');
     const fundingRow = document.getElementById('modalFundingSourceRow');
     const fundingCell = document.getElementById('modalFundingSource');
     const fundingHorizonCell = document.getElementById('modalFundingSourceHorizon');
+    const insufficientAlert = document.getElementById('modalInsufficientBalanceAlert');
+    const insufficientText = document.getElementById('modalInsufficientBalanceText');
+    const modalTopupLink = document.getElementById('modalTopupLink');
+    const dayPicker = document.getElementById('dayPicker');
 
     const activeOption = lessonOption || (confirmBtn && confirmBtn.dataset.lessonOption) || '';
     const activeDuration = durationMinutes
@@ -516,6 +650,46 @@ function updateModalFundingDisplay(basePriceDisplay, lessonOption, durationMinut
         }
         if (priceEl && resolvedBasePrice !== '') {
             priceEl.textContent = resolvedBasePrice;
+        }
+    }
+
+    const sourcesData = getParsedBookingSourcesData();
+    if (!sourcesData) return;
+
+    const isWalletSource = !fundingInfo || !fundingInfo.isPackage;
+    const coverage = isWalletSource ? getWalletCoverageForOption(sourcesData, activeOption) : { sufficient: true };
+
+    if (isWalletSource && !coverage.sufficient) {
+        const weekStart = (dayPicker && dayPicker.dataset.currentWeekStart) || '';
+        const topupUrl = buildBookingTopupUrl(activeOption, weekStart);
+        if (insufficientText) {
+            insufficientText.textContent = `You need $${coverage.price} to book this lesson (your available balance is $${coverage.balance}).`;
+        }
+        if (modalTopupLink) {
+            modalTopupLink.setAttribute('href', topupUrl);
+            modalTopupLink.classList.add('d-none');
+        }
+        if (insufficientAlert) {
+            insufficientAlert.classList.remove('d-none');
+        }
+        if (confirmBtn) {
+            confirmBtn.classList.add('d-none');
+            confirmBtn.disabled = true;
+        }
+        if (addFundsBtn) {
+            addFundsBtn.setAttribute('href', topupUrl);
+            addFundsBtn.classList.remove('d-none');
+        }
+    } else {
+        if (insufficientAlert) {
+            insufficientAlert.classList.add('d-none');
+        }
+        if (confirmBtn) {
+            confirmBtn.classList.remove('d-none');
+            confirmBtn.disabled = false;
+        }
+        if (addFundsBtn) {
+            addFundsBtn.classList.add('d-none');
         }
     }
 }
@@ -741,6 +915,7 @@ function initBookingModal() {
         }
         if (modalTopupLink) {
             modalTopupLink.setAttribute('href', defaultTopupUrl);
+            modalTopupLink.classList.remove('d-none');
         }
     }
 
@@ -842,12 +1017,13 @@ function initBookingModal() {
         confirmBtn.dataset.lessonDurationMinutes = String(durationNum);
         confirmBtn.dataset.startAt = slotBtn.dataset.startAt;
         confirmBtn.dataset.lessonOption = lessonOption;
-        syncBookingPaymentSourceSelector(lessonOption, durationNum);
-        updateModalFundingDisplay(priceDisplay, lessonOption, durationNum);
         confirmBtn.disabled = false;
         confirmBtn.textContent = 'Next';
+        confirmBtn.classList.remove('d-none');
         resetVerificationAlert();
         resetInsufficientBalanceAlert();
+        syncBookingPaymentSourceSelector(lessonOption, durationNum);
+        updateModalFundingDisplay(priceDisplay, lessonOption, durationNum);
 
         modal.show();
     });
@@ -947,6 +1123,7 @@ function initBookingModal() {
                     }
                     if (modalTopupLink) {
                         modalTopupLink.setAttribute('href', topupUrl);
+                        modalTopupLink.classList.remove('d-none');
                     }
                     insufficientBalanceAlert.classList.remove('d-none');
                     resetConfirmBtn(false);
@@ -965,6 +1142,7 @@ function initBookingModal() {
             }
 
             modal.hide();
+            syncBookingUrlState(dayPicker.dataset.currentWeekStart || '', lessonOptionVal);
             window.location.reload();
         } catch (err) {
             alert('Network error. Please check your connection and try again.');
@@ -2566,7 +2744,11 @@ if (typeof module !== 'undefined' && module.exports) {
         scrollToTargetLessonCard,
         syncBookingPaymentSourceSelector,
         updateBookingSourceHorizonNote,
+        updateModalFundingDisplay,
         getSelectedBookingFundingInfo,
+        syncBookingUrlState,
+        syncMobileDayStrip,
+        initWeekNav,
         initPasswordToggles,
         initSignupTimezoneDetection,
         initYouTubeFacades,

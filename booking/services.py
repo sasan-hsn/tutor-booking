@@ -421,9 +421,20 @@ def get_student_booking_payment_sources(
         if teacher and teacher.lesson_price is not None
         else Decimal("0.00")
     )
+    price_trial = (
+        teacher.trial_price
+        if teacher and teacher.offers_trial and teacher.trial_price is not None
+        else Decimal("0.00")
+    )
+    payments_enabled = bool(tenant is not None and tenant.payments_enabled)
     return {
         "packages_by_duration": packages_by_duration,
+        "payments_enabled": payments_enabled,
         "wallet_available_balance": f"{snapshot.available_balance:.2f}",
+        "price_trial": f"{price_trial:.2f}",
+        "price_25": f"{price_25:.2f}",
+        "price_50": f"{price_50:.2f}",
+        "wallet_covers_trial": snapshot.available_balance >= price_trial,
         "wallet_covers_25": snapshot.available_balance >= price_25,
         "wallet_covers_50": snapshot.available_balance >= price_50,
     }
