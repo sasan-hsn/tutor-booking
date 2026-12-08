@@ -278,3 +278,176 @@ class StorefrontTabsAndOffersTests(RoleTestCase):
         res_incomplete = self.student_client.get(reverse("portfolio:landing_page"))
         self.assertNotContains(res_incomplete, "5-Lesson Pack (50 min)")
         self.assertNotContains(res_incomplete, "data-checkout-offer")
+
+
+class LandingPageYouTubeFacadeTests(RoleTestCase):
+    def setUp(self):
+        super().setUp()
+        self.teacher = self.teacher_user.teacher_profile
+
+    def test_extract_youtube_id_supports_four_url_patterns_and_non_youtube_fallback(
+        self,
+    ):
+        from portfolio.views import extract_youtube_id
+
+        cases = [
+            ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "dQw4w9WgXcQ"),
+            (
+                "https://m.youtube.com/watch?time_continue=5&v=dQw4w9WgXcQ&feature=share",
+                "dQw4w9WgXcQ",
+            ),
+            ("https://youtu.be/dQw4w9WgXcQ?si=abc123", "dQw4w9WgXcQ"),
+            ("https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0", "dQw4w9WgXcQ"),
+            ("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ", "dQw4w9WgXcQ"),
+            ("https://www.youtube.com/shorts/dQw4w9WgXcQ", "dQw4w9WgXcQ"),
+            ("https://player.vimeo.com/video/123456789", None),
+            ("", None),
+            (None, None),
+        ]
+        for url, expected in cases:
+            with self.subTest(url=url):
+                self.assertEqual(extract_youtube_id(url), expected)
+
+    def test_landing_page_renders_youtube_facade_without_eager_iframe(self):
+        self.teacher.intro_video_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        self.teacher.save(update_fields=["intro_video_url"])
+
+        response = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+
+        self.assertIn('data-youtube-id="dQw4w9WgXcQ"', html)
+        self.assertIn("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg", html)
+        self.assertIn("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", html)
+        self.assertNotIn("<iframe", html)
+
+    def test_landing_page_falls_back_to_iframe_for_non_youtube_url(self):
+        self.teacher.intro_video_url = "https://player.vimeo.com/video/123456789"
+        self.teacher.save(update_fields=["intro_video_url"])
+
+        response = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+
+        self.assertIn('<iframe src="https://player.vimeo.com/video/123456789"', html)
+        self.assertNotIn("data-youtube-id=", html)
+
+
+class LandingPageHeroAndHowItWorksTests(RoleTestCase):
+    def setUp(self):
+        super().setUp()
+        self.teacher = self.teacher_user.teacher_profile
+        self.teacher.bio = "Line one.\nLine two."
+        self.teacher.teaching_philosophy = "Student-first approach."
+        self.teacher.save(update_fields=["bio", "teaching_philosophy"])
+
+    def test_hero_ctas_and_prose_classes_and_how_it_works_section(self):
+        response = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+
+        self.assertIn("Book a Lesson", html)
+        self.assertIn('href="#rates"', html)
+        self.assertIn("View Lesson Rates", html)
+        self.assertIn('class="landing-prose"', html)
+        self.assertIn('id="how-it-works"', html)
+        self.assertIn("Book Your Lesson", html)
+        self.assertIn("Add Funds or Pick a Package", html)
+        self.assertIn("Learn 1-on-1 Live", html)
+
+    def test_teacher_hero_cta_still_links_to_dashboard(self):
+        response = self.teacher_client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Go to Dashboard")
+
+
+class LandingPageTestimonialsTests(RoleTestCase):
+    def setUp(self):
+        super().setUp()
+        self.teacher = self.teacher_user.teacher_profile
+
+    def test_testimonials_section_and_nav_link_omitted_when_zero_approved_reviews(self):
+        response = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+
+        self.assertNotIn('id="testimonials"', html)
+        self.assertNotIn("No reviews yet.", html)
+        self.assertNotIn("#testimonials", html)
+
+    def test_testimonials_renders_capitalized_names_and_equal_height_cards_when_reviews_exist(
+        self,
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from booking.models import Booking, Review
+
+        now = timezone.now()
+        booking = Booking.objects.create(
+            teacher=self.teacher,
+            student=self.student_user,
+            start_at=now - timedelta(hours=2),
+            end_at=now - timedelta(hours=1),
+            status=Booking.Status.COMPLETED,
+        )
+        Review.objects.create(
+            student=self.student_user,
+            booking=booking,
+            rating=5,
+            comment="Great lesson!",
+            is_approved=True,
+        )
+
+        response = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+
+        self.assertIn('id="testimonials"', html)
+        self.assertIn("#testimonials", html)
+        self.assertIn("text-capitalize", html)
+        self.assertIn("testimonial-card d-flex flex-column", html)
+        self.assertIn("flex-grow-1", html)
+
+
+class LandingPageRatesPolishTests(RoleTestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.teacher = cls.teacher_user.teacher_profile
+        cls.tenant = Tenant.objects.get(teacher_profile=cls.teacher)
+
+    def setUp(self):
+        super().setUp()
+        self.teacher.lesson_price = Decimal("40.00")
+        self.teacher.lesson_price_25 = Decimal("22.00")
+        self.teacher.offers_trial = True
+        self.teacher.trial_price = Decimal("2.00")
+        self.teacher.save()
+        self.tenant.payments_enabled = True
+        self.tenant.save(update_fields=["payments_enabled"])
+
+    def test_teacher_preview_standardizes_all_rate_cards_to_disabled_teacher_preview(
+        self,
+    ):
+        response = self.teacher_client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+
+        # Trial + 1 Lesson (50m & 25m) + 10-pack/5-pack (50m & 25m) -> all use disabled Teacher Preview
+        self.assertGreaterEqual(html.count("Teacher Preview"), 5)
+        self.assertNotIn("Go to Dashboard</a>", html)
+        # Hero still has Go to Dashboard, but rate cards should not have active storefront-checkout-btn
+        self.assertNotIn("storefront-checkout-btn", html)
+
+    def test_best_value_package_has_featured_anchor_and_reassurance_line_renders(self):
+        response = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+
+        self.assertIn("card-offer-featured", html)
+        self.assertIn("Best Value", html)
+        self.assertIn("rate-reassurance-note", html)
+        self.assertIn("trial-cta-actions", html)
+        self.assertIn("trial-cta-btn", html)

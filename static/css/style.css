@@ -221,6 +221,55 @@ h1, h2, h3, h4, h5, h6,
     transform: translateX(4px);
 }
 
+.btn-hero-secondary {
+    display: inline-block;
+    padding: 0.8rem 1.75rem;
+    border-radius: var(--radius-full);
+    border: 1.5px solid var(--sage-border);
+    background-color: var(--bg-card);
+    color: var(--text-main);
+    font-weight: 600;
+    font-size: 1rem;
+    text-decoration: none;
+    transition: all 0.2s ease;
+}
+
+.btn-hero-secondary:hover {
+    border-color: var(--primary-blue);
+    background-color: var(--sage-soft);
+    color: var(--primary-blue-hover);
+}
+
+.landing-prose {
+    max-width: 65ch;
+    line-height: 1.7;
+    white-space: pre-line;
+}
+
+.how-it-works-step {
+    background-color: var(--bg-main);
+    border-color: var(--border-color) !important;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.how-it-works-step:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-sm);
+}
+
+.how-it-works-number {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background-color: var(--sage-soft);
+    color: var(--primary-blue-hover);
+    font-weight: 700;
+    font-size: 0.95rem;
+}
+
 .btn-primary,
 .btn-sage {
     --bs-btn-color: #ffffff;
@@ -443,11 +492,11 @@ h1, h2, h3, h4, h5, h6,
 }
 
 .scroll-arrow-left {
-    left: -6px;
+    left: 8px;
 }
 
 .scroll-arrow-right {
-    right: -6px;
+    right: 8px;
 }
 
 .scroll-arrow.is-hidden {
@@ -604,6 +653,61 @@ h1, h2, h3, h4, h5, h6,
     left: 0;
     width: 100%;
     height: 100%;
+    border: 0;
+}
+
+.video-facade-btn {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background-color: #000;
+    cursor: pointer;
+    display: block;
+}
+
+.video-facade-thumb {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 0.3s ease, filter 0.3s ease;
+}
+
+.video-facade-btn:hover .video-facade-thumb {
+    transform: scale(1.02);
+    filter: brightness(0.9);
+}
+
+.video-facade-play {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 68px;
+    height: 48px;
+    border-radius: 14px;
+    background-color: rgba(33, 33, 33, 0.88);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.9rem;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+    transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+.video-facade-btn:hover .video-facade-play,
+.video-facade-btn:focus-visible .video-facade-play {
+    background-color: #ff0000;
+    transform: translate(-50%, -50%) scale(1.06);
+}
+
+.video-facade-btn:focus-visible {
+    outline: 3px solid var(--sage-primary);
+    outline-offset: 2px;
 }
 
 /* Cards & Testimonials */
@@ -623,7 +727,7 @@ h1, h2, h3, h4, h5, h6,
 
 .testimonial-card {
     flex: 0 0 calc((100% - 2rem) / 3);
-    min-height: 100%;
+    align-self: stretch;
     scroll-snap-align: start;
 }
 
@@ -635,7 +739,7 @@ h1, h2, h3, h4, h5, h6,
 
 @media (max-width: 576px) {
     .testimonial-card {
-        flex: 0 0 100%;
+        flex: 0 0 85%;
     }
 }
 
@@ -647,7 +751,33 @@ h1, h2, h3, h4, h5, h6,
     #testimonials .lesson-cards-scroll {
         scroll-snap-type: x mandatory;
         -webkit-overflow-scrolling: touch;
+        padding-right: 1rem;
     }
+}
+
+#testimonials {
+    overflow-x: hidden;
+}
+
+#testimonials .lesson-cards-wrapper {
+    overflow: hidden;
+}
+
+#testimonials .lesson-cards-scroll {
+    align-items: stretch;
+}
+
+.testimonial-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: var(--sage-border);
+    transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+.testimonial-dot.is-active {
+    background-color: var(--primary-blue);
+    transform: scale(1.2);
 }
 
 /* Certificates */
@@ -3874,6 +4004,44 @@ details.finance-history-disclosure > summary {
     border-radius: var(--radius-full) !important;
     padding: 0.65rem 1.35rem;
     font-weight: 600;
+}
+
+.trial-cta-btn {
+    white-space: nowrap;
+}
+
+@media (max-width: 575.98px) {
+    .trial-cta-actions {
+        width: 100%;
+    }
+
+    .trial-cta-btn {
+        width: 100%;
+        text-align: center;
+    }
+}
+
+.card-offer-featured {
+    border: 2px solid var(--primary-blue) !important;
+}
+
+.badge-offer-featured {
+    display: inline-flex;
+    align-items: center;
+    background-color: var(--sage-soft);
+    color: var(--primary-blue-hover);
+    border: 1px solid var(--sage-border);
+    font-weight: 700;
+    font-size: 0.72rem;
+    letter-spacing: 0.02em;
+    padding: 0.2rem 0.6rem;
+    border-radius: var(--radius-full);
+    white-space: nowrap;
+}
+
+.rate-breakdown-text,
+.rate-reassurance-note {
+    color: var(--slate-chip-text);
 }
 
 .badge-offer-discount {

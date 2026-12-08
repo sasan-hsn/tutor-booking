@@ -8,15 +8,15 @@
                             <h5 class="fw-bold mb-0">1 Lesson</h5>
                             <span class="badge text-bg-light border">{{ duration_minutes }} min</span>
                         </div>
-                        <p class="small text-muted mb-3">{{ single_description }} &middot; {{ duration_minutes }} min</p>
+                        <p class="small rate-breakdown-text mb-3">{{ single_description }} &middot; {{ duration_minutes }} min</p>
                         <div class="d-flex align-items-baseline gap-1 mb-1">
                             <span class="fs-2 fw-bold text-dark tabular-nums">${{ single_price|default:"0.00"|floatformat:2 }}</span>
-                            <span class="text-muted small">/ {{ duration_minutes }} min</span>
+                            <span class="rate-breakdown-text small">/ {{ duration_minutes }} min</span>
                         </div>
-                        <div class="small text-muted mb-3">Pay as you go</div>
+                        <div class="small rate-breakdown-text mb-3">Pay as you go</div>
                     </div>
                     {% if user.is_authenticated and user.role == 'teacher' %}
-                    <a href="{% url 'booking:teacher_dashboard' %}" class="btn btn-outline-primary w-100 storefront-cta-btn">Go to Dashboard</a>
+                    <button type="button" class="btn btn-outline-secondary w-100 storefront-cta-btn" disabled aria-disabled="true">Teacher Preview</button>
                     {% elif storefront_checkout_enabled %}
                         {% if is_student %}
                         <button type="button" class="btn btn-outline-primary w-100 storefront-cta-btn storefront-checkout-btn" data-checkout-single="{{ single_option }}">
@@ -40,29 +40,34 @@
 
         {% for card in offer_cards %}
         <div class="col-md-4">
-            <div class="card h-100 border-0 shadow-sm">
+            <div class="card h-100 {% if card.is_featured %}card-offer-featured shadow{% else %}border-0 shadow-sm{% endif %}">
                 <div class="card-body p-4 d-flex flex-column justify-content-between">
                     <div>
+                        {% if card.is_featured %}
+                        <div class="mb-2">
+                            <span class="badge-offer-featured">Best Value</span>
+                        </div>
+                        {% endif %}
                         <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
                             <h5 class="fw-bold mb-0">{{ card.offer.title }}</h5>
                             {% if card.discount_badge %}
                             <span class="badge-offer-discount">{{ card.discount_badge }}</span>
                             {% endif %}
                         </div>
-                        <p class="small text-muted mb-3">
+                        <p class="small rate-breakdown-text mb-3">
                             {{ card.offer.lesson_count }} lessons &middot; {{ card.offer.duration_minutes }} min
                         </p>
                         <div class="d-flex align-items-baseline gap-1 mb-1">
                             <span class="fs-2 fw-bold text-primary-brand tabular-nums">{% if not card.is_exact_division %}~{% endif %}${{ card.unit_price|floatformat:2 }}</span>
-                            <span class="text-muted small">/ lesson</span>
+                            <span class="rate-breakdown-text small">/ lesson</span>
                         </div>
-                        <div class="small text-muted tabular-nums mb-3">
+                        <div class="small rate-breakdown-text tabular-nums mb-3">
                             ${{ card.total_price|floatformat:2 }} total &middot;
                             {% if card.offer.validity_days %}Valid {{ card.offer.validity_days }} days{% else %}No expiration{% endif %}
                         </div>
                     </div>
                     {% if user.is_authenticated and user.role == 'teacher' %}
-                    <a href="{% url 'booking:teacher_dashboard' %}" class="btn btn-outline-primary w-100 storefront-cta-btn">Teacher Preview</a>
+                    <button type="button" class="btn btn-outline-secondary w-100 storefront-cta-btn" disabled aria-disabled="true">Teacher Preview</button>
                     {% elif is_student %}
                     <button type="button" class="btn btn-primary w-100 storefront-cta-btn storefront-checkout-btn" data-checkout-offer="{{ card.offer.id }}">
                         Buy Package

@@ -1,4 +1,6 @@
+import re
 from decimal import Decimal
+from urllib.parse import parse_qs, urlparse
 
 from django.conf import settings
 from django.contrib import messages
@@ -35,6 +37,38 @@ from .forms import (
     TeacherPortfolioSettingsForm,
 )
 from .models import Certificate, TeacherProfile
+
+_YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_YOUTUBE_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtube-nocookie.com",
+    "www.youtube-nocookie.com",
+}
+
+
+def extract_youtube_id(url: str | None) -> str | None:
+    """Extract an 11-char YouTube video ID from watch, youtu.be, embed, or shorts URLs."""
+    if not url or not isinstance(url, str):
+        return None
+    parsed = urlparse(url.strip())
+    host = (parsed.hostname or "").lower()
+    path_parts = [part for part in parsed.path.split("/") if part]
+
+    candidate = None
+    if host in ("youtu.be", "www.youtu.be"):
+        candidate = path_parts[0] if path_parts else None
+    elif host in _YOUTUBE_HOSTS:
+        if parsed.path == "/watch" or (path_parts and path_parts[0] == "watch"):
+            candidate = parse_qs(parsed.query).get("v", [None])[0]
+        elif len(path_parts) >= 2 and path_parts[0] in ("embed", "shorts"):
+            candidate = path_parts[1]
+
+    if candidate and _YOUTUBE_ID_RE.match(candidate):
+        return candidate
+    return None
 
 
 def _format_percent_badge(percent: Decimal) -> str:
@@ -77,7 +111,27 @@ def _build_storefront_offer_card(
         "regular_unit_price": resolved.regular_unit_price,
         "is_exact_division": resolved.is_exact_division,
         "discount_badge": discount_badge,
+        "is_featured": False,
     }
+
+
+def _mark_featured_offer(cards: list[dict]) -> None:
+    """Highlight the single best-value discounted package card in a tab."""
+    discounted = [
+        card
+        for card in cards
+        if card["discount_badge"] and card["regular_unit_price"] > card["unit_price"]
+    ]
+    if not discounted:
+        return
+    best = max(
+        discounted,
+        key=lambda c: (
+            (c["regular_unit_price"] - c["unit_price"]) / c["regular_unit_price"],
+            c["offer"].lesson_count,
+        ),
+    )
+    best["is_featured"] = True
 
 
 def landing_page(request):
@@ -141,6 +195,8 @@ def landing_page(request):
                 offers_50.append(card)
             elif offer.duration_minutes == 25:
                 offers_25.append(card)
+        _mark_featured_offer(offers_50)
+        _mark_featured_offer(offers_25)
 
         if is_student:
             private_qs = PackageOffer.objects.filter(
@@ -187,6 +243,8 @@ def landing_page(request):
             ),
         }
 
+    intro_youtube_id = extract_youtube_id(teacher.intro_video_url) if teacher else None
+
     context = {
         "teacher": teacher,
         "tenant": tenant,
@@ -195,6 +253,7 @@ def landing_page(request):
         "is_student": is_student,
         "certificates": certificates,
         "hero_subtext": hero_subtext,
+        "intro_youtube_id": intro_youtube_id,
         "reviews": reviews,
         "show_trial_cta": show_trial_cta,
         "trial_is_free": trial_is_free,

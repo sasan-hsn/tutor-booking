@@ -543,3 +543,35 @@ describe('Signup Timezone Detection', () => {
     });
 });
 
+describe('YouTube Facade', () => {
+    test('clicking facade button replaces facade with autoplay=1 iframe', () => {
+        const { initYouTubeFacades } = require('./main.js');
+        const wrapper = new MockElement('div');
+        wrapper.className = 'video-wrapper';
+
+        const btn = new MockElement('button');
+        btn.className = 'video-facade-btn';
+        btn.dataset.youtubeId = 'dQw4w9WgXcQ';
+        btn.setAttribute('aria-label', 'Play intro video');
+        wrapper.appendChild(btn);
+
+        const doc = new MockDocument();
+        doc.querySelectorAll = (selector) => {
+            if (selector === '.video-facade-btn[data-youtube-id]') return [btn];
+            return [];
+        };
+        global.document = doc;
+
+        initYouTubeFacades();
+        btn.dispatchEvent({ type: 'click' });
+
+        const iframe = wrapper.children.find(c => c.tagName === 'IFRAME');
+        assert.ok(iframe, 'Expected an iframe to be injected into .video-wrapper');
+        assert.strictEqual(
+            iframe.getAttribute('src'),
+            'https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0'
+        );
+        assert.ok(iframe.hasAttribute('allowfullscreen'));
+    });
+});
+
