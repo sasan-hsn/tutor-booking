@@ -7,6 +7,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db.models import Case, IntegerField, Value, When
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -32,6 +33,7 @@ from packages.forms import (
 )
 from packages.models import PackageOffer, StudentPackage
 from packages.services import (
+    build_storefront_offer_context,
     cancel_student_package,
     compute_checkout_preview_amounts,
     extend_package_expiry,
@@ -305,13 +307,24 @@ def _format_package_deadline_display(
 @require_GET
 def student_packages(request):
     tenant = _resolve_active_tenant()
+    teacher = getattr(tenant, "teacher_profile", None) if tenant is not None else None
     viewer_tz = ZoneInfo(getattr(request.user, "timezone", "UTC") or "UTC")
     now = timezone.now()
+
+    status_rank = Case(
+        When(status=StudentPackage.Status.ACTIVE, then=Value(0)),
+        When(status=StudentPackage.Status.CANCELLED_REFUNDED, then=Value(1)),
+        When(status=StudentPackage.Status.EXPIRED, then=Value(2)),
+        When(status=StudentPackage.Status.EXHAUSTED, then=Value(3)),
+        default=Value(4),
+        output_field=IntegerField(),
+    )
 
     packages_qs = (
         StudentPackage.objects.filter(tenant=tenant, student=request.user)
         .select_related("source_offer", "teacher")
-        .order_by("-purchased_at", "-id")
+        .annotate(_status_rank=status_rank)
+        .order_by("_status_rank", "-purchased_at", "-id")
         if tenant is not None
         else StudentPackage.objects.none()
     )
@@ -321,9 +334,12 @@ def student_packages(request):
         preview = preview_package_cancellation(pkg, now=now)
         deadline_info = _format_package_deadline_display(pkg, viewer_tz, now)
         local_purchased = to_viewer_local(pkg.purchased_at, viewer_tz)
+        local_cancelled = (
+            to_viewer_local(pkg.cancelled_at, viewer_tz) if pkg.cancelled_at else None
+        )
         lesson_option = "regular_25" if pkg.duration_minutes == 25 else "regular_50"
         usage_pct = (
-            int(((pkg.used_credits + pkg.reserved_credits) * 100) / pkg.total_credits)
+            int((pkg.available_credits * 100) / pkg.total_credits)
             if pkg.total_credits > 0
             else 0
         )
@@ -331,9 +347,10 @@ def student_packages(request):
             {
                 "package": pkg,
                 "purchased_local": local_purchased,
+                "cancelled_local": local_cancelled,
                 "deadline": deadline_info,
                 "preview": preview,
-                "usage_pct": min(100, usage_pct),
+                "usage_pct": max(0, min(100, usage_pct)),
                 "book_url": (
                     f"{reverse('booking:student_booking')}"
                     f"?lesson_option={lesson_option}&student_package_id={pkg.id}"
@@ -341,11 +358,20 @@ def student_packages(request):
             }
         )
 
+    storefront_ctx = build_storefront_offer_context(
+        request,
+        teacher=teacher,
+        tenant=tenant,
+    )
+
     return render(
         request,
         "packages/student_packages.html",
         {
             "package_items": package_items,
+            "teacher": teacher,
+            "tenant": tenant,
+            **storefront_ctx,
         },
     )
 

@@ -1237,4 +1237,84 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         assert.strictEqual(row1.cb.checked, false);
         assert.strictEqual(els.eligibleStudentsSelectedCount.textContent, '1 selected');
     });
+
+    test('clicking [data-checkout-offer] inside #browsePackagesModal hides browse modal and opens checkout preview', async () => {
+        const browseModal = new MockEl('DIV', 'browsePackagesModal');
+        let browseHidden = false;
+        const mockWindow = {
+            bootstrap: {
+                Modal: {
+                    getOrCreateInstance() {
+                        return { show() {}, hide() {} };
+                    },
+                    getInstance(el) {
+                        if (el === browseModal) {
+                            return { hide() { browseHidden = true; } };
+                        }
+                        return null;
+                    },
+                },
+            },
+        };
+
+        const offerBtn = new MockEl('BUTTON');
+        offerBtn.dataset.checkoutOffer = '21';
+        offerBtn.closest = (sel) => {
+            if (sel === '[data-checkout-offer]') return offerBtn;
+            if (sel === '#browsePackagesModal') return browseModal;
+            return null;
+        };
+
+        const doc = buildDoc({
+            packageCheckoutModal: new MockEl('DIV', 'packageCheckoutModal'),
+            checkoutLoadingState: new MockEl('DIV', 'checkoutLoadingState'),
+            checkoutErrorAlert: new MockEl('DIV', 'checkoutErrorAlert'),
+            checkoutBodyContent: new MockEl('DIV', 'checkoutBodyContent'),
+            checkoutItemTitle: new MockEl('H6', 'checkoutItemTitle'),
+            checkoutItemMeta: new MockEl('DIV', 'checkoutItemMeta'),
+            checkoutTotalPrice: new MockEl('SPAN', 'checkoutTotalPrice'),
+            checkoutAvailableBalance: new MockEl('SPAN', 'checkoutAvailableBalance'),
+            checkoutSufficientBox: new MockEl('DIV', 'checkoutSufficientBox'),
+            checkoutRemainingAfter: new MockEl('SPAN', 'checkoutRemainingAfter'),
+            checkoutShortfallBox: new MockEl('DIV', 'checkoutShortfallBox'),
+            checkoutShortfallAmount: new MockEl('SPAN', 'checkoutShortfallAmount'),
+            checkoutOrderAmount: new MockEl('SPAN', 'checkoutOrderAmount'),
+            checkoutDustFloorNote: new MockEl('DIV', 'checkoutDustFloorNote'),
+            checkoutQuickFill20Box: new MockEl('DIV', 'checkoutQuickFill20Box'),
+            checkoutSuccessBox: new MockEl('DIV', 'checkoutSuccessBox'),
+            checkoutSuccessTitle: new MockEl('H5', 'checkoutSuccessTitle'),
+            checkoutSuccessMsg: new MockEl('P', 'checkoutSuccessMsg'),
+            checkoutSuccessBalanceMeta: new MockEl('DIV', 'checkoutSuccessBalanceMeta'),
+            checkoutConfirmWalletBtn: new MockEl('BUTTON', 'checkoutConfirmWalletBtn'),
+            checkoutPayShortfallBtn: new MockEl('BUTTON', 'checkoutPayShortfallBtn'),
+        });
+        doc.getElementById('packageCheckoutModal').dataset.offerPreviewTemplate = '/packages/offers/999999/checkout-preview/';
+        doc.getElementById('packageCheckoutModal').dataset.termsRequired = 'false';
+        global.document = doc;
+
+        const fetchedUrls = [];
+        global.fetch = async (url) => {
+            fetchedUrls.push(url);
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    success: true,
+                    order_purpose: 'PACKAGE_CHECKOUT',
+                    offer: { id: 21, title: '5-Lesson Pack', total_credits: 5, duration_minutes: 50, validity_days: 90, total_price: '95.00' },
+                    wallet_available_balance: '100.00',
+                    shortfall: '0.00',
+                    order_amount: '0.00',
+                    sufficient_wallet: true,
+                    wallet_purchase_url: '/packages/offers/21/purchase-wallet/',
+                }),
+            };
+        };
+
+        packageCheckout.initPackageCheckout(doc, mockWindow);
+        await doc.dispatchEvent({ type: 'click', target: offerBtn });
+
+        assert.strictEqual(browseHidden, true);
+        assert.deepStrictEqual(fetchedUrls, ['/packages/offers/21/checkout-preview/']);
+    });
 });

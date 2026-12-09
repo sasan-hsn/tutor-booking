@@ -689,3 +689,112 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
             html,
         )
         self.assertNotIn("@admin_hidden", html)
+
+    def test_student_packages_sorts_deterministically_and_fixes_usage_pct_and_cancelled_card(
+        self,
+    ):
+        now = timezone.now()
+        common = dict(
+            tenant=self.tenant,
+            student=self.student_user,
+            teacher=self.teacher,
+            source_offer=self.standard_50,
+            duration_minutes=50,
+            total_paid=Decimal("95.00"),
+            regular_unit_price_snapshot=Decimal("20.00"),
+        )
+        pkg_exhausted = StudentPackage.objects.create(
+            **common,
+            title="Exhausted Pack",
+            total_credits=5,
+            used_credits=5,
+            reserved_credits=0,
+            status=StudentPackage.Status.EXHAUSTED,
+            purchased_at=now - timedelta(days=1),
+        )
+        pkg_expired = StudentPackage.objects.create(
+            **common,
+            title="Expired Pack",
+            total_credits=5,
+            used_credits=2,
+            reserved_credits=0,
+            status=StudentPackage.Status.EXPIRED,
+            purchased_at=now - timedelta(days=2),
+            expires_at=now - timedelta(days=1),
+        )
+        pkg_cancelled = StudentPackage.objects.create(
+            **common,
+            title="Cancelled Pack",
+            total_credits=5,
+            used_credits=1,
+            reserved_credits=0,
+            status=StudentPackage.Status.CANCELLED_REFUNDED,
+            purchased_at=now - timedelta(days=3),
+            cancelled_at=now - timedelta(hours=4),
+            refunded_amount=Decimal("75.00"),
+        )
+        pkg_active = StudentPackage.objects.create(
+            **common,
+            title="Active Zero Available Pack",
+            total_credits=5,
+            used_credits=0,
+            reserved_credits=5,
+            status=StudentPackage.Status.ACTIVE,
+            purchased_at=now - timedelta(days=4),
+            expires_at=now + timedelta(days=30),
+        )
+        pkg_zero_total = StudentPackage.objects.create(
+            **common,
+            title="Zero Total Pack",
+            total_credits=0,
+            used_credits=0,
+            reserved_credits=0,
+            status=StudentPackage.Status.EXHAUSTED,
+            purchased_at=now - timedelta(days=5),
+        )
+
+        res = self.student_client.get(reverse("packages:student_packages"))
+        self.assertEqual(res.status_code, 200)
+        items = res.context["package_items"]
+        self.assertEqual(
+            [i["package"].id for i in items],
+            [
+                pkg_active.id,
+                pkg_cancelled.id,
+                pkg_expired.id,
+                pkg_zero_total.id,
+                pkg_exhausted.id,
+            ],
+        )
+        self.assertEqual(items[0]["usage_pct"], 0)
+        self.assertEqual(items[3]["usage_pct"], 0)
+
+        html = res.content.decode()
+        self.assertNotIn("#rates", html)
+        self.assertIn('id="browsePackagesModal"', html)
+        self.assertIn('id="packageCheckoutModal"', html)
+        self.assertIn('id="topUpModal"', html)
+        self.assertIn('id="termsAcceptanceModal"', html)
+
+        # Cancelled card hides credits/progress/expiry and shows Cancelled on + Refunded
+        cancelled_marker = f'data-student-package-card="{pkg_cancelled.id}"'
+        expired_marker = f'data-student-package-card="{pkg_expired.id}"'
+        cancelled_section = html[
+            html.index(cancelled_marker) : html.index(expired_marker)
+        ]
+        self.assertIn("Cancelled on", cancelled_section)
+        self.assertIn("Refunded to Available Balance:", cancelled_section)
+        self.assertIn("$75.00", cancelled_section)
+        self.assertNotIn("credits available", cancelled_section)
+        self.assertNotIn('role="progressbar"', cancelled_section)
+        self.assertNotIn("No expiration", cancelled_section)
+
+    def test_student_packages_empty_state_renders_inline_offers_without_rates_redirect(
+        self,
+    ):
+        res = self.student_client.get(reverse("packages:student_packages"))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode()
+        self.assertNotIn("#rates", html)
+        self.assertIn("storefront-checkout-btn", html)
+        self.assertIn('id="browsePackagesModal"', html)

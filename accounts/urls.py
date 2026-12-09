@@ -11,6 +11,8 @@ urlpatterns = [
     path("logout/", views.user_logout, name="logout"),
     path("terms/accept/", views.accept_terms, name="accept_terms"),
     path("settings/", views.profile_settings, name="profile_settings"),
+    path("settings/password/", views.change_password, name="change_password"),
+    path("settings/deactivate/", views.deactivate_account, name="deactivate_account"),
     path("signup/teacher/", views.teacher_signup, name="teacher_signup"),
     path(
         "verify/resend/",
