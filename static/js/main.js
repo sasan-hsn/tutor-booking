@@ -2770,6 +2770,64 @@ function initWalletBadgePopover() {
     window.bootstrap.Popover.getOrCreateInstance(badge);
 }
 
+function initSettingsToasts(documentRef = typeof document !== 'undefined' ? document : null, windowRef = typeof window !== 'undefined' ? window : null) {
+    if (!documentRef) return [];
+    const source = documentRef.getElementById('settingsToastMessages');
+    const container = documentRef.getElementById('notificationToastContainer');
+    if (!source || !container) return [];
+
+    const items = source.querySelectorAll('[data-settings-toast]');
+    const created = [];
+    items.forEach((item) => {
+        const message = (item.dataset && item.dataset.toastMessage) || item.textContent || '';
+        if (!message.trim()) return;
+
+        const toastEl = documentRef.createElement('div');
+        toastEl.className = 'toast align-items-center text-bg-success border-0 shadow';
+        toastEl.setAttribute('role', 'status');
+        toastEl.setAttribute('aria-live', 'polite');
+        toastEl.setAttribute('aria-atomic', 'true');
+
+        const flexRow = documentRef.createElement('div');
+        flexRow.className = 'd-flex';
+
+        const body = documentRef.createElement('div');
+        body.className = 'toast-body';
+        body.textContent = message;
+
+        const closeBtn = documentRef.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'btn-close btn-close-white me-2 m-auto';
+        closeBtn.setAttribute('data-bs-dismiss', 'toast');
+        closeBtn.setAttribute('aria-label', 'Close');
+
+        flexRow.appendChild(body);
+        flexRow.appendChild(closeBtn);
+        toastEl.appendChild(flexRow);
+        container.appendChild(toastEl);
+        created.push(toastEl);
+
+        if (windowRef && windowRef.bootstrap && typeof windowRef.bootstrap.Toast === 'function') {
+            const toast = new windowRef.bootstrap.Toast(toastEl, { delay: 5000, autohide: true });
+            toast.show();
+            if (typeof toastEl.addEventListener === 'function') {
+                toastEl.addEventListener('hidden.bs.toast', () => {
+                    if (typeof toastEl.remove === 'function') toastEl.remove();
+                });
+            }
+        }
+    });
+    return created;
+}
+
+function initAutoOpenModals(documentRef = typeof document !== 'undefined' ? document : null, windowRef = typeof window !== 'undefined' ? window : null) {
+    if (!documentRef || !windowRef || !windowRef.bootstrap || !windowRef.bootstrap.Modal) return;
+    const modals = documentRef.querySelectorAll('.modal[data-auto-open-modal="true"]');
+    modals.forEach((modalEl) => {
+        windowRef.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    });
+}
+
 /* --------------------------------------------------------------------------
    12. Single Application Bootstrap
    -------------------------------------------------------------------------- */
@@ -2792,6 +2850,8 @@ if (typeof document !== 'undefined') {
         initPendingReviewsManager();
         initLessonJoinWindowWatcher();
         initWalletBadgePopover();
+        initSettingsToasts();
+        initAutoOpenModals();
     });
 }
 
@@ -2819,5 +2879,7 @@ if (typeof module !== 'undefined' && module.exports) {
         initPasswordToggles,
         initSignupTimezoneDetection,
         initYouTubeFacades,
+        initSettingsToasts,
+        initAutoOpenModals,
     };
 }

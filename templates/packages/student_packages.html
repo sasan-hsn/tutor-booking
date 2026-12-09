@@ -8,9 +8,9 @@
         <p class="text-muted small mb-0">Track your lesson credits, expiration dates, and available balance options.</p>
     </div>
     <div class="d-flex align-items-center gap-2">
-        <a href="{% url 'portfolio:landing_page' %}#rates" class="btn btn-outline-sage btn-sm">
+        <button type="button" class="btn btn-outline-sage btn-sm" data-bs-toggle="modal" data-bs-target="#browsePackagesModal">
             <i class="bi bi-bag-plus me-1"></i>Browse Packages
-        </a>
+        </button>
         <a href="{% url 'booking:student_booking' %}" class="btn btn-primary btn-sm">
             <i class="bi bi-calendar-plus me-1"></i>Book a Lesson
         </a>
@@ -47,6 +47,7 @@
                         {% endif %}
                     </div>
 
+                    {% if pkg.status != 'CANCELLED_REFUNDED' %}
                     <div class="my-3">
                         <div class="d-flex justify-content-between align-items-center small mb-1">
                             <span class="fw-semibold text-dark tabular-nums">
@@ -61,11 +62,19 @@
                             <div class="progress-bar bg-success" style="width: {{ item.usage_pct }}%"></div>
                         </div>
                     </div>
+                    {% endif %}
 
                     <div class="small text-muted d-flex flex-wrap gap-3 mb-3 tabular-nums">
                         <span>
                             <i class="bi bi-receipt me-1"></i>Paid ${{ pkg.total_paid|floatformat:2 }}
                         </span>
+                        {% if pkg.status == 'CANCELLED_REFUNDED' %}
+                            {% if item.cancelled_local %}
+                            <span>
+                                <i class="bi bi-x-circle me-1"></i>Cancelled on {{ item.cancelled_local|date:"M d, Y" }}
+                            </span>
+                            {% endif %}
+                        {% else %}
                         <span>
                             <i class="bi bi-clock me-1"></i>
                             {% if pkg.expires_at %}
@@ -75,6 +84,7 @@
                                 No expiration
                             {% endif %}
                         </span>
+                        {% endif %}
                     </div>
 
                     {% if pkg.status == 'CANCELLED_REFUNDED' %}
@@ -97,10 +107,10 @@
 
                     {% if pkg.status == 'ACTIVE' %}
                     <button type="button"
-                        class="btn btn-outline-danger btn-sm btn-open-cancel-package"
+                        class="btn {% if not item.preview.can_cancel %}btn-outline-secondary opacity-50{% else %}btn-outline-danger{% endif %} btn-sm btn-open-cancel-package"
                         data-preview-url="{% url 'packages:student_package_clawback_preview' package_id=pkg.id %}"
                         data-cancel-url="{% url 'packages:student_package_cancel' package_id=pkg.id %}"
-                        {% if not item.preview.can_cancel %}disabled title="{{ item.preview.block_reason }}"{% endif %}>
+                        {% if not item.preview.can_cancel %}disabled aria-disabled="true" title="{{ item.preview.block_reason }}"{% endif %}>
                         Cancel Package
                     </button>
                     {% endif %}
@@ -112,14 +122,146 @@
     {% endfor %}
 </div>
 {% else %}
-<div class="empty-state text-center py-5">
+<div class="empty-state text-center py-4 mb-4">
     <p class="fw-semibold mb-1">You don't have any lesson packages yet</p>
     <p class="small text-muted mb-3">Save per lesson by picking a multi-lesson package tailored to your goals.</p>
-    <a href="{% url 'portfolio:landing_page' %}#rates" class="btn btn-primary btn-sm">
+    {% if not storefront_checkout_enabled or not teacher %}
+    <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#browsePackagesModal">
         Explore Lesson Packages
-    </a>
+    </button>
+    {% endif %}
+</div>
+
+{% if storefront_checkout_enabled and teacher %}
+<div id="emptyPackagesOffersSection">
+    {% if private_offers %}
+    <div class="mb-4">
+        <div class="d-flex align-items-center justify-content-between mb-3">
+            <h5 class="fw-bold mb-0"><i class="bi bi-stars text-primary-brand me-2"></i>Targeted Private Offers</h5>
+            <span class="badge bg-primary-subtle text-primary-emphasis">Exclusive for You</span>
+        </div>
+        <div class="row g-3">
+            {% for card in private_offers %}
+            <div class="col-md-4">
+                <div class="card h-100 border-0 shadow-sm">
+                    <div class="card-body p-4 d-flex flex-column justify-content-between">
+                        <div>
+                            <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                                <h6 class="fw-bold mb-0">{{ card.offer.title }}</h6>
+                                {% if card.discount_badge %}
+                                <span class="badge-offer-discount">{{ card.discount_badge }}</span>
+                                {% endif %}
+                            </div>
+                            <p class="small rate-breakdown-text mb-2">{{ card.offer.lesson_count }} lessons &middot; {{ card.offer.duration_minutes }} min</p>
+                            <div class="d-flex align-items-baseline gap-1 mb-1">
+                                <span class="fs-4 fw-bold text-primary-brand tabular-nums">{% if not card.is_exact_division %}~{% endif %}${{ card.unit_price|floatformat:2 }}</span>
+                                <span class="rate-breakdown-text small">/ lesson</span>
+                            </div>
+                            <div class="small rate-breakdown-text tabular-nums mb-3">
+                                ${{ card.total_price|floatformat:2 }} total &middot;
+                                {% if card.offer.validity_days %}Valid {{ card.offer.validity_days }} days{% else %}No expiration{% endif %}
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-primary w-100 storefront-cta-btn storefront-checkout-btn" data-checkout-offer="{{ card.offer.id }}">
+                            Buy Package
+                        </button>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    <ul class="nav sage-pill-tabs mb-4" id="emptyPackagesRatesTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="emptyPackagesTab50" data-bs-toggle="tab" data-bs-target="#emptyPackagesPane50" type="button" role="tab" aria-controls="emptyPackagesPane50" aria-selected="true">50 mins</button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="emptyPackagesTab25" data-bs-toggle="tab" data-bs-target="#emptyPackagesPane25" type="button" role="tab" aria-controls="emptyPackagesPane25" aria-selected="false">25 mins</button>
+        </li>
+    </ul>
+
+    <div class="tab-content" id="emptyPackagesRatesTabContent">
+        {% include "portfolio/partials/_rates_tab_pane.html" with pane_id="emptyPackagesPane50" tab_id="emptyPackagesTab50" is_active=True duration_minutes=50 single_description="Standard comprehensive session" single_price=teacher.lesson_price single_option="regular_50" offer_cards=offers_50 %}
+        {% include "portfolio/partials/_rates_tab_pane.html" with pane_id="emptyPackagesPane25" tab_id="emptyPackagesTab25" is_active=False duration_minutes=25 single_description="Focused practice session" single_price=teacher.lesson_price_25 single_option="regular_25" offer_cards=offers_25 %}
+    </div>
 </div>
 {% endif %}
+{% endif %}
+
+<!-- In-App Browse Packages Modal -->
+<div class="modal fade" id="browsePackagesModal" tabindex="-1" aria-labelledby="browsePackagesModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title fw-semibold" id="browsePackagesModalLabel">Browse Lesson Packages</h5>
+                    <p class="small text-muted mb-0">Choose a lesson length or targeted private offer to purchase directly with your wallet.</p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                {% if storefront_checkout_enabled and teacher %}
+                    {% if private_offers %}
+                    <div class="mb-4">
+                        <div class="d-flex align-items-center justify-content-between mb-3">
+                            <h6 class="fw-bold mb-0"><i class="bi bi-stars text-primary-brand me-2"></i>Targeted Private Offers</h6>
+                            <span class="badge bg-primary-subtle text-primary-emphasis">Exclusive for You</span>
+                        </div>
+                        <div class="row g-3">
+                            {% for card in private_offers %}
+                            <div class="col-md-4">
+                                <div class="card h-100 border-0 shadow-sm">
+                                    <div class="card-body p-4 d-flex flex-column justify-content-between">
+                                        <div>
+                                            <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                                                <h6 class="fw-bold mb-0">{{ card.offer.title }}</h6>
+                                                {% if card.discount_badge %}
+                                                <span class="badge-offer-discount">{{ card.discount_badge }}</span>
+                                                {% endif %}
+                                            </div>
+                                            <p class="small rate-breakdown-text mb-2">{{ card.offer.lesson_count }} lessons &middot; {{ card.offer.duration_minutes }} min</p>
+                                            <div class="d-flex align-items-baseline gap-1 mb-1">
+                                                <span class="fs-4 fw-bold text-primary-brand tabular-nums">{% if not card.is_exact_division %}~{% endif %}${{ card.unit_price|floatformat:2 }}</span>
+                                                <span class="rate-breakdown-text small">/ lesson</span>
+                                            </div>
+                                            <div class="small rate-breakdown-text tabular-nums mb-3">
+                                                ${{ card.total_price|floatformat:2 }} total &middot;
+                                                {% if card.offer.validity_days %}Valid {{ card.offer.validity_days }} days{% else %}No expiration{% endif %}
+                                            </div>
+                                        </div>
+                                        <button type="button" class="btn btn-primary w-100 storefront-cta-btn storefront-checkout-btn" data-checkout-offer="{{ card.offer.id }}">
+                                            Buy Package
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    <ul class="nav sage-pill-tabs mb-4" id="browseModalRatesTabs" role="tablist">
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link active" id="browseModalTab50" data-bs-toggle="tab" data-bs-target="#browseModalPane50" type="button" role="tab" aria-controls="browseModalPane50" aria-selected="true">50 mins</button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link" id="browseModalTab25" data-bs-toggle="tab" data-bs-target="#browseModalPane25" type="button" role="tab" aria-controls="browseModalPane25" aria-selected="false">25 mins</button>
+                        </li>
+                    </ul>
+
+                    <div class="tab-content" id="browseModalRatesTabContent">
+                        {% include "portfolio/partials/_rates_tab_pane.html" with pane_id="browseModalPane50" tab_id="browseModalTab50" is_active=True duration_minutes=50 single_description="Standard comprehensive session" single_price=teacher.lesson_price single_option="regular_50" offer_cards=offers_50 %}
+                        {% include "portfolio/partials/_rates_tab_pane.html" with pane_id="browseModalPane25" tab_id="browseModalTab25" is_active=False duration_minutes=25 single_description="Focused practice session" single_price=teacher.lesson_price_25 single_option="regular_25" offer_cards=offers_25 %}
+                    </div>
+                {% else %}
+                    <p class="text-muted small mb-0">Package checkout is currently unavailable. Please contact your teacher or check back later.</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
 
 <!-- Cancel Package Refund Preview Modal -->
 <div class="modal fade" id="cancelPackageModal" tabindex="-1" aria-labelledby="cancelPackageModalLabel" aria-hidden="true">
@@ -169,9 +311,17 @@
         </div>
     </div>
 </div>
+{% if is_student and storefront_checkout_enabled %}
+{% include "packages/partials/_checkout_modal.html" %}
+{% include "wallet/partials/_topup_modal.html" %}
+{% include "partials/_terms_acceptance_modal.html" %}
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}
 {{ block.super }}
+{% if is_student and storefront_checkout_enabled %}
+<script src="{% static 'js/student_wallet.js' %}"></script>
+{% endif %}
 <script src="{% static 'js/package_checkout.js' %}"></script>
 {% endblock %}

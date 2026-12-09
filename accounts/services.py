@@ -56,75 +56,78 @@ def _flush_user_sessions(user_id: int) -> None:
         session_store.delete(session_key=session_key)
 
 
-def _validate_deactivation_eligibility(locked_user: "UserType") -> None:
-    """Validate protected-account, wallet balance/hold, and booking/dispute guards."""
+def get_deactivation_blockers(
+    user: "UserType", *, for_update: bool = False
+) -> list[str]:
+    """Return human-readable reasons why the user cannot currently be deactivated."""
     UserModel = get_user_model()
-    if not locked_user.is_active and locked_user.email == _anonymized_email(
-        locked_user.id
-    ):
-        raise ValidationError("User account is already deactivated and anonymized.")
+    blockers: list[str] = []
 
-    if locked_user.is_superuser:
-        raise ValidationError(
+    if not user.is_active and user.email == _anonymized_email(user.id):
+        blockers.append("User account is already deactivated and anonymized.")
+        return blockers
+
+    if user.is_superuser:
+        blockers.append(
             "Cannot deactivate a superuser account. Revoke superuser privileges "
             "before deactivation."
         )
-    if locked_user.is_staff:
-        raise ValidationError(
+    if user.is_staff:
+        blockers.append(
             "Cannot deactivate a staff account. Revoke staff privileges before "
             "deactivation."
         )
     if (
-        locked_user.role == UserModel.Role.TEACHER
-        or Tenant.objects.filter(teacher_profile__user_id=locked_user.pk).exists()
+        user.role == UserModel.Role.TEACHER
+        or Tenant.objects.filter(teacher_profile__user_id=user.pk).exists()
     ):
-        raise ValidationError(
+        blockers.append(
             "Cannot deactivate a teacher or tenant owner account. Close or "
             "transfer the tenant before deactivation."
         )
 
-    wallets = list(
-        Wallet.objects.select_for_update().filter(user=locked_user).order_by("id")
-    )
-    for wallet in wallets:
+    wallet_qs = Wallet.objects.filter(user=user).order_by("id")
+    if for_update:
+        wallet_qs = wallet_qs.select_for_update()
+    for wallet in wallet_qs:
         if wallet.reserved_balance != Decimal("0.00"):
-            raise ValidationError(
+            blockers.append(
                 f"Cannot deactivate user: wallet #{wallet.id} has an active reserved "
                 f"balance of {wallet.reserved_balance} {wallet.currency}. Settle, "
                 "release, or cancel all active booking or payout holds before deactivation."
             )
         if wallet.package_balance != Decimal("0.00"):
-            raise ValidationError(
+            blockers.append(
                 f"Cannot deactivate user: wallet #{wallet.id} has an active package "
                 f"balance of {wallet.package_balance} {wallet.currency}. Cancel, exhaust, "
                 "or forfeit all lesson packages before deactivation."
             )
         if wallet.available_balance != Decimal("0.00"):
-            raise ValidationError(
+            blockers.append(
                 f"Cannot deactivate user: wallet #{wallet.id} has an available "
                 f"balance of {wallet.available_balance} {wallet.currency}. Refund or "
                 "settle the remaining funds to 0.00 before deactivation."
             )
         if wallet.settled_balance != Decimal("0.00"):
-            raise ValidationError(
+            blockers.append(
                 f"Cannot deactivate user: wallet #{wallet.id} has a non-zero settled "
                 f"balance of {wallet.settled_balance} {wallet.currency}. Refund or "
                 "settle the remaining funds to 0.00 before deactivation."
             )
 
     if StudentPackage.objects.filter(
-        student=locked_user,
+        student=user,
         status__in=[StudentPackage.Status.ACTIVE, StudentPackage.Status.EXPIRED],
         forfeited_at__isnull=True,
     ).exists():
-        raise ValidationError(
+        blockers.append(
             "Cannot deactivate user: account has active or un-forfeited lesson packages. "
             "Cancel, exhaust, or forfeit all lesson packages before deactivation."
         )
 
-    student_bookings = Booking.objects.filter(student=locked_user)
+    student_bookings = Booking.objects.filter(student=user)
     if student_bookings.filter(status=Booking.Status.DISPUTING).exists():
-        raise ValidationError(
+        blockers.append(
             "Cannot deactivate user: account has open booking disputes. "
             "Resolve all disputes before deactivation."
         )
@@ -132,10 +135,19 @@ def _validate_deactivation_eligibility(locked_user: "UserType") -> None:
         Q(status__in=[Booking.Status.PENDING, Booking.Status.CONFIRMED])
         | Q(payment_status=Booking.PaymentStatus.RESERVED)
     ).exists():
-        raise ValidationError(
+        blockers.append(
             "Cannot deactivate user: account has pending or confirmed bookings. "
             "Complete or cancel all pending or confirmed bookings before deactivation."
         )
+
+    return blockers
+
+
+def _validate_deactivation_eligibility(locked_user: "UserType") -> None:
+    """Validate protected-account, wallet balance/hold, and booking/dispute guards."""
+    blockers = get_deactivation_blockers(locked_user, for_update=True)
+    if blockers:
+        raise ValidationError(blockers[0])
 
 
 def _anonymize_user_and_profile(

@@ -564,11 +564,24 @@
                 return singleTemplate.replace('OPTION_PLACEHOLDER', encodeURIComponent(option));
             }
 
+            function maybeCloseBrowseModal(triggerEl) {
+                const browseModal = triggerEl && typeof triggerEl.closest === 'function'
+                    ? triggerEl.closest('#browsePackagesModal')
+                    : null;
+                if (browseModal && windowRef.bootstrap && windowRef.bootstrap.Modal) {
+                    const instance = windowRef.bootstrap.Modal.getInstance(browseModal);
+                    if (instance && typeof instance.hide === 'function') {
+                        instance.hide();
+                    }
+                }
+            }
+
             documentRef.addEventListener('click', function (e) {
                 const offerBtn = e.target && typeof e.target.closest === 'function'
                     ? e.target.closest('[data-checkout-offer]')
                     : null;
                 if (offerBtn) {
+                    maybeCloseBrowseModal(offerBtn);
                     openPreview(buildOfferPreviewUrl(offerBtn.dataset.checkoutOffer), false);
                     return;
                 }
@@ -576,6 +589,7 @@
                     ? e.target.closest('[data-checkout-single]')
                     : null;
                 if (singleBtn) {
+                    maybeCloseBrowseModal(singleBtn);
                     openPreview(buildSinglePreviewUrl(singleBtn.dataset.checkoutSingle), false);
                 }
             });

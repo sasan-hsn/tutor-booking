@@ -1160,3 +1160,173 @@ def extend_package_expiry(
         package.status = locked_pkg.status
         package.updated_at = locked_pkg.updated_at
         return log
+
+
+def _format_percent_badge(percent: Decimal) -> str:
+    if percent <= Decimal("0.00"):
+        return ""
+    formatted = f"{percent.quantize(Decimal('0.01')):.2f}".rstrip("0").rstrip(".")
+    return f"{formatted}% OFF"
+
+
+def _build_storefront_offer_card(
+    offer: PackageOffer, teacher: "TeacherProfile"
+) -> dict | None:
+    try:
+        resolved = resolve_offer_price(offer, teacher=teacher)
+    except ValidationError:
+        return None
+
+    discount_badge = ""
+    if offer.pricing_mode == PackageOffer.PricingMode.DISCOUNT_PERCENT:
+        if offer.discount_percent is not None and offer.discount_percent > Decimal(
+            "0.00"
+        ):
+            discount_badge = _format_percent_badge(offer.discount_percent)
+    elif offer.pricing_mode == PackageOffer.PricingMode.FIXED_PRICE:
+        regular_total = (resolved.regular_unit_price * offer.lesson_count).quantize(
+            Decimal("0.01")
+        )
+        if regular_total > resolved.total_price and regular_total > Decimal("0.00"):
+            savings_pct = (
+                (regular_total - resolved.total_price)
+                * Decimal("100.00")
+                / regular_total
+            ).quantize(Decimal("0.01"))
+            discount_badge = _format_percent_badge(savings_pct)
+
+    return {
+        "offer": offer,
+        "unit_price": resolved.unit_price,
+        "total_price": resolved.total_price,
+        "regular_unit_price": resolved.regular_unit_price,
+        "is_exact_division": resolved.is_exact_division,
+        "discount_badge": discount_badge,
+        "is_featured": False,
+    }
+
+
+def _mark_featured_offer(cards: list[dict]) -> None:
+    """Highlight the single best-value discounted package card in a tab."""
+    discounted = [
+        card
+        for card in cards
+        if card["discount_badge"] and card["regular_unit_price"] > card["unit_price"]
+    ]
+    if not discounted:
+        return
+    best = max(
+        discounted,
+        key=lambda c: (
+            (c["regular_unit_price"] - c["unit_price"]) / c["regular_unit_price"],
+            c["offer"].lesson_count,
+        ),
+    )
+    best["is_featured"] = True
+
+
+def build_storefront_offer_context(
+    request,
+    *,
+    teacher: Optional["TeacherProfile"],
+    tenant: Optional[Tenant],
+) -> dict:
+    """Build shared storefront offers and checkout/terms/top-up modal context."""
+    from django.contrib.auth import get_user_model
+
+    from accounts.legal import (
+        get_terms_gate_state,
+        load_terms_markdown,
+        render_terms_html,
+    )
+    from payments.services import (
+        get_active_crypto_receiving_address,
+        is_crypto_ingestion_enabled,
+    )
+    from wallet.services import get_student_wallet_snapshot
+
+    User = get_user_model()
+    payments_enabled = bool(tenant and tenant.payments_enabled)
+    storefront_checkout_enabled = bool(
+        payments_enabled and teacher and teacher.booking_complete
+    )
+    is_student = bool(
+        request.user.is_authenticated and request.user.role == User.Role.STUDENT
+    )
+
+    offers_50: list[dict] = []
+    offers_25: list[dict] = []
+    private_offers: list[dict] = []
+    if teacher and tenant and storefront_checkout_enabled:
+        public_qs = PackageOffer.objects.filter(
+            tenant=tenant,
+            is_active=True,
+            visibility=PackageOffer.Visibility.PUBLIC,
+        ).order_by("sort_order", "lesson_count", "id")
+        for offer in public_qs:
+            card = _build_storefront_offer_card(offer, teacher)
+            if card is None:
+                continue
+            if offer.duration_minutes == 50:
+                offers_50.append(card)
+            elif offer.duration_minutes == 25:
+                offers_25.append(card)
+        _mark_featured_offer(offers_50)
+        _mark_featured_offer(offers_25)
+
+        if is_student:
+            private_qs = PackageOffer.objects.filter(
+                tenant=tenant,
+                is_active=True,
+                visibility=PackageOffer.Visibility.PRIVATE,
+                eligible_students=request.user,
+            ).order_by("sort_order", "id")
+            for offer in private_qs:
+                card = _build_storefront_offer_card(offer, teacher)
+                if card is not None:
+                    private_offers.append(card)
+
+    auto_buy_offer_id = None
+    auto_buy_single = None
+    checkout_context: dict = {}
+    if is_student and storefront_checkout_enabled:
+        raw_offer = (request.GET.get("buy_offer") or "").strip()
+        if raw_offer.isdigit() and int(raw_offer) > 0:
+            auto_buy_offer_id = int(raw_offer)
+        raw_single = (request.GET.get("buy_single") or "").strip()
+        if raw_single in ("trial", "regular_25", "regular_50"):
+            auto_buy_single = raw_single
+
+        terms_required, terms_accepted = get_terms_gate_state(
+            request.user,
+            tenant=tenant,
+        )
+        checkout_context = {
+            "wallet_snapshot": get_student_wallet_snapshot(
+                request.user, request=request
+            ),
+            "terms_required": terms_required,
+            "terms_accepted": terms_accepted,
+            "terms_version": settings.TERMS_CURRENT_VERSION,
+            "terms_html": render_terms_html(load_terms_markdown()),
+            "topup_has_active_address": get_active_crypto_receiving_address(tenant)
+            is not None,
+            "topup_min_amount": tenant.min_topup_amount,
+            "topup_expiry_hours": getattr(settings, "ORDER_EXPIRY_HOURS", 24),
+            "ingestion_enabled": is_crypto_ingestion_enabled(tenant),
+            "max_txid_attempts": int(
+                getattr(settings, "MAX_TXID_ATTEMPTS_PER_ORDER", 5)
+            ),
+        }
+
+    return {
+        "payments_enabled": payments_enabled,
+        "storefront_checkout_enabled": storefront_checkout_enabled,
+        "is_student": is_student,
+        "offers_50": offers_50,
+        "offers_25": offers_25,
+        "private_offers": private_offers,
+        "auto_buy_offer_id": auto_buy_offer_id,
+        "auto_buy_single": auto_buy_single,
+        **checkout_context,
+    }

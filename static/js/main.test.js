@@ -211,6 +211,7 @@ const {
     scrollToTargetLessonCard,
     initPasswordToggles,
     initSignupTimezoneDetection,
+    initSettingsToasts,
 } = require('./main.js');
 
 describe('Lesson Join Window Watcher', () => {
@@ -779,6 +780,95 @@ describe('Booking Week Sync & Mobile Day Strip', () => {
         assert.strictEqual(noSlots.pills[0].classList.contains('mobile-day-active'), true);
         assert.strictEqual(noSlots.cols[0].classList.contains('mobile-day-active'), true);
         assert.strictEqual(noSlots.emptyState.classList.contains('d-none'), false);
+    });
+});
+
+describe('Student Settings Toasts & Password Toggles', () => {
+    test('initSettingsToasts renders toast inside #notificationToastContainer and shows it', () => {
+        const toastItem = new MockElement('span');
+        toastItem.dataset.toastMessage = 'Profile updated.';
+        toastItem.dataset.toastLevel = 'success';
+
+        const source = new MockElement('div');
+        source.id = 'settingsToastMessages';
+        source.querySelectorAll = (sel) => (sel === '[data-settings-toast]' ? [toastItem] : []);
+
+        const container = new MockElement('div');
+        container.id = 'notificationToastContainer';
+
+        const mockDoc = {
+            getElementById(id) {
+                if (id === 'settingsToastMessages') return source;
+                if (id === 'notificationToastContainer') return container;
+                return null;
+            },
+            createElement(tag) {
+                return new MockElement(tag);
+            },
+        };
+
+        let shownCount = 0;
+        const mockWin = {
+            bootstrap: {
+                Toast: class {
+                    constructor(el, opts) {
+                        this.el = el;
+                        this.opts = opts;
+                    }
+                    show() {
+                        shownCount += 1;
+                    }
+                },
+            },
+        };
+
+        const created = initSettingsToasts(mockDoc, mockWin);
+        assert.strictEqual(created.length, 1);
+        assert.strictEqual(container.children.length, 1);
+        assert.strictEqual(shownCount, 1);
+        assert.ok(created[0].classList.contains('toast'));
+        assert.strictEqual(created[0].children[0].children[0].textContent, 'Profile updated.');
+    });
+
+    test('initPasswordToggles wraps password input and toggles visibility on click', () => {
+        const parent = new MockElement('div');
+        const input = new MockElement('input');
+        input.type = 'password';
+        parent.appendChild(input);
+        parent.insertBefore = (newNode, refNode) => {
+            const idx = parent.children.indexOf(refNode);
+            if (idx >= 0) {
+                parent.children.splice(idx, 0, newNode);
+            } else {
+                parent.children.push(newNode);
+            }
+            newNode.parentNode = parent;
+        };
+
+        global.document = {
+            querySelectorAll(sel) {
+                return sel === 'input[type="password"]' ? [input] : [];
+            },
+            createElement(tag) {
+                return new MockElement(tag);
+            },
+        };
+
+        initPasswordToggles();
+        assert.strictEqual(input.dataset.passwordToggleInit, 'true');
+        const wrapper = parent.children[0];
+        const toggleBtn = wrapper.children[1];
+        assert.strictEqual(toggleBtn.getAttribute('aria-pressed'), 'false');
+
+        toggleBtn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(input.type, 'text');
+        assert.strictEqual(toggleBtn.getAttribute('aria-pressed'), 'true');
+        assert.strictEqual(toggleBtn.getAttribute('aria-label'), 'Hide password');
+
+        toggleBtn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(input.type, 'password');
+        assert.strictEqual(toggleBtn.getAttribute('aria-pressed'), 'false');
+        assert.strictEqual(toggleBtn.getAttribute('aria-label'), 'Show password');
     });
 });
 

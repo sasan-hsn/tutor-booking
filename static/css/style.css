@@ -2868,7 +2868,10 @@ h1, h2, h3, h4, h5, h6,
 }
 
 .calendar-page .booking-week-nav {
+    display: flex;
+    flex-direction: row;
     justify-content: flex-start;
+    align-items: center;
     margin-top: 0.5rem;
     margin-bottom: 1.5rem;
 }
@@ -4679,5 +4682,16 @@ details.finance-history-disclosure > summary {
     margin: auto;
     text-align: center;
     color: #94a3b8;
+}
+
+.settings-shell {
+    max-width: 720px;
+}
+
+.btn-open-cancel-package:disabled,
+.btn-open-cancel-package[aria-disabled="true"] {
+    cursor: not-allowed;
+    pointer-events: auto;
+    opacity: 0.55;
 }
 

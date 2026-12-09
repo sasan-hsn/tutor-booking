@@ -1,7 +1,8 @@
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import login, logout
+from django.contrib.auth import login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.http import HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import redirect, render
@@ -14,6 +15,7 @@ from .forms import (
     StudentProfileSettingsForm,
     StudentSignUpForm,
     StyledAuthenticationForm,
+    StyledPasswordChangeForm,
     TeacherSignUpForm,
 )
 from .legal import get_default_tenant
@@ -26,6 +28,7 @@ from .rate_limiting import (
     record_resend_attempt,
     reset_login_rate_limit,
 )
+from .services import deactivate_and_anonymize_user, get_deactivation_blockers
 from .tasks import (
     safe_send_email_change_confirmation_email,
     safe_send_email_change_emails,
@@ -129,12 +132,39 @@ def user_logout(request):
     return redirect("/")
 
 
+def _build_student_settings_context(
+    request,
+    *,
+    form=None,
+    password_form=None,
+    deactivate_error: str | None = None,
+    open_deactivate_modal: bool = False,
+    open_change_email_modal: bool = False,
+) -> dict:
+    profile = getattr(request.user, "student_profile", None)
+    if form is None:
+        form = StudentProfileSettingsForm(profile=profile, user=request.user)
+    if password_form is None:
+        password_form = StyledPasswordChangeForm(request.user)
+    deactivation_blockers = get_deactivation_blockers(request.user)
+    return {
+        "form": form,
+        "password_form": password_form,
+        "deactivation_blockers": deactivation_blockers,
+        "can_deactivate": not deactivation_blockers,
+        "deactivate_error": deactivate_error,
+        "open_deactivate_modal": open_deactivate_modal,
+        "open_change_email_modal": open_change_email_modal,
+    }
+
+
 @login_required
 def profile_settings(request):
     if request.user.role == User.Role.TEACHER:
         return redirect("portfolio:teacher_settings_account")
 
     profile = getattr(request.user, "student_profile", None)
+    open_change_email_modal = False
 
     if request.method == "POST":
         form = StudentProfileSettingsForm(
@@ -153,16 +183,88 @@ def profile_settings(request):
             else:
                 messages.success(request, "Profile updated.")
             return redirect("accounts:profile_settings")
+        if form["email"].errors:
+            open_change_email_modal = True
     else:
         form = StudentProfileSettingsForm(profile=profile, user=request.user)
 
     return render(
         request,
         "accounts/profile_settings.html",
-        {
-            "form": form,
-        },
+        _build_student_settings_context(
+            request,
+            form=form,
+            open_change_email_modal=open_change_email_modal,
+        ),
     )
+
+
+@login_required
+@require_POST
+def change_password(request):
+    if request.user.role == User.Role.TEACHER:
+        return redirect("portfolio:teacher_settings_account")
+
+    password_form = StyledPasswordChangeForm(request.user, request.POST)
+    if password_form.is_valid():
+        user = password_form.save()
+        update_session_auth_hash(request, user)
+        messages.success(request, "Password updated.")
+        return redirect("accounts:profile_settings")
+
+    return render(
+        request,
+        "accounts/profile_settings.html",
+        _build_student_settings_context(request, password_form=password_form),
+    )
+
+
+@login_required
+@require_POST
+def deactivate_account(request):
+    if request.user.role == User.Role.TEACHER:
+        return redirect("portfolio:teacher_settings_account")
+
+    blockers = get_deactivation_blockers(request.user)
+    if blockers:
+        return render(
+            request,
+            "accounts/profile_settings.html",
+            _build_student_settings_context(
+                request,
+                deactivate_error=blockers[0],
+                open_deactivate_modal=True,
+            ),
+        )
+
+    current_password = request.POST.get("current_password") or ""
+    if not current_password or not request.user.check_password(current_password):
+        return render(
+            request,
+            "accounts/profile_settings.html",
+            _build_student_settings_context(
+                request,
+                deactivate_error="Incorrect current password.",
+                open_deactivate_modal=True,
+            ),
+        )
+
+    try:
+        deactivate_and_anonymize_user(request.user)
+    except ValidationError as exc:
+        return render(
+            request,
+            "accounts/profile_settings.html",
+            _build_student_settings_context(
+                request,
+                deactivate_error=exc.messages[0] if exc.messages else str(exc),
+                open_deactivate_modal=True,
+            ),
+        )
+
+    logout(request)
+    messages.info(request, "Your account has been deactivated.")
+    return redirect("/")
 
 
 def confirm_email_change(request, token):

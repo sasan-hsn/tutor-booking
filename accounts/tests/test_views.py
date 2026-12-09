@@ -1,3 +1,4 @@
+from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth.tokens import default_token_generator
@@ -8,7 +9,7 @@ from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
-from accounts.models import User
+from accounts.models import Tenant, User
 from accounts.tokens import (
     email_change_revocation_token_generator,
     email_change_token_generator,
@@ -791,3 +792,175 @@ class PasswordResetTestCase(TestCase):
         response = self.client.get(expired_url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "invalid")
+
+
+class StudentUnifiedSettingsTests(TestCase):
+    def setUp(self):
+        self.student = User.objects.create_user(
+            username="settings_student",
+            email="settings_student@example.com",
+            password="OldPassword123!",
+            role=User.Role.STUDENT,
+            is_email_verified=True,
+            first_name="Jane",
+            last_name="Doe",
+            timezone="UTC",
+        )
+        self.teacher = User.objects.create_user(
+            username="settings_teacher",
+            email="settings_teacher@example.com",
+            password="TeacherPassword123!",
+            role=User.Role.TEACHER,
+            is_email_verified=True,
+        )
+        self.tenant = Tenant.objects.get(teacher_profile=self.teacher.teacher_profile)
+
+    def test_student_settings_saves_first_last_name_timezone_and_remove_avatar(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.client.force_login(self.student)
+        tiny_gif = (
+            b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!"
+            b"\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01"
+            b"\x00\x00\x02\x02D\x01\x00;"
+        )
+        avatar = SimpleUploadedFile("avatar.gif", tiny_gif, content_type="image/gif")
+        res = self.client.post(
+            reverse("accounts:profile_settings"),
+            {
+                "first_name": "Alice",
+                "last_name": "Smith",
+                "timezone": "America/New_York",
+                "profile_picture": avatar,
+            },
+        )
+        self.assertRedirects(res, reverse("accounts:profile_settings"))
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.first_name, "Alice")
+        self.assertEqual(self.student.last_name, "Smith")
+        self.assertEqual(self.student.timezone, "America/New_York")
+        profile = self.student.student_profile
+        self.assertTrue(bool(profile.profile_picture))
+
+        # Remove Photo action
+        res_remove = self.client.post(
+            reverse("accounts:profile_settings"),
+            {
+                "first_name": "Alice",
+                "last_name": "Smith",
+                "timezone": "America/New_York",
+                "remove_avatar": "1",
+            },
+        )
+        self.assertRedirects(res_remove, reverse("accounts:profile_settings"))
+        profile.refresh_from_db()
+        self.assertFalse(bool(profile.profile_picture))
+
+    def test_student_settings_renders_readonly_email_verified_and_change_email_trigger(
+        self,
+    ):
+        self.client.force_login(self.student)
+        res = self.client.get(reverse("accounts:profile_settings"))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode()
+        self.assertIn("settings_student@example.com", html)
+        self.assertIn("Verified", html)
+        self.assertIn("Change email", html)
+        self.assertIn('id="changeEmailModal"', html)
+        self.assertIn('id="changePasswordForm"', html)
+        self.assertIn('id="deactivateAccountModal"', html)
+
+    def test_student_change_password_updates_password_and_rejects_wrong_current(self):
+        self.client.force_login(self.student)
+        bad_res = self.client.post(
+            reverse("accounts:change_password"),
+            {
+                "old_password": "WrongPassword!",
+                "new_password1": "BrandNewPass456!",
+                "new_password2": "BrandNewPass456!",
+            },
+        )
+        self.assertEqual(bad_res.status_code, 200)
+        self.student.refresh_from_db()
+        self.assertTrue(self.student.check_password("OldPassword123!"))
+
+        good_res = self.client.post(
+            reverse("accounts:change_password"),
+            {
+                "old_password": "OldPassword123!",
+                "new_password1": "BrandNewPass456!",
+                "new_password2": "BrandNewPass456!",
+            },
+        )
+        self.assertRedirects(good_res, reverse("accounts:profile_settings"))
+        self.student.refresh_from_db()
+        self.assertTrue(self.student.check_password("BrandNewPass456!"))
+        # Session preserved after update_session_auth_hash
+        self.assertIn("_auth_user_id", self.client.session)
+
+    def test_student_settings_displays_deactivation_blockers_upfront(self):
+        from wallet.services import credit_wallet, get_or_create_wallet
+
+        wallet = get_or_create_wallet(
+            tenant=self.tenant, user=self.student, currency="USD"
+        )
+        credit_wallet(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("15.00"),
+            idempotency_key="deact-blocker-seed-1",
+            reference_id="seed-1",
+            description="Seed",
+        )
+        self.client.force_login(self.student)
+        res = self.client.get(reverse("accounts:profile_settings"))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode()
+        self.assertIn("available balance of 15.00 USD", html)
+
+    def test_deactivate_account_requires_password_and_anonymizes_when_eligible(self):
+        self.client.force_login(self.student)
+
+        # Wrong password -> stays active and shows error
+        bad_res = self.client.post(
+            reverse("accounts:deactivate_account"),
+            {"current_password": "WrongPassword!"},
+        )
+        self.assertEqual(bad_res.status_code, 200)
+        self.student.refresh_from_db()
+        self.assertTrue(self.student.is_active)
+
+        # Correct password -> anonymizes and logs out
+        good_res = self.client.post(
+            reverse("accounts:deactivate_account"),
+            {"current_password": "OldPassword123!"},
+        )
+        self.assertEqual(good_res.status_code, 302)
+        self.student.refresh_from_db()
+        self.assertFalse(self.student.is_active)
+        self.assertEqual(self.student.first_name, "Anonymized")
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_deactivate_account_blocks_when_ineligible(self):
+        from wallet.services import credit_wallet, get_or_create_wallet
+
+        wallet = get_or_create_wallet(
+            tenant=self.tenant, user=self.student, currency="USD"
+        )
+        credit_wallet(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("10.00"),
+            idempotency_key="deact-block-2",
+            reference_id="seed-2",
+            description="Seed",
+        )
+        self.client.force_login(self.student)
+        res = self.client.post(
+            reverse("accounts:deactivate_account"),
+            {"current_password": "OldPassword123!"},
+        )
+        self.assertEqual(res.status_code, 200)
+        self.student.refresh_from_db()
+        self.assertTrue(self.student.is_active)
+        self.assertContains(res, "available balance of 10.00 USD")
