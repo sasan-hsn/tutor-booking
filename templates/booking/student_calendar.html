@@ -1,60 +1,70 @@
 {% extends "dashboard_base.html" %}
 
 {% block page_content %}
-<div class="calendar-page">
-    <h1>Calendar</h1>
+<div class="calendar-page student-calendar-page">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <h1 class="mb-0">Calendar</h1>
+        <a href="{% url 'accounts:profile_settings' %}" class="booking-tz-pill" title="Change timezone in profile settings">
+            <i class="bi bi-globe2" aria-hidden="true"></i>
+            <span>{{ viewer_timezone }}</span>
+            <span class="booking-tz-sep" aria-hidden="true">&middot;</span>
+            <span class="booking-tz-change">Change</span>
+        </a>
+    </div>
 
-    <div class="calendar-toolbar">
-        <div class="calendar-filters">
-            <div class="status-filter-dropdown">
-                <button type="button" class="status-filter-btn" id="status-filter-btn">
-                    Display<span id="student-filter-arrow">▾</span>
-                    <span class="status-filter-dots">
-                        <span class="status-dot" data-status="pending"></span>
-                        <span class="status-dot" data-status="confirmed"></span>
-                        <span class="status-dot" data-status="completed"></span>
-                        <span class="status-dot" data-status="cancelled"></span>
-                        <span class="status-dot" data-status="disputing"></span>
-                    </span>
-                </button>
-                <div class="status-filter-panel" id="status-filter-panel">
-                    <label class="status-filter-option">
-                        <input type="checkbox" class="status-checkbox" value="pending" checked>
-                        <span class="status-dot" data-status="pending"></span>
-                        Pending
-                    </label>
-                    <label class="status-filter-option">
-                        <input type="checkbox" class="status-checkbox" value="confirmed" checked>
-                        <span class="status-dot" data-status="confirmed"></span>
-                        Confirmed
-                    </label>
-                    <label class="status-filter-option">
-                        <input type="checkbox" class="status-checkbox" value="completed" checked>
-                        <span class="status-dot" data-status="completed"></span>
-                        Completed
-                    </label>
-                    <label class="status-filter-option">
-                        <input type="checkbox" class="status-checkbox" value="cancelled" checked>
-                        <span class="status-dot" data-status="cancelled"></span>
-                        Cancelled
-                    </label>
-                    <label class="status-filter-option">
-                        <input type="checkbox" class="status-checkbox" value="disputing" checked>
-                        <span class="status-dot" data-status="disputing"></span>
-                        Disputing
-                    </label>
-                    <label class="status-filter-option">
-                        <input type="checkbox" class="status-checkbox" value="expired">
-                        <span class="status-dot" data-status="expired"></span>
-                        Expired
-                    </label>
+    <div class="calendar-page-body">
+        <div class="calendar-toolbar">
+            <div class="calendar-filters">
+                <div class="status-filter-dropdown">
+                    <button type="button" class="status-filter-btn" id="status-filter-btn">
+                        Display <span id="status-filter-arrow">▾</span>
+                        <span class="status-filter-dots">
+                            <span class="status-dot" data-status="pending"></span>
+                            <span class="status-dot" data-status="confirmed"></span>
+                            <span class="status-dot" data-status="completed"></span>
+                            <span class="status-dot" data-status="cancelled"></span>
+                            <span class="status-dot" data-status="disputing"></span>
+                        </span>
+                    </button>
+                    <div class="status-filter-panel" id="status-filter-panel">
+                        <label class="status-filter-option">
+                            <input type="checkbox" class="status-checkbox" value="pending" checked>
+                            <span class="status-dot" data-status="pending"></span>
+                            Pending
+                        </label>
+                        <label class="status-filter-option">
+                            <input type="checkbox" class="status-checkbox" value="confirmed" checked>
+                            <span class="status-dot" data-status="confirmed"></span>
+                            Confirmed
+                        </label>
+                        <label class="status-filter-option">
+                            <input type="checkbox" class="status-checkbox" value="completed" checked>
+                            <span class="status-dot" data-status="completed"></span>
+                            Completed
+                        </label>
+                        <label class="status-filter-option">
+                            <input type="checkbox" class="status-checkbox" value="cancelled" checked>
+                            <span class="status-dot" data-status="cancelled"></span>
+                            Cancelled
+                        </label>
+                        <label class="status-filter-option">
+                            <input type="checkbox" class="status-checkbox" value="disputing" checked>
+                            <span class="status-dot" data-status="disputing"></span>
+                            Disputing
+                        </label>
+                        <label class="status-filter-option">
+                            <input type="checkbox" class="status-checkbox" value="expired">
+                            <span class="status-dot" data-status="expired"></span>
+                            Expired
+                        </label>
+                    </div>
                 </div>
             </div>
         </div>
-    </div>
 
-    <div id="calendar-grid-container">
-        {% include "partials/_calendar_grid.html" %}
+        <div id="calendar-grid-container">
+            {% include "partials/_calendar_grid.html" %}
+        </div>
     </div>
 </div>
 

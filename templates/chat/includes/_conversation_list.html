@@ -6,6 +6,18 @@
     <p class="small text-muted mb-0">When your students send messages or bookings occur, your conversations will appear here.</p>
 </div>
 {% else %}
+<div class="inbox-search-bar p-2 border-bottom">
+    <div class="input-group input-group-sm">
+        <span class="input-group-text bg-transparent border-end-0 text-muted">
+            <i class="bi bi-search" aria-hidden="true"></i>
+        </span>
+        <input type="search"
+               id="inboxStudentSearch"
+               class="form-control border-start-0 ps-0"
+               placeholder="Search students..."
+               aria-label="Search students">
+    </div>
+</div>
 <ul class="inbox-list list-unstyled m-0 p-0" id="inboxList">
     {% for item in conversations %}
     <li class="inbox-list-item">

@@ -294,6 +294,8 @@ class ChatViewsIntegrationTests(TestCase):
 
         conv.refresh_from_db()
         self.assertEqual(conv.teacher_last_read_message_id, msg2.id)
+        self.assertEqual(response.context["unread_chat_count"], 0)
+        self.assertContains(response, 'id="inboxStudentSearch"')
 
     def test_conversation_detail_renders_autofocused_composer(self):
         conv = Conversation.objects.create(student=self.student, teacher=self.teacher)

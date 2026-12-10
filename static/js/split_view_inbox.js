@@ -9,6 +9,45 @@
 }(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
 
+    function getActiveSearchQuery(options = {}) {
+        if (typeof options.searchQuery === 'string') {
+            return options.searchQuery.trim().toLowerCase();
+        }
+        if (options.searchInput && typeof options.searchInput.value === 'string') {
+            return options.searchInput.value.trim().toLowerCase();
+        }
+        if (typeof document !== 'undefined') {
+            const input = document.getElementById('inboxStudentSearch');
+            if (input && typeof input.value === 'string') {
+                return input.value.trim().toLowerCase();
+            }
+        }
+        return '';
+    }
+
+    function applyRowSearchFilter(row, normalizedQuery) {
+        if (!row) return true;
+        if (!normalizedQuery) {
+            row.style.display = '';
+            return true;
+        }
+        const nameEl = row.querySelector ? row.querySelector('.inbox-counterpart-name') : null;
+        const name = nameEl ? (nameEl.textContent || '').trim().toLowerCase() : '';
+        const matches = name.includes(normalizedQuery);
+        row.style.display = matches ? '' : 'none';
+        return matches;
+    }
+
+    function filterConversations(query, options = {}) {
+        const inboxList = options.inboxList || (typeof document !== 'undefined' ? document.getElementById('inboxList') : null);
+        if (!inboxList) return;
+        const normalized = (query || '').trim().toLowerCase();
+        const rows = inboxList.querySelectorAll
+            ? Array.from(inboxList.querySelectorAll('.inbox-list-item'))
+            : Array.from(inboxList.children || []);
+        rows.forEach((row) => applyRowSearchFilter(row, normalized));
+    }
+
     function handleIncomingChatNotification(data, options = {}) {
         if (!data || !data.conversation_id) {
             return null;
@@ -109,6 +148,8 @@
                     inboxList.insertBefore(li, inboxList.firstChild);
                 }
             }
+
+            applyRowSearchFilter(li, getActiveSearchQuery(options));
 
             return li;
         }
@@ -226,6 +267,8 @@
             inboxList.insertBefore(li, inboxList.firstChild);
         }
 
+        applyRowSearchFilter(li, getActiveSearchQuery(options));
+
         if (isActive && options.navbarSync !== false) {
             syncActiveNavbarBadge(data);
         }
@@ -234,10 +277,10 @@
     }
 
     function syncActiveNavbarBadge(data) {
-        if (typeof window !== 'undefined' && window.NotificationController && typeof window.NotificationController.updateUnreadChatCount === 'function') {
+        if (typeof window !== 'undefined' && window.NotificationsClient && typeof window.NotificationsClient.updateUnreadChatCount === 'function') {
             const rawCount = typeof data.count !== 'undefined' ? data.count : (data.unread_count || 0);
             const corrected = Math.max(0, (parseInt(rawCount, 10) || 0) - 1);
-            window.NotificationController.updateUnreadChatCount(corrected);
+            window.NotificationsClient.updateUnreadChatCount(corrected);
         }
     }
 
@@ -246,6 +289,15 @@
 
         const container = options.container || document.getElementById('chatContainer');
         const activeConversationId = options.activeConversationId || (container ? container.dataset.conversationId : null);
+        const searchInput = options.searchInput || document.getElementById('inboxStudentSearch');
+
+        if (searchInput) {
+            searchInput.addEventListener('input', function () {
+                filterConversations(searchInput.value, {
+                    inboxList: options.inboxList || document.getElementById('inboxList')
+                });
+            });
+        }
 
         document.addEventListener('tutor:chat:unread_count', function (event) {
             if (!event || !event.detail) return;
@@ -253,6 +305,7 @@
                 activeConversationId: activeConversationId,
                 inboxList: options.inboxList || document.getElementById('inboxList'),
                 sidebarBody: options.sidebarBody || document.querySelector('.chat-split-sidebar-body'),
+                searchInput: searchInput,
                 navbarSync: true
             });
         });
@@ -261,6 +314,7 @@
     return {
         handleIncomingChatNotification,
         syncActiveNavbarBadge,
+        filterConversations,
         initSplitViewInbox
     };
 }));

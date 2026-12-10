@@ -364,13 +364,13 @@ describe('SplitViewInbox Module', () => {
         assert.strictEqual(link.querySelector('.inbox-preview-row .badge').textContent, '1');
     });
 
-    test('Safeguard 3: navbar badge syncs when message arrives for active conversation', () => {
+    test('Safeguard 3: navbar badge syncs via NotificationsClient when message arrives for active conversation', () => {
         const item1 = buildItem('c-1', 'Alice', 'Old snippet 1', '1 hour ago', 0, true);
         inboxList.appendChild(item1);
 
         let updatedNavbarCount = null;
         global.window = {
-            NotificationController: {
+            NotificationsClient: {
                 updateUnreadChatCount: (c) => {
                     updatedNavbarCount = c;
                 }
@@ -393,5 +393,72 @@ describe('SplitViewInbox Module', () => {
         });
 
         assert.strictEqual(updatedNavbarCount, 0);
+    });
+
+    test('filterConversations filters rows by student name case-insensitively', () => {
+        const item1 = buildItem('c-1', 'Alice Johnson', 'Hi', '1h', 0, false);
+        const item2 = buildItem('c-2', 'Bob Smith', 'Hello', '2h', 1, false);
+        inboxList.appendChild(item1);
+        inboxList.appendChild(item2);
+
+        SplitViewInbox.filterConversations('bob', { inboxList });
+
+        assert.strictEqual(item1.style.display, 'none');
+        assert.strictEqual(item2.style.display, '');
+
+        SplitViewInbox.filterConversations('', { inboxList });
+        assert.strictEqual(item1.style.display, '');
+        assert.strictEqual(item2.style.display, '');
+    });
+
+    test('WS incoming message preserves row ordering while keeping non-matching rows filtered out under active search', () => {
+        const item1 = buildItem('c-1', 'Alice Johnson', 'Old 1', '1h', 0, false);
+        const item2 = buildItem('c-2', 'Bob Smith', 'Old 2', '2h', 0, false);
+        inboxList.appendChild(item1);
+        inboxList.appendChild(item2);
+
+        // Active search for "alice" hides Bob
+        SplitViewInbox.filterConversations('alice', { inboxList });
+        assert.strictEqual(item1.style.display, '');
+        assert.strictEqual(item2.style.display, 'none');
+
+        // New WS message arrives for Bob (non-matching): moves to top, stays hidden
+        SplitViewInbox.handleIncomingChatNotification({
+            type: 'unread_chat_count',
+            count: 1,
+            unread_count: 1,
+            conversation_id: 'c-2',
+            snippet: 'New from Bob',
+            sender_name: 'Bob Smith',
+            timestamp: new Date().toISOString()
+        }, {
+            activeConversationId: null,
+            inboxList: inboxList,
+            sidebarBody: sidebarBody,
+            searchQuery: 'alice'
+        });
+
+        assert.strictEqual(inboxList.children[0], item2);
+        assert.strictEqual(item2.style.display, 'none');
+        assert.strictEqual(item1.style.display, '');
+
+        // Brand-new WS message arrives for Charlie (non-matching): prepends to top, stays hidden
+        SplitViewInbox.handleIncomingChatNotification({
+            type: 'unread_chat_count',
+            count: 2,
+            unread_count: 2,
+            conversation_id: 'c-3',
+            snippet: 'Hi from Charlie',
+            sender_name: 'Charlie Brown',
+            timestamp: new Date().toISOString()
+        }, {
+            activeConversationId: null,
+            inboxList: inboxList,
+            sidebarBody: sidebarBody,
+            searchQuery: 'alice'
+        });
+
+        assert.strictEqual(inboxList.children[0].querySelector('[data-conversation-id="c-3"]').querySelector('.inbox-counterpart-name').textContent, 'Charlie Brown');
+        assert.strictEqual(inboxList.children[0].style.display, 'none');
     });
 });

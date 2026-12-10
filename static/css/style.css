@@ -2861,10 +2861,34 @@ h1, h2, h3, h4, h5, h6,
 }
 
 /* Calendar Matrix */
+.calendar-page {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.calendar-page-body {
+    position: relative;
+}
+
 .calendar-toolbar {
     display: flex;
     justify-content: flex-end;
     margin-bottom: 0.5rem;
+}
+
+@media (min-width: 641px) {
+    .student-calendar-page .calendar-toolbar {
+        position: absolute;
+        top: 0;
+        right: 0;
+        margin-bottom: 0;
+        z-index: 2;
+    }
+
+    .student-calendar-page .booking-week-nav {
+        min-height: 38px;
+        padding-right: 175px;
+    }
 }
 
 .calendar-page .booking-week-nav {
@@ -2872,8 +2896,8 @@ h1, h2, h3, h4, h5, h6,
     flex-direction: row;
     justify-content: flex-start;
     align-items: center;
-    margin-top: 0.5rem;
-    margin-bottom: 1.5rem;
+    margin-top: 0;
+    margin-bottom: 0.85rem;
 }
 
 .calendar-filters {
@@ -2883,6 +2907,8 @@ h1, h2, h3, h4, h5, h6,
 }
 
 #calendar-grid-container {
+    width: 100%;
+    max-width: 100%;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
 }
@@ -2932,12 +2958,16 @@ h1, h2, h3, h4, h5, h6,
     opacity: 0.5;
 }
 
+.calendar-day-today {
+    background-color: rgba(79, 122, 98, 0.04);
+}
+
 .calendar-day-today .calendar-day-number {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     border-radius: 50%;
     background-color: #E4463C;
     color: #ffffff;
@@ -3164,7 +3194,7 @@ h1, h2, h3, h4, h5, h6,
 
 @media (max-width: 640px) {
     .calendar-day {
-        min-height: 70px;
+        min-height: 76px;
         padding: 4px;
     }
 
@@ -3172,26 +3202,353 @@ h1, h2, h3, h4, h5, h6,
         font-size: 0.7rem;
         flex-direction: column;
         align-items: flex-start;
-        gap: 0;
+        gap: 1px;
         padding: 2px 4px;
+    }
+
+    .calendar-grid {
+        min-width: 560px;
     }
 
     .calendar-grid-header,
     .calendar-week {
-        min-width: 500px;
+        min-width: 560px;
     }
 
     .calendar-filters {
         flex-wrap: wrap;
+        width: 100%;
+    }
+
+    .calendar-toolbar {
+        justify-content: flex-start;
+    }
+
+    .status-filter-btn,
+    .student-filter-btn {
+        min-height: 44px;
+        padding: 0.5rem 0.9rem;
+    }
+
+    .status-filter-panel {
+        left: 0;
+        right: auto;
+        min-width: min(260px, calc(100vw - 2rem));
+        padding: 0.5rem 0.65rem;
+    }
+
+    .status-filter-option,
+    .student-filter-option {
+        min-height: 44px;
+        padding: 0.5rem 0.5rem;
     }
 
     .calendar-booking-time {
         font-size: 0.65rem;
+        white-space: nowrap;
     }
 
     .calendar-booking-student {
         font-size: 0.65rem;
+        margin-left: 0;
         width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+/* Teacher FullCalendar v6 Theme (Forest Green) */
+.teacher-calendar-card {
+    position: relative;
+    z-index: 1;
+    isolation: isolate;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-md);
+    padding: 1rem;
+    box-shadow: var(--shadow-sm);
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.teacher-fullcalendar.fc {
+    --fc-border-color: var(--border-soft);
+    --fc-page-bg-color: var(--bg-card);
+    --fc-today-bg-color: rgba(79, 122, 98, 0.06);
+    --fc-now-indicator-color: #E4463C;
+    --fc-neutral-bg-color: var(--bg-main);
+}
+
+.teacher-fullcalendar.fc .fc-button-primary {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-soft);
+    color: var(--text-main);
+    font-weight: 600;
+    font-size: 0.85rem;
+    border-radius: var(--radius-md);
+    padding: 0.38rem 0.75rem;
+    box-shadow: none;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.teacher-fullcalendar.fc .fc-button-primary:hover,
+.teacher-fullcalendar.fc .fc-button-primary:focus-visible {
+    background-color: var(--primary-blue-light);
+    border-color: var(--primary-blue);
+    color: var(--primary-blue-hover);
+    box-shadow: none;
+}
+
+.teacher-fullcalendar.fc .fc-button-primary:not(:disabled).fc-button-active,
+.teacher-fullcalendar.fc .fc-button-primary:not(:disabled):active {
+    background-color: var(--primary-blue);
+    border-color: var(--primary-blue);
+    color: #ffffff;
+    box-shadow: none;
+}
+
+.teacher-fullcalendar.fc .fc-button-primary:disabled {
+    background-color: var(--bg-main);
+    border-color: var(--border-soft);
+    color: var(--text-muted);
+    opacity: 0.6;
+}
+
+.teacher-fullcalendar.fc .fc-button-group > .fc-button {
+    border-radius: 0;
+}
+
+.teacher-fullcalendar.fc .fc-button-group > .fc-button:first-child {
+    border-top-left-radius: var(--radius-md);
+    border-bottom-left-radius: var(--radius-md);
+}
+
+.teacher-fullcalendar.fc .fc-button-group > .fc-button:last-child {
+    border-top-right-radius: var(--radius-md);
+    border-bottom-right-radius: var(--radius-md);
+}
+
+.teacher-fullcalendar.fc .fc-toolbar-title {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--text-main);
+}
+
+.teacher-fullcalendar.fc a {
+    text-decoration: none;
+    color: inherit;
+}
+
+.teacher-fullcalendar.fc .fc-col-header-cell-cushion {
+    padding: 0.5rem 0.25rem;
+    font-weight: 600;
+    font-size: 0.82rem;
+    color: var(--text-muted);
+}
+
+.teacher-fullcalendar.fc .fc-daygrid-day-number {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-main);
+    padding: 4px 6px;
+}
+
+.teacher-fullcalendar.fc .fc-day-today {
+    background-color: rgba(79, 122, 98, 0.06) !important;
+}
+
+.teacher-fullcalendar.fc .fc-daygrid-day.fc-day-today .fc-daygrid-day-number {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 24px;
+    margin: 3px;
+    padding: 0 6px;
+    border-radius: 50%;
+    background-color: #E4463C;
+    color: #ffffff;
+}
+
+.teacher-fullcalendar.fc .fc-timegrid-axis-cushion,
+.teacher-fullcalendar.fc .fc-timegrid-slot-label-cushion {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+
+.teacher-fullcalendar.fc .fc-availability-bg {
+    background-color: rgba(79, 122, 98, 0.1) !important;
+}
+
+.teacher-fullcalendar.fc .fc-booking-event {
+    border-radius: 6px;
+    border-style: solid;
+    border-width: 1px 1px 1px 4px;
+    padding: 2px 5px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: none;
+    transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
+}
+
+.teacher-fullcalendar.fc .fc-booking-event:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-sm);
+    filter: brightness(0.96);
+}
+
+.teacher-fullcalendar.fc .fc-booking-event .fc-event-main,
+.teacher-fullcalendar.fc .fc-booking-event .fc-event-time,
+.teacher-fullcalendar.fc .fc-booking-event .fc-event-title {
+    color: inherit;
+    font-weight: 600;
+}
+
+.teacher-fullcalendar.fc .fc-status-pending {
+    background-color: rgba(219, 138, 82, 0.16);
+    border-color: rgba(219, 138, 82, 0.35);
+    border-left-color: var(--accent-amber, #DB8A52);
+    color: var(--accent-amber-hover, #C4713C);
+}
+
+.teacher-fullcalendar.fc .fc-status-pending .fc-daygrid-event-dot,
+.teacher-fullcalendar.fc .fc-status-pending .fc-list-event-dot {
+    border-color: var(--accent-amber, #DB8A52);
+}
+
+.teacher-fullcalendar.fc .fc-status-confirmed {
+    background-color: rgba(47, 168, 79, 0.14);
+    border-color: rgba(47, 168, 79, 0.35);
+    border-left-color: #2FA84F;
+    color: #1B5E2D;
+}
+
+.teacher-fullcalendar.fc .fc-status-confirmed .fc-daygrid-event-dot,
+.teacher-fullcalendar.fc .fc-status-confirmed .fc-list-event-dot {
+    border-color: #2FA84F;
+}
+
+.teacher-fullcalendar.fc .fc-status-completed {
+    background-color: rgba(107, 114, 128, 0.13);
+    border-color: rgba(107, 114, 128, 0.3);
+    border-left-color: #6B7280;
+    color: #374151;
+}
+
+.teacher-fullcalendar.fc .fc-status-completed .fc-daygrid-event-dot,
+.teacher-fullcalendar.fc .fc-status-completed .fc-list-event-dot {
+    border-color: #6B7280;
+}
+
+.teacher-fullcalendar.fc .fc-status-cancelled {
+    background-color: rgba(176, 183, 195, 0.18);
+    border-color: rgba(176, 183, 195, 0.4);
+    border-left-color: #B0B7C3;
+    color: #6B7280;
+    text-decoration: line-through;
+}
+
+.teacher-fullcalendar.fc .fc-status-cancelled .fc-daygrid-event-dot,
+.teacher-fullcalendar.fc .fc-status-cancelled .fc-list-event-dot {
+    border-color: #B0B7C3;
+}
+
+.teacher-fullcalendar.fc .fc-status-disputing {
+    background-color: rgba(228, 70, 60, 0.14);
+    border-color: rgba(228, 70, 60, 0.35);
+    border-left-color: #E4463C;
+    color: #991B1B;
+}
+
+.teacher-fullcalendar.fc .fc-status-disputing .fc-daygrid-event-dot,
+.teacher-fullcalendar.fc .fc-status-disputing .fc-list-event-dot {
+    border-color: #E4463C;
+}
+
+.teacher-fullcalendar.fc .fc-status-expired {
+    background-color: rgba(201, 100, 66, 0.14);
+    border-color: rgba(201, 100, 66, 0.35);
+    border-left-color: var(--accent-terracotta, #C96442);
+    color: #9A3412;
+}
+
+.teacher-fullcalendar.fc .fc-status-expired .fc-daygrid-event-dot,
+.teacher-fullcalendar.fc .fc-status-expired .fc-list-event-dot {
+    border-color: var(--accent-terracotta, #C96442);
+}
+
+/* List View Polish */
+.teacher-fullcalendar.fc .fc-list {
+    border-color: var(--border-soft);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+}
+
+.teacher-fullcalendar.fc .fc-list-day-cushion {
+    background-color: var(--bg-main);
+    padding: 0.55rem 0.9rem;
+    font-weight: 700;
+    font-size: 0.85rem;
+    color: var(--text-main);
+}
+
+.teacher-fullcalendar.fc .fc-list-event {
+    background-color: var(--bg-card) !important;
+    border-left: none !important;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+}
+
+.teacher-fullcalendar.fc .fc-list-event:hover td {
+    background-color: var(--primary-blue-light);
+}
+
+.teacher-fullcalendar.fc .fc-list-event-time {
+    font-weight: 600;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.teacher-fullcalendar.fc .fc-list-event-title {
+    font-weight: 600;
+    color: var(--text-main);
+}
+
+@media (max-width: 767.98px) {
+    .teacher-calendar-card {
+        padding: 0.65rem;
+    }
+
+    .teacher-fullcalendar.fc .fc-header-toolbar {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.5rem;
+    }
+
+    .teacher-fullcalendar.fc .fc-toolbar-chunk {
+        display: flex;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+    }
+
+    .teacher-fullcalendar.fc .fc-toolbar-title {
+        font-size: 1.05rem;
+        text-align: center;
+    }
+
+    .teacher-fullcalendar.fc .fc-button {
+        min-height: 40px;
+        padding: 0.35rem 0.6rem;
+    }
+
+    .teacher-fullcalendar.fc .fc-list-event-title,
+    .teacher-fullcalendar.fc .fc-event-title {
+        white-space: normal;
+        overflow-wrap: anywhere;
     }
 }
 
@@ -4448,7 +4805,40 @@ details.finance-history-disclosure > summary {
         width: 100%;
         max-width: 100%;
         border-right: none;
+        animation: chatSplitFadeSlide 0.18s ease-out;
     }
+
+    .chat-split-main {
+        animation: chatSplitFadeSlide 0.18s ease-out;
+    }
+
+    .chat-mobile-back-btn {
+        min-width: 38px;
+        min-height: 38px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+}
+
+@keyframes chatSplitFadeSlide {
+    from {
+        opacity: 0;
+        transform: translateY(4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.inbox-search-bar {
+    background-color: var(--bg-card);
+}
+
+.inbox-search-bar .form-control:focus {
+    box-shadow: none;
+    border-color: var(--border-soft);
 }
 
 .inbox-header {
