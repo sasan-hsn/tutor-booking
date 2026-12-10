@@ -318,6 +318,54 @@ class ChatConsumerIntegrationTests(TransactionTestCase):
         await student_comm.disconnect()
         await teacher_comm.disconnect()
 
+    async def test_advance_watermark_broadcasts_zero_unread_chat_count_to_notifications_ws(
+        self,
+    ):
+        notif_comm = await get_authenticated_communicator(
+            application, "/ws/notifications/", self.teacher
+        )
+        connected_n, _ = await notif_comm.connect()
+        self.assertTrue(connected_n)
+
+        teacher_comm = await get_authenticated_communicator(
+            application, self.ws_path, self.teacher
+        )
+        connected_t, _ = await teacher_comm.connect()
+        self.assertTrue(connected_t)
+
+        @database_sync_to_async
+        def create_test_message():
+            with transaction.atomic():
+                return send_message(
+                    conversation=self.conversation,
+                    sender=self.student,
+                    text="Unread message to clear",
+                )
+
+        msg = await create_test_message()
+        await teacher_comm.receive_json_from()
+
+        # Notifications WS receives initial unread count = 1
+        notif_1 = await notif_comm.receive_json_from()
+        self.assertEqual(notif_1["type"], "unread_chat_count")
+        self.assertEqual(notif_1["count"], 1)
+
+        # Teacher advances watermark via Chat WS
+        await teacher_comm.send_json_to(
+            {
+                "action": "advance_watermark",
+                "message_id": msg.id,
+            }
+        )
+
+        # Notifications WS receives updated unread count = 0
+        notif_2 = await notif_comm.receive_json_from()
+        self.assertEqual(notif_2["type"], "unread_chat_count")
+        self.assertEqual(notif_2["count"], 0)
+
+        await notif_comm.disconnect()
+        await teacher_comm.disconnect()
+
     async def test_advance_watermark_is_strictly_monotonic(self):
         teacher_comm = await get_authenticated_communicator(
             application, self.ws_path, self.teacher

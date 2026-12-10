@@ -56,6 +56,11 @@ urlpatterns = [
     ),
     path("teacher/calendar/", views.teacher_calendar, name="teacher_calendar"),
     path(
+        "teacher/calendar/events/",
+        views.teacher_calendar_events,
+        name="teacher_calendar_events",
+    ),
+    path(
         "teacher/calendar/ajax/",
         views.teacher_calendar_ajax,
         name="teacher_calendar_ajax",

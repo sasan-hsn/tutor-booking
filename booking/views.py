@@ -55,6 +55,7 @@ from .services import (
     can_open_dispute,
     create_booking_with_hold,
     expire_stale_bookings,
+    get_availability_windows,
     get_calendar_grid,
     get_calendar_navigation,
     get_eligible_lesson_options,
@@ -1018,7 +1019,9 @@ def teacher_weekly_override_delete(request, override_id):
 @teacher_required
 def teacher_calendar(request):
     teacher = get_object_or_404(TeacherProfile, user=request.user)
-    today = timezone.localtime(timezone.now(), ZoneInfo(request.user.timezone)).date()
+    tz = ZoneInfo(request.user.timezone)
+    now_local = timezone.localtime(timezone.now(), tz)
+    today = now_local.date()
     nav = get_calendar_navigation(request, today)
 
     calendar_grid = get_calendar_grid(
@@ -1038,9 +1041,118 @@ def teacher_calendar(request):
         "calendar_grid": calendar_grid,
         "students": students,
         "ajax_url_name": "booking:teacher_calendar_ajax",
+        "viewer_timezone": request.user.timezone,
+        "teacher_now_iso": now_local.replace(tzinfo=None).isoformat(timespec="seconds"),
         **nav,
     }
     return render(request, "booking/teacher_calendar.html", context)
+
+
+def _parse_local_calendar_bound(raw_value: str | None, tz: ZoneInfo) -> datetime | None:
+    """Interpret FullCalendar's UTC wall-clock query bound as a datetime in `tz`."""
+    if not raw_value:
+        return None
+    normalized = raw_value.strip()
+    if normalized.endswith("Z"):
+        normalized = normalized[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(normalized)
+    if parsed.tzinfo is not None:
+        parsed = parsed.replace(tzinfo=None)
+    return parsed.replace(tzinfo=tz)
+
+
+@teacher_required
+def teacher_calendar_events(request):
+    teacher = get_object_or_404(TeacherProfile, user=request.user)
+    tz = ZoneInfo(request.user.timezone)
+
+    raw_start = request.GET.get("start")
+    raw_end = request.GET.get("end")
+    try:
+        if raw_start and raw_end:
+            start_local = _parse_local_calendar_bound(raw_start, tz)
+            end_local = _parse_local_calendar_bound(raw_end, tz)
+        else:
+            today = timezone.localtime(timezone.now(), tz).date()
+            monday = today - timedelta(days=today.weekday())
+            start_local = datetime.combine(monday, datetime.min.time(), tzinfo=tz)
+            end_local = start_local + timedelta(days=7)
+    except ValueError:
+        return JsonResponse({"error": "Invalid start or end parameter."}, status=400)
+
+    if not start_local or not end_local or end_local <= start_local:
+        return JsonResponse({"error": "Invalid date range."}, status=400)
+
+    bookings = (
+        Booking.objects.filter(
+            teacher=teacher,
+            start_at__lt=end_local,
+            end_at__gt=start_local,
+        )
+        .select_related("student")
+        .order_by("start_at")
+    )
+
+    if "statuses" in request.GET:
+        raw_statuses = request.GET.get("statuses", "")
+        status_list = [s.strip() for s in raw_statuses.split(",") if s.strip()]
+        bookings = bookings.filter(status__in=status_list) if status_list else bookings.none()
+
+    raw_students = request.GET.get("students", "")
+    if raw_students.strip():
+        student_ids = []
+        for token in raw_students.split(","):
+            token = token.strip()
+            if token.isdigit():
+                student_ids.append(int(token))
+        if student_ids:
+            bookings = bookings.filter(student_id__in=student_ids)
+        else:
+            bookings = bookings.none()
+
+    events = []
+    for b in bookings:
+        local_start = timezone.localtime(b.start_at, tz)
+        local_end = timezone.localtime(b.end_at, tz)
+        student_name = b.student.get_full_name() or b.student.username
+        events.append(
+            {
+                "id": f"booking-{b.id}",
+                "title": student_name,
+                "start": local_start.replace(tzinfo=None).isoformat(timespec="seconds"),
+                "end": local_end.replace(tzinfo=None).isoformat(timespec="seconds"),
+                "classNames": ["fc-booking-event", f"fc-status-{b.status}"],
+                "extendedProps": {
+                    "bookingId": b.id,
+                    "status": b.status,
+                    "studentId": b.student_id,
+                    "studentName": student_name,
+                    "lessonType": b.lesson_type,
+                    "durationMinutes": b.duration_minutes,
+                },
+            }
+        )
+
+    last_day = (end_local - timedelta(microseconds=1)).date()
+    cursor_day = start_local.date()
+    while cursor_day <= last_day:
+        for w_start, w_end in get_availability_windows(teacher, cursor_day):
+            slot_start = datetime.combine(cursor_day, w_start)
+            end_day = cursor_day + timedelta(days=1) if w_end <= w_start else cursor_day
+            slot_end = datetime.combine(end_day, w_end)
+            events.append(
+                {
+                    "id": f"avail-{cursor_day.isoformat()}-{w_start.strftime('%H%M')}",
+                    "start": slot_start.isoformat(timespec="seconds"),
+                    "end": slot_end.isoformat(timespec="seconds"),
+                    "display": "background",
+                    "classNames": ["fc-availability-bg"],
+                    "extendedProps": {"kind": "availability"},
+                }
+            )
+        cursor_day += timedelta(days=1)
+
+    return JsonResponse(events, safe=False)
 
 
 @teacher_required
@@ -1269,6 +1381,7 @@ def student_calendar(request):
     context = {
         "calendar_grid": calendar_grid,
         "ajax_url_name": "booking:student_calendar_ajax",
+        "viewer_timezone": request.user.timezone,
         **nav,
     }
     return render(request, "booking/student_calendar.html", context)
@@ -1288,6 +1401,7 @@ def student_calendar_ajax(request):
     context = {
         "calendar_grid": calendar_grid,
         "ajax_url_name": "booking:student_calendar_ajax",
+        "viewer_timezone": request.user.timezone,
         **nav,
     }
     return render(request, "partials/_calendar_grid.html", context)

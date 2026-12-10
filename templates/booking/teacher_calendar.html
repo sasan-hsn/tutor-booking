@@ -1,8 +1,17 @@
 {% extends "dashboard_base.html" %}
+{% load static %}
 
 {% block page_content %}
-<div class="calendar-page">
-    <h1>Calendar</h1>
+<div class="calendar-page teacher-calendar-page">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <h1 class="mb-0">Calendar</h1>
+        <a href="{% url 'portfolio:teacher_settings_account' %}" class="booking-tz-pill" title="Change timezone in account settings">
+            <i class="bi bi-globe2" aria-hidden="true"></i>
+            <span>{{ viewer_timezone }}</span>
+            <span class="booking-tz-sep" aria-hidden="true">&middot;</span>
+            <span class="booking-tz-change">Change</span>
+        </a>
+    </div>
 
     <div class="calendar-toolbar">
 
@@ -16,7 +25,7 @@
                     <div class="student-filter-list">
                         {% for student in students %}
                         <label class="student-filter-option">
-                            <input type="checkbox" class="student-checkbox" value="{{ student.id }}">
+                            <input type="checkbox" class="student-checkbox" value="{{ student.user.id }}">
                             {{ student.user.first_name|default:student.user.username }}
                         </label>
                         {% endfor %}
@@ -34,7 +43,7 @@
                         <span class="status-dot" data-status="cancelled"></span>
                         <span class="status-dot" data-status="disputing"></span>
                     </span>
-                    <span id="student-filter-arrow">▾</span>
+                    <span id="status-filter-arrow">▾</span>
                 </button>
                 <div class="status-filter-panel" id="status-filter-panel">
                     <label class="status-filter-option">
@@ -72,13 +81,12 @@
         </div>
     </div>
 
-    <div id="calendar-grid-container">
-        {% include "partials/_calendar_grid.html" %}
-    </div>
-
-    <div class="day-more-popup" id="dayMorePopup">
-        <div class="day-more-popup-header" id="dayMorePopupHeader"></div>
-        <div class="day-more-popup-list" id="dayMorePopupList"></div>
+    <div class="teacher-calendar-card">
+        <div id="teacherFullCalendar"
+             class="teacher-fullcalendar"
+             data-events-url="{% url 'booking:teacher_calendar_events' %}"
+             data-now-iso="{{ teacher_now_iso }}">
+        </div>
     </div>
 
     <div class="modal fade" id="lessonDetailModal" data-url="{% url 'booking:lesson_detail' booking_id=0 %}"
@@ -96,4 +104,10 @@
     </div>
 
 </div>
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
+<script src="{% static 'js/teacher_calendar.js' %}"></script>
 {% endblock %}
