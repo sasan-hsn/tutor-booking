@@ -1096,7 +1096,9 @@ def teacher_calendar_events(request):
     if "statuses" in request.GET:
         raw_statuses = request.GET.get("statuses", "")
         status_list = [s.strip() for s in raw_statuses.split(",") if s.strip()]
-        bookings = bookings.filter(status__in=status_list) if status_list else bookings.none()
+        bookings = (
+            bookings.filter(status__in=status_list) if status_list else bookings.none()
+        )
 
     raw_students = request.GET.get("students", "")
     if raw_students.strip():

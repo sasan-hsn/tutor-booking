@@ -1,5 +1,5 @@
-from datetime import datetime, time, timezone as dt_timezone
-from zoneinfo import ZoneInfo
+from datetime import datetime, time
+from datetime import timezone as dt_timezone
 
 from django.urls import reverse
 
@@ -9,7 +9,9 @@ from booking.models import Booking, RegularAvailability
 
 
 class StudentCalendarViewTests(RoleTestCase):
-    def test_student_calendar_renders_viewer_timezone_pill_and_unique_filter_arrow_id(self):
+    def test_student_calendar_renders_viewer_timezone_pill_and_unique_filter_arrow_id(
+        self,
+    ):
         self.student_user.timezone = "Asia/Tehran"
         self.student_user.save(update_fields=["timezone"])
 
@@ -52,7 +54,9 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
         self.assertContains(response, f'value="{self.student_user.id}"')
         self.assertContains(response, 'id="status-filter-arrow"')
 
-    def test_events_positive_half_hour_offset_midnight_boundaries_and_availability(self):
+    def test_events_positive_half_hour_offset_midnight_boundaries_and_availability(
+        self,
+    ):
         self.teacher_user.timezone = "Asia/Tehran"  # UTC+03:30
         self.teacher_user.save(update_fields=["timezone"])
         self.teacher_user.is_email_verified = True
@@ -104,7 +108,11 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
         self.assertEqual(response.status_code, 200)
         events = response.json()
 
-        booking_events = {e["extendedProps"]["bookingId"]: e for e in events if e.get("display") != "background"}
+        booking_events = {
+            e["extendedProps"]["bookingId"]: e
+            for e in events
+            if e.get("display") != "background"
+        }
         self.assertEqual(set(booking_events.keys()), {b_after.id, b_span.id})
         self.assertEqual(booking_events[b_after.id]["start"], "2026-12-07T00:25:00")
         self.assertEqual(booking_events[b_after.id]["end"], "2026-12-07T01:15:00")
@@ -147,7 +155,11 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
         )
         self.assertEqual(response.status_code, 200)
         events = response.json()
-        booking_ids = [e["extendedProps"]["bookingId"] for e in events if e.get("display") != "background"]
+        booking_ids = [
+            e["extendedProps"]["bookingId"]
+            for e in events
+            if e.get("display") != "background"
+        ]
         self.assertEqual(booking_ids, [b_ny_late.id])
         self.assertEqual(events[0]["start"], "2026-12-07T23:30:00")
 
