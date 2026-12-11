@@ -827,6 +827,18 @@ def student_management(request):
         student.active_package_credits = active_credits
         student.total_package_credits = total_credits
         student.total_packages_owned = len(s_packages)
+        student.has_active_engagement = bool(
+            student.upcoming_count > 0 or student.active_package_count > 0
+        )
+
+    students.sort(
+        key=lambda s: (
+            1 if s.previous_booking is None else 0,
+            -(s.previous_booking.start_at.timestamp()) if s.previous_booking else 0.0,
+            s.display_name.lower(),
+            s.id,
+        )
+    )
 
     return render(
         request,
@@ -1030,10 +1042,18 @@ def teacher_calendar(request):
         month=nav["current_month"],
     )
 
+    User = get_user_model()
     students = (
-        StudentProfile.objects.filter(user__bookings__teacher=teacher)
+        StudentProfile.objects.filter(
+            user__bookings__teacher=teacher,
+            user__role=User.Role.STUDENT,
+            user__is_active=True,
+            user__is_staff=False,
+            user__is_superuser=False,
+        )
         .select_related("user")
         .distinct()
+        .order_by("user__first_name", "user__last_name", "user__username")
     )
 
     context = {

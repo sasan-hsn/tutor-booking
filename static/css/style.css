@@ -5085,3 +5085,161 @@ details.finance-history-disclosure > summary {
     opacity: 0.55;
 }
 
+/* --------------------------------------------------------------------------
+   13. Components: Reusable Searchable Student Picker & Roster Polish
+   -------------------------------------------------------------------------- */
+.student-picker-native-select {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
+
+.student-picker {
+    position: relative;
+    width: 100%;
+}
+
+.student-picker-control {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.student-picker-trigger {
+    width: 100%;
+    min-height: 38px;
+    display: flex;
+    align-items: center;
+    padding-right: 2.5rem;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-sm);
+    color: var(--text-main);
+    cursor: pointer;
+}
+
+.student-picker-label.is-placeholder {
+    color: var(--text-muted);
+}
+
+.student-picker-clear {
+    position: absolute;
+    right: 1.75rem;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 22px;
+    height: 22px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 1rem;
+    line-height: 1;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 2;
+}
+
+.student-picker-clear:hover {
+    background-color: var(--bg-main);
+    color: var(--text-main);
+}
+
+.student-picker-panel {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: var(--z-modal-popover);
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+    padding: 0.45rem;
+}
+
+.student-picker-search {
+    margin-bottom: 0.35rem;
+}
+
+.student-picker-list {
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.student-picker-option {
+    padding: 0.4rem 0.6rem;
+    border-radius: 6px;
+    font-size: 0.875rem;
+    color: var(--text-main);
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+}
+
+.student-picker-option:hover,
+.student-picker-option.is-highlighted {
+    background-color: var(--primary-blue-light);
+    color: var(--primary-blue-hover);
+}
+
+.student-picker-option.is-selected {
+    font-weight: 600;
+    background-color: rgba(var(--bs-primary-rgb), 0.12);
+}
+
+.student-filter-option.is-highlighted {
+    background-color: var(--primary-blue-light);
+    border-radius: 6px;
+}
+
+.student-picker-count {
+    font-size: 0.72rem;
+}
+
+.student-picker-multi-clear {
+    border: none;
+    background: transparent;
+    color: var(--primary-blue);
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 0.15rem 0.25rem;
+    cursor: pointer;
+}
+
+.student-picker-multi-clear:hover {
+    text-decoration: underline;
+}
+
+.student-roster-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.student-roster-search {
+    max-width: 320px;
+}
+
+.btn-roster-message {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-md);
+}
+
+

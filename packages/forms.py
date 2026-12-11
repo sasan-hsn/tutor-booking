@@ -83,6 +83,14 @@ class StudentCheckboxSelectMultiple(forms.CheckboxSelectMultiple):
             name, value, label, selected, index, subindex=subindex, attrs=attrs
         )
         option["attrs"]["class"] = "form-check-input eligible-student-checkbox"
+        instance = getattr(value, "instance", None)
+        if instance is not None:
+            search_parts = [
+                instance.get_full_name().strip(),
+                getattr(instance, "username", ""),
+                getattr(instance, "email", ""),
+            ]
+            option["attrs"]["data-search"] = " ".join(p for p in search_parts if p)
         return option
 
 

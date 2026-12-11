@@ -2,11 +2,31 @@
 {% load avatar_tags %}
 
 {% block page_content %}
-<h2 class="mb-3">Student Management</h2>
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <h2 class="mb-0">Student Management</h2>
+    {% if students %}
+    <div class="student-roster-toolbar">
+        <div class="input-group input-group-sm student-roster-search">
+            <span class="input-group-text bg-white border-end-0 text-muted">
+                <i class="bi bi-search" aria-hidden="true"></i>
+            </span>
+            <input type="search"
+                   id="studentRosterSearch"
+                   class="form-control border-start-0 ps-0"
+                   placeholder="Search by name or email..."
+                   aria-label="Search students by name or email">
+        </div>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Filter students">
+            <button type="button" class="btn btn-primary active" data-roster-filter="all" aria-pressed="true">All</button>
+            <button type="button" class="btn btn-outline-primary" data-roster-filter="active" aria-pressed="false">Active</button>
+        </div>
+    </div>
+    {% endif %}
+</div>
 
 {% if students %}
 <div class="table-responsive">
-    <table class="student-roster-table">
+    <table class="student-roster-table" id="studentRosterTable">
         <thead>
             <tr>
                 <th>Student</th>
@@ -18,11 +38,18 @@
         </thead>
         <tbody>
             {% for student in students %}
-            <tr>
+            <tr data-roster-row
+                data-search="{{ student.display_name }} {{ student.username }} {{ student.email }}"
+                data-active="{% if student.has_active_engagement %}true{% else %}false{% endif %}">
                 <td>
                     <div class="student-cell">
                         {% user_avatar student 36 %}
-                        <span>{{ student.display_name }}</span>
+                        <div class="d-flex flex-column">
+                            <span>{{ student.display_name }}</span>
+                            {% if student.email %}
+                            <small class="text-muted">{{ student.email }}</small>
+                            {% endif %}
+                        </div>
                     </div>
                 </td>
                 <td>
@@ -43,13 +70,20 @@
                 <td>{{ student.previous_booking.teacher_local_start|date:"M d, Y"|default:"—" }}</td>
                 <td>{{ student.next_booking.teacher_local_start|date:"M d, Y"|default:"—" }}</td>
                 <td>
-                    <a href="{% url 'chat:start_conversation' student.username %}" class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1" title="Message Student" aria-label="Message Student">
-                        <i class="bi bi-chat-dots"></i>
-                        <span>Message Student</span>
+                    <a href="{% url 'chat:start_conversation' student.username %}"
+                       class="btn btn-sm btn-outline-primary btn-roster-message"
+                       data-bs-toggle="tooltip"
+                       data-bs-placement="top"
+                       title="Send message"
+                       aria-label="Send message">
+                        <i class="bi bi-chat-dots" aria-hidden="true"></i>
                     </a>
                 </td>
             </tr>
             {% endfor %}
+            <tr id="studentRosterEmptyRow" class="d-none">
+                <td colspan="5" class="text-center text-muted py-4">No matching students found.</td>
+            </tr>
         </tbody>
     </table>
 </div>
@@ -58,4 +92,62 @@
     <p>You don't have any students yet.</p>
 </div>
 {% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    if (typeof bootstrap !== 'undefined' && bootstrap.Tooltip) {
+        document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (el) {
+            bootstrap.Tooltip.getOrCreateInstance(el);
+        });
+    }
+
+    const searchInput = document.getElementById('studentRosterSearch');
+    const filterButtons = Array.from(document.querySelectorAll('[data-roster-filter]'));
+    const rows = Array.from(document.querySelectorAll('tr[data-roster-row]'));
+    const emptyRow = document.getElementById('studentRosterEmptyRow');
+    if (!rows.length) return;
+
+    let activeMode = 'all';
+
+    function applyRosterFilters() {
+        const query = (searchInput ? searchInput.value : '').trim().toLowerCase();
+        let visibleCount = 0;
+
+        rows.forEach(function (row) {
+            const haystack = (row.dataset.search || '').toLowerCase();
+            const isActive = row.dataset.active === 'true';
+            const matchesQuery = !query || haystack.includes(query);
+            const matchesMode = activeMode === 'all' || isActive;
+            const visible = matchesQuery && matchesMode;
+            row.classList.toggle('d-none', !visible);
+            if (visible) visibleCount += 1;
+        });
+
+        if (emptyRow) {
+            emptyRow.classList.toggle('d-none', visibleCount > 0);
+        }
+    }
+
+    if (searchInput) {
+        searchInput.addEventListener('input', applyRosterFilters);
+    }
+
+    filterButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            activeMode = btn.dataset.rosterFilter || 'all';
+            filterButtons.forEach(function (b) {
+                const isSelected = b === btn;
+                b.classList.toggle('active', isSelected);
+                b.classList.toggle('btn-primary', isSelected);
+                b.classList.toggle('btn-outline-primary', !isSelected);
+                b.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+            });
+            applyRosterFilters();
+        });
+    });
+});
+</script>
 {% endblock %}

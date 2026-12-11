@@ -16,20 +16,26 @@
     <div class="calendar-toolbar">
 
         <div class="calendar-filters">
-            <div class="student-filter-dropdown">
+            <div class="student-filter-dropdown" data-student-picker="multi">
                 <button type="button" class="student-filter-btn" id="student-filter-btn">
-                    Lessons with <span id="student-filter-arrow">▾</span>
+                    Lessons with
+                    <span class="badge rounded-pill bg-primary d-none student-picker-count" data-student-picker-count></span>
+                    <span id="student-filter-arrow">▾</span>
                 </button>
-                <div class="student-filter-panel" id="student-filter-panel">
-                    <input type="text" class="student-filter-search" id="student-filter-search" placeholder="Search">
-                    <div class="student-filter-list">
+                <div class="student-filter-panel" id="student-filter-panel" data-student-picker-panel>
+                    <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
+                        <input type="search" class="student-filter-search mb-0" id="teacherCalendarStudentSearch" data-student-picker-search placeholder="Search name, username, or email..." aria-label="Search students">
+                        <button type="button" class="student-picker-multi-clear d-none flex-shrink-0" data-student-picker-clear>Clear</button>
+                    </div>
+                    <div class="student-filter-list" id="teacherCalendarStudentList" role="listbox" aria-multiselectable="true">
                         {% for student in students %}
-                        <label class="student-filter-option">
-                            <input type="checkbox" class="student-checkbox" value="{{ student.user.id }}">
-                            {{ student.user.first_name|default:student.user.username }}
+                        <label class="student-filter-option" data-student-picker-option data-search="{{ student.user.get_full_name }} {{ student.user.username }} {{ student.user.email }}">
+                            <input type="checkbox" class="student-checkbox" value="{{ student.user_id }}">
+                            <span>{{ student.user.get_full_name|default:student.user.username }}</span>
                         </label>
                         {% endfor %}
                     </div>
+                    <div class="student-picker-empty small text-muted text-center py-2 d-none" data-student-picker-empty>No matching students found.</div>
                 </div>
             </div>
 
@@ -109,5 +115,6 @@
 {% block extra_js %}
 {{ block.super }}
 <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
+<script src="{% static 'js/student_picker.js' %}"></script>
 <script src="{% static 'js/teacher_calendar.js' %}"></script>
 {% endblock %}
