@@ -25,6 +25,15 @@ class TeacherAccountSettingsTests(RoleTestCase):
         )
         self.assertEqual(response.status_code, 200)
 
+    def test_password_form_does_not_autofocus_old_password(self):
+        response = self.teacher_client.get(
+            reverse("portfolio:teacher_settings_account")
+        )
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn('id="id_old_password"', html)
+        self.assertNotIn("autofocus", html)
+
     def test_valid_post_updates_user(self):
         response = self.teacher_client.post(
             reverse("portfolio:teacher_settings_account"),

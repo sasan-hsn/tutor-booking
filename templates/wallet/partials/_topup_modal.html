@@ -102,7 +102,7 @@
                                 </label>
                             </div>
                             <div class="form-text text-muted mt-1">
-                                More payment methods &amp; lesson packages coming soon
+                                Don't use USDT? <a href="{% url 'chat:inbox' %}" class="fw-semibold">Message your teacher</a> to add balance directly.
                             </div>
                         </div>
 
@@ -135,6 +135,7 @@
                         </button>
                     </div>
 
+                    <div class="small fw-semibold text-muted text-uppercase mb-1" style="letter-spacing: 0.03em; font-size: 0.72rem;">1. Confirm network</div>
                     <div id="topupBep20Gate" class="topup-bep20-gate mb-3">
                         <input class="form-check-input flex-shrink-0 mt-1" type="checkbox" id="bep20AckCheckbox">
                         <div class="min-w-0 small">
@@ -149,6 +150,7 @@
                         </div>
                     </div>
 
+                    <div class="small fw-semibold text-muted text-uppercase mb-2" style="letter-spacing: 0.03em; font-size: 0.72rem;">2. Send exact amount</div>
                     <div id="topupStep2Grid" class="topup-step2-grid">
                         <!-- Left Column: QR Code & Order Amount -->
                         <div id="topupQrAmountSurface" class="topup-qr-surface">
@@ -172,8 +174,9 @@
                                 <button type="button"
                                     class="btn btn-sm btn-outline-sage topup-copy-btn"
                                     id="copyTopupAmountBtn"
+                                    data-default-label="Copy amount"
                                     aria-label="Copy exact order amount">
-                                    <i class="bi bi-clipboard me-1"></i><span>Copy</span>
+                                    <i class="bi bi-clipboard me-1"></i><span>Copy amount</span>
                                 </button>
                             </div>
                         </div>
@@ -212,7 +215,7 @@
 
                             {% if ingestion_enabled %}
                             <div id="topupTxidSection">
-                                <div class="small fw-semibold text-muted text-uppercase mb-2" style="letter-spacing: 0.03em; font-size: 0.72rem;">Confirm Transfer</div>
+                                <div class="small fw-semibold text-muted text-uppercase mb-2" style="letter-spacing: 0.03em; font-size: 0.72rem;">3. Verify transfer</div>
                                 <form id="topupTxidForm" novalidate>
                                     <div class="d-flex justify-content-between align-items-center mb-1 gap-2">
                                         <label for="txidInput" class="form-label small fw-semibold mb-0">
@@ -246,6 +249,7 @@
                                 </div>
                             </div>
                             {% else %}
+                            <div class="small fw-semibold text-muted text-uppercase mb-2" style="letter-spacing: 0.03em; font-size: 0.72rem;">3. Verify transfer</div>
                             <div class="d-grid mb-0">
                                 <button type="button" class="btn btn-success btn-sm py-2 topup-touch-target" id="showClaimFormBtn" disabled>
                                     <i class="bi bi-check2-circle me-1"></i>I Have Paid

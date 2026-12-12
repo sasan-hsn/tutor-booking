@@ -56,34 +56,60 @@ def _flush_user_sessions(user_id: int) -> None:
         session_store.delete(session_key=session_key)
 
 
-def get_deactivation_blockers(
+def _format_blocker_amount(amount: Decimal, currency: str) -> str:
+    if currency == "USD":
+        return f"${amount:.2f}"
+    return f"{amount:.2f} {currency}"
+
+
+def _collect_deactivation_blockers(
     user: "UserType", *, for_update: bool = False
-) -> list[str]:
-    """Return human-readable reasons why the user cannot currently be deactivated."""
+) -> list[dict]:
+    """Collect structured deactivation blockers as the single source of truth."""
     UserModel = get_user_model()
-    blockers: list[str] = []
+    blockers: list[dict] = []
 
     if not user.is_active and user.email == _anonymized_email(user.id):
-        blockers.append("User account is already deactivated and anonymized.")
+        blockers.append(
+            {
+                "code": "already_deactivated",
+                "technical_message": "User account is already deactivated and anonymized.",
+            }
+        )
         return blockers
 
     if user.is_superuser:
         blockers.append(
-            "Cannot deactivate a superuser account. Revoke superuser privileges "
-            "before deactivation."
+            {
+                "code": "superuser",
+                "technical_message": (
+                    "Cannot deactivate a superuser account. Revoke superuser privileges "
+                    "before deactivation."
+                ),
+            }
         )
     if user.is_staff:
         blockers.append(
-            "Cannot deactivate a staff account. Revoke staff privileges before "
-            "deactivation."
+            {
+                "code": "staff",
+                "technical_message": (
+                    "Cannot deactivate a staff account. Revoke staff privileges before "
+                    "deactivation."
+                ),
+            }
         )
     if (
         user.role == UserModel.Role.TEACHER
         or Tenant.objects.filter(teacher_profile__user_id=user.pk).exists()
     ):
         blockers.append(
-            "Cannot deactivate a teacher or tenant owner account. Close or "
-            "transfer the tenant before deactivation."
+            {
+                "code": "teacher",
+                "technical_message": (
+                    "Cannot deactivate a teacher or tenant owner account. Close or "
+                    "transfer the tenant before deactivation."
+                ),
+            }
         )
 
     wallet_qs = Wallet.objects.filter(user=user).order_by("id")
@@ -92,27 +118,59 @@ def get_deactivation_blockers(
     for wallet in wallet_qs:
         if wallet.reserved_balance != Decimal("0.00"):
             blockers.append(
-                f"Cannot deactivate user: wallet #{wallet.id} has an active reserved "
-                f"balance of {wallet.reserved_balance} {wallet.currency}. Settle, "
-                "release, or cancel all active booking or payout holds before deactivation."
+                {
+                    "code": "wallet_reserved",
+                    "wallet_id": wallet.id,
+                    "amount": wallet.reserved_balance,
+                    "currency": wallet.currency,
+                    "technical_message": (
+                        f"Cannot deactivate user: wallet #{wallet.id} has an active reserved "
+                        f"balance of {wallet.reserved_balance} {wallet.currency}. Settle, "
+                        "release, or cancel all active booking or payout holds before deactivation."
+                    ),
+                }
             )
         if wallet.package_balance != Decimal("0.00"):
             blockers.append(
-                f"Cannot deactivate user: wallet #{wallet.id} has an active package "
-                f"balance of {wallet.package_balance} {wallet.currency}. Cancel, exhaust, "
-                "or forfeit all lesson packages before deactivation."
+                {
+                    "code": "wallet_package",
+                    "wallet_id": wallet.id,
+                    "amount": wallet.package_balance,
+                    "currency": wallet.currency,
+                    "technical_message": (
+                        f"Cannot deactivate user: wallet #{wallet.id} has an active package "
+                        f"balance of {wallet.package_balance} {wallet.currency}. Cancel, exhaust, "
+                        "or forfeit all lesson packages before deactivation."
+                    ),
+                }
             )
         if wallet.available_balance != Decimal("0.00"):
             blockers.append(
-                f"Cannot deactivate user: wallet #{wallet.id} has an available "
-                f"balance of {wallet.available_balance} {wallet.currency}. Refund or "
-                "settle the remaining funds to 0.00 before deactivation."
+                {
+                    "code": "wallet_available",
+                    "wallet_id": wallet.id,
+                    "amount": wallet.available_balance,
+                    "currency": wallet.currency,
+                    "technical_message": (
+                        f"Cannot deactivate user: wallet #{wallet.id} has an available "
+                        f"balance of {wallet.available_balance} {wallet.currency}. Refund or "
+                        "settle the remaining funds to 0.00 before deactivation."
+                    ),
+                }
             )
         if wallet.settled_balance != Decimal("0.00"):
             blockers.append(
-                f"Cannot deactivate user: wallet #{wallet.id} has a non-zero settled "
-                f"balance of {wallet.settled_balance} {wallet.currency}. Refund or "
-                "settle the remaining funds to 0.00 before deactivation."
+                {
+                    "code": "wallet_settled",
+                    "wallet_id": wallet.id,
+                    "amount": wallet.settled_balance,
+                    "currency": wallet.currency,
+                    "technical_message": (
+                        f"Cannot deactivate user: wallet #{wallet.id} has a non-zero settled "
+                        f"balance of {wallet.settled_balance} {wallet.currency}. Refund or "
+                        "settle the remaining funds to 0.00 before deactivation."
+                    ),
+                }
             )
 
     if StudentPackage.objects.filter(
@@ -121,26 +179,172 @@ def get_deactivation_blockers(
         forfeited_at__isnull=True,
     ).exists():
         blockers.append(
-            "Cannot deactivate user: account has active or un-forfeited lesson packages. "
-            "Cancel, exhaust, or forfeit all lesson packages before deactivation."
+            {
+                "code": "active_packages",
+                "technical_message": (
+                    "Cannot deactivate user: account has active or un-forfeited lesson packages. "
+                    "Cancel, exhaust, or forfeit all lesson packages before deactivation."
+                ),
+            }
         )
 
     student_bookings = Booking.objects.filter(student=user)
     if student_bookings.filter(status=Booking.Status.DISPUTING).exists():
         blockers.append(
-            "Cannot deactivate user: account has open booking disputes. "
-            "Resolve all disputes before deactivation."
+            {
+                "code": "open_disputes",
+                "technical_message": (
+                    "Cannot deactivate user: account has open booking disputes. "
+                    "Resolve all disputes before deactivation."
+                ),
+            }
         )
     if student_bookings.filter(
         Q(status__in=[Booking.Status.PENDING, Booking.Status.CONFIRMED])
         | Q(payment_status=Booking.PaymentStatus.RESERVED)
     ).exists():
         blockers.append(
-            "Cannot deactivate user: account has pending or confirmed bookings. "
-            "Complete or cancel all pending or confirmed bookings before deactivation."
+            {
+                "code": "pending_bookings",
+                "technical_message": (
+                    "Cannot deactivate user: account has pending or confirmed bookings. "
+                    "Complete or cancel all pending or confirmed bookings before deactivation."
+                ),
+            }
         )
 
     return blockers
+
+
+def get_deactivation_blockers(
+    user: "UserType", *, for_update: bool = False
+) -> list[str]:
+    """Return technical reasons why the user cannot currently be deactivated."""
+    return [
+        entry["technical_message"]
+        for entry in _collect_deactivation_blockers(user, for_update=for_update)
+    ]
+
+
+def get_student_deactivation_blockers(user: "UserType") -> list[dict]:
+    """Return deduplicated, student-friendly deactivation blockers derived from core rules."""
+    raw_entries = _collect_deactivation_blockers(user)
+    if not raw_entries:
+        return []
+
+    wallet_codes_by_id: dict[int | None, set[str]] = {}
+    for entry in raw_entries:
+        if entry["code"].startswith("wallet_"):
+            wallet_codes_by_id.setdefault(entry.get("wallet_id"), set()).add(
+                entry["code"]
+            )
+
+    student_blockers: list[dict] = []
+    seen_package_blocker = False
+
+    for entry in raw_entries:
+        code = entry["code"]
+        if code == "already_deactivated":
+            student_blockers.append(
+                {
+                    "code": code,
+                    "message": "Your account is already deactivated.",
+                    "action_url_name": None,
+                    "action_label": None,
+                }
+            )
+        elif code in {"superuser", "staff", "teacher"}:
+            student_blockers.append(
+                {
+                    "code": code,
+                    "message": "This account role cannot be deactivated from Student Settings.",
+                    "action_url_name": None,
+                    "action_label": None,
+                }
+            )
+        elif code == "wallet_available":
+            amt = _format_blocker_amount(entry["amount"], entry["currency"])
+            student_blockers.append(
+                {
+                    "code": code,
+                    "message": (
+                        f"Your wallet still has {amt} available. Please request a refund "
+                        "or use your remaining balance before deactivating."
+                    ),
+                    "action_url_name": "wallet:student_wallet",
+                    "action_label": "Go to Wallet",
+                }
+            )
+        elif code == "wallet_reserved":
+            amt = _format_blocker_amount(entry["amount"], entry["currency"])
+            student_blockers.append(
+                {
+                    "code": code,
+                    "message": (
+                        f"You have {amt} reserved for pending or upcoming lessons. "
+                        "Complete or cancel those bookings before deactivating."
+                    ),
+                    "action_url_name": "wallet:student_wallet",
+                    "action_label": "Go to Wallet",
+                }
+            )
+        elif code == "wallet_settled":
+            wallet_codes = wallet_codes_by_id.get(entry.get("wallet_id"), set())
+            if wallet_codes & {"wallet_available", "wallet_reserved", "wallet_package"}:
+                continue
+            amt = _format_blocker_amount(entry["amount"], entry["currency"])
+            student_blockers.append(
+                {
+                    "code": code,
+                    "message": (
+                        f"Your wallet has a remaining balance of {amt}. Please request a "
+                        "refund or settle your balance before deactivating."
+                    ),
+                    "action_url_name": "wallet:student_wallet",
+                    "action_label": "Go to Wallet",
+                }
+            )
+        elif code in {"wallet_package", "active_packages"}:
+            if seen_package_blocker:
+                continue
+            seen_package_blocker = True
+            student_blockers.append(
+                {
+                    "code": "active_packages",
+                    "message": (
+                        "You still have active or unused lesson packages. Use, cancel, or "
+                        "forfeit your lesson packages before deactivating."
+                    ),
+                    "action_url_name": "packages:student_packages",
+                    "action_label": "View My Packages",
+                }
+            )
+        elif code == "open_disputes":
+            student_blockers.append(
+                {
+                    "code": code,
+                    "message": (
+                        "You have an open booking dispute. Please wait for it to be "
+                        "resolved before deactivating."
+                    ),
+                    "action_url_name": "booking:student_dashboard",
+                    "action_label": "View Dashboard",
+                }
+            )
+        elif code == "pending_bookings":
+            student_blockers.append(
+                {
+                    "code": code,
+                    "message": (
+                        "You have pending or confirmed lessons. Complete or cancel them "
+                        "before deactivating."
+                    ),
+                    "action_url_name": "booking:student_dashboard",
+                    "action_label": "View Dashboard",
+                }
+            )
+
+    return student_blockers
 
 
 def _validate_deactivation_eligibility(locked_user: "UserType") -> None:

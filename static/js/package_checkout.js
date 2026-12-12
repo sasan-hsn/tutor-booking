@@ -107,6 +107,7 @@
                 conflictAction: documentRef.getElementById('checkoutConflictAction'),
                 loadingState: documentRef.getElementById('checkoutLoadingState'),
                 summaryContent: documentRef.getElementById('checkoutSummaryContent'),
+                headerText: documentRef.getElementById('checkoutHeaderText'),
                 modalTitle: documentRef.getElementById('packageCheckoutModalLabel'),
                 subtitle: documentRef.getElementById('checkoutSubtitle'),
                 itemTitle: documentRef.getElementById('checkoutItemTitle'),
@@ -116,8 +117,10 @@
                 amountDue: documentRef.getElementById('checkoutAmountDue'),
                 remainingBalanceRow: documentRef.getElementById('checkoutRemainingBalanceRow'),
                 remainingBalance: documentRef.getElementById('checkoutRemainingBalance'),
+                partialBalanceNote: documentRef.getElementById('checkoutPartialBalanceNote'),
                 dustFloorNote: documentRef.getElementById('checkoutDustFloorNote'),
                 quickFill20Box: documentRef.getElementById('checkoutQuickFill20Box'),
+                quickFill20Text: documentRef.getElementById('checkoutQuickFill20Text'),
                 quickFill20Btn: documentRef.getElementById('checkoutQuickFill20Btn'),
                 successBox: documentRef.getElementById('checkoutSuccessBox'),
                 successTitle: documentRef.getElementById('checkoutSuccessTitle'),
@@ -137,10 +140,16 @@
                 toggleEl(els.conflictAction, false);
                 toggleEl(els.loadingState, false);
                 toggleEl(els.summaryContent, true);
+                toggleEl(els.headerText, true);
+                toggleEl(els.modalTitle, true);
+                toggleEl(els.subtitle, true);
+                toggleEl(els.footerActions, true);
                 if (els.modalTitle) els.modalTitle.textContent = 'Complete Checkout';
                 if (els.subtitle) els.subtitle.textContent = 'Review your balance and confirm';
                 toggleEl(els.remainingBalanceRow, false);
                 if (els.remainingBalance) els.remainingBalance.textContent = '$0.00';
+                toggleEl(els.partialBalanceNote, false);
+                if (els.partialBalanceNote) els.partialBalanceNote.textContent = '';
                 toggleEl(els.dustFloorNote, false);
                 toggleEl(els.quickFill20Box, false);
                 toggleEl(els.successBox, false);
@@ -186,8 +195,19 @@
                 state.currentPreview = preview;
                 toggleEl(els.loadingState, false);
                 toggleEl(els.summaryContent, true);
+                toggleEl(els.headerText, true);
+                toggleEl(els.modalTitle, true);
+                toggleEl(els.subtitle, true);
+                toggleEl(els.footerActions, true);
 
-                if (preview.checkout_kind === 'package' && preview.offer) {
+                const isPackage = preview.checkout_kind === 'package';
+                if (els.modalTitle) {
+                    els.modalTitle.textContent = (!isPackage && preview.wallet_covers_full)
+                        ? 'Ready to Book'
+                        : 'Complete Checkout';
+                }
+
+                if (isPackage && preview.offer) {
                     if (els.itemTitle) els.itemTitle.textContent = preview.offer.title;
                     if (els.itemMeta) {
                         const validity = preview.offer.validity_days
@@ -218,7 +238,7 @@
                 }
                 const showRemainingAfter = Boolean(
                     preview.wallet_covers_full
-                    && preview.checkout_kind === 'package'
+                    && isPackage
                     && preview.remaining_after_purchase !== undefined
                 );
                 toggleEl(els.remainingBalanceRow, showRemainingAfter);
@@ -228,8 +248,33 @@
                         : '$0.00';
                 }
 
+                const availableNum = parseFloat(preview.available_balance || '0');
+                const showPartialBalanceNote = Boolean(
+                    !preview.wallet_covers_full
+                    && Number.isFinite(availableNum)
+                    && availableNum > 0
+                );
+                if (els.partialBalanceNote) {
+                    els.partialBalanceNote.textContent = showPartialBalanceNote
+                        ? `Your available wallet balance ($${preview.available_balance}) will be applied automatically once the transfer confirms.`
+                        : '';
+                    toggleEl(els.partialBalanceNote, showPartialBalanceNote);
+                }
+
                 toggleEl(els.dustFloorNote, Boolean(preview.is_dust_floored));
                 toggleEl(els.quickFill20Box, Boolean(preview.offer_quick_fill_20));
+                if (preview.offer_quick_fill_20) {
+                    if (els.quickFill20Text) {
+                        els.quickFill20Text.textContent = isPackage
+                            ? 'Many exchanges have minimum withdrawal amounts or network fees for transfers under $10.00. You can deposit $20.00 instead—your package activates automatically and the rest stays in your Available Balance.'
+                            : 'Many exchanges have minimum withdrawal amounts or network fees for transfers under $10.00. You can deposit $20.00 instead—your wallet is credited automatically so you can book right away and keep the rest in your Available Balance.';
+                    }
+                    if (els.quickFill20Btn) {
+                        els.quickFill20Btn.textContent = isPackage
+                            ? 'Deposit $20.00 instead (buy + keep remainder in wallet)'
+                            : 'Deposit $20.00 instead (book + keep remainder in wallet)';
+                    }
+                }
 
                 if (preview.is_frozen) {
                     setAlert(
@@ -435,8 +480,10 @@
                 syncNavbarWalletBalance(data);
                 toggleEl(els.summaryContent, false);
                 toggleEl(els.confirmWalletBtn, false);
-                if (els.modalTitle) els.modalTitle.textContent = 'Package Activated!';
-                if (els.subtitle) els.subtitle.textContent = 'Your credits are ready to book.';
+                toggleEl(els.headerText, false);
+                toggleEl(els.modalTitle, false);
+                toggleEl(els.subtitle, false);
+                toggleEl(els.footerActions, false);
                 toggleEl(els.successBox, true);
                 if (els.successTitle) els.successTitle.textContent = 'Package Activated!';
                 if (els.successMsg) {

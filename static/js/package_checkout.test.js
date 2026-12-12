@@ -566,6 +566,7 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
     test('wallet-covered 1-click purchase handles 403 terms_not_accepted without leaving button stuck and completes on retry', async () => {
         const els = {
             packageCheckoutModal: new MockEl('DIV', 'packageCheckoutModal'),
+            checkoutHeaderText: new MockEl('DIV', 'checkoutHeaderText'),
             packageCheckoutModalLabel: new MockEl('H5', 'packageCheckoutModalLabel'),
             checkoutErrorAlert: new MockEl('DIV', 'checkoutErrorAlert'),
             checkoutConflictAction: new MockEl('DIV', 'checkoutConflictAction'),
@@ -579,6 +580,7 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
             checkoutAmountDue: new MockEl('TD', 'checkoutAmountDue'),
             checkoutRemainingBalanceRow: new MockEl('TR', 'checkoutRemainingBalanceRow'),
             checkoutRemainingBalance: new MockEl('TD', 'checkoutRemainingBalance'),
+            checkoutPartialBalanceNote: new MockEl('DIV', 'checkoutPartialBalanceNote'),
             checkoutDustFloorNote: new MockEl('DIV', 'checkoutDustFloorNote'),
             checkoutQuickFill20Box: new MockEl('DIV', 'checkoutQuickFill20Box'),
             checkoutSuccessBox: new MockEl('DIV', 'checkoutSuccessBox'),
@@ -587,6 +589,7 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
             checkoutSuccessBalanceMeta: new MockEl('DIV', 'checkoutSuccessBalanceMeta'),
             checkoutSuccessBookBtn: new MockEl('A', 'checkoutSuccessBookBtn'),
             checkoutSuccessPackagesBtn: new MockEl('A', 'checkoutSuccessPackagesBtn'),
+            checkoutFooterActions: new MockEl('DIV', 'checkoutFooterActions'),
             checkoutConfirmWalletBtn: new MockEl('BUTTON', 'checkoutConfirmWalletBtn'),
             checkoutBookDirectBtn: new MockEl('A', 'checkoutBookDirectBtn'),
             checkoutPayShortfallBtn: new MockEl('BUTTON', 'checkoutPayShortfallBtn'),
@@ -673,10 +676,18 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
         assert.strictEqual(els.checkoutSummaryContent.classList.contains('d-none'), true);
         assert.strictEqual(els.checkoutSuccessBox.classList.contains('d-none'), false);
-        assert.strictEqual(els.packageCheckoutModalLabel.textContent, 'Package Activated!');
+        assert.strictEqual(els.checkoutHeaderText.classList.contains('d-none'), true);
+        assert.strictEqual(els.packageCheckoutModalLabel.classList.contains('d-none'), true);
+        assert.strictEqual(els.checkoutFooterActions.classList.contains('d-none'), true);
         assert.strictEqual(els.checkoutSuccessTitle.textContent, 'Package Activated!');
         assert.match(els.checkoutSuccessBalanceMeta.textContent, /\$20\.00/);
         assert.strictEqual(els.navbarWalletAmount.textContent, '$20.00');
+
+        // Re-opening checkout restores header & footer controls
+        await ctrl.storefront.openPreview('/packages/offers/11/checkout-preview/', false);
+        assert.strictEqual(els.checkoutHeaderText.classList.contains('d-none'), false);
+        assert.strictEqual(els.packageCheckoutModalLabel.classList.contains('d-none'), false);
+        assert.strictEqual(els.checkoutFooterActions.classList.contains('d-none'), false);
     });
 
     test('openPreview ignores stale response when a newer offer is clicked', async () => {
@@ -1316,5 +1327,121 @@ describe('Package Checkout, Booking Selector & Teacher Dashboard JS', () => {
 
         assert.strictEqual(browseHidden, true);
         assert.deepStrictEqual(fetchedUrls, ['/packages/offers/21/checkout-preview/']);
+    });
+
+    test('checkout modal shows Ready to Book for full-wallet single lessons, conditional $20 tip, and partial balance reassurance', async () => {
+        const els = {
+            packageCheckoutModal: new MockEl('DIV', 'packageCheckoutModal'),
+            checkoutHeaderText: new MockEl('DIV', 'checkoutHeaderText'),
+            packageCheckoutModalLabel: new MockEl('H5', 'packageCheckoutModalLabel'),
+            checkoutErrorAlert: new MockEl('DIV', 'checkoutErrorAlert'),
+            checkoutConflictAction: new MockEl('DIV', 'checkoutConflictAction'),
+            checkoutLoadingState: new MockEl('DIV', 'checkoutLoadingState'),
+            checkoutSummaryContent: new MockEl('DIV', 'checkoutSummaryContent'),
+            checkoutSubtitle: new MockEl('P', 'checkoutSubtitle'),
+            checkoutItemTitle: new MockEl('DIV', 'checkoutItemTitle'),
+            checkoutItemMeta: new MockEl('DIV', 'checkoutItemMeta'),
+            checkoutTotalPrice: new MockEl('TD', 'checkoutTotalPrice'),
+            checkoutAvailableBalance: new MockEl('TD', 'checkoutAvailableBalance'),
+            checkoutAmountDue: new MockEl('TD', 'checkoutAmountDue'),
+            checkoutRemainingBalanceRow: new MockEl('TR', 'checkoutRemainingBalanceRow'),
+            checkoutRemainingBalance: new MockEl('TD', 'checkoutRemainingBalance'),
+            checkoutPartialBalanceNote: new MockEl('DIV', 'checkoutPartialBalanceNote'),
+            checkoutDustFloorNote: new MockEl('DIV', 'checkoutDustFloorNote'),
+            checkoutQuickFill20Box: new MockEl('DIV', 'checkoutQuickFill20Box'),
+            checkoutQuickFill20Text: new MockEl('DIV', 'checkoutQuickFill20Text'),
+            checkoutQuickFill20Btn: new MockEl('BUTTON', 'checkoutQuickFill20Btn'),
+            checkoutSuccessBox: new MockEl('DIV', 'checkoutSuccessBox'),
+            checkoutFooterActions: new MockEl('DIV', 'checkoutFooterActions'),
+            checkoutConfirmWalletBtn: new MockEl('BUTTON', 'checkoutConfirmWalletBtn'),
+            checkoutBookDirectBtn: new MockEl('A', 'checkoutBookDirectBtn'),
+            checkoutPayShortfallBtn: new MockEl('BUTTON', 'checkoutPayShortfallBtn'),
+        };
+        const doc = buildDoc(els);
+        const win = buildMockWindow();
+        const ctrl = packageCheckout.initPackageCheckout(doc, win);
+
+        let mode = 'single_full';
+        global.fetch = async () => {
+            if (mode === 'single_full') {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        success: true,
+                        checkout_kind: 'single',
+                        title: '50-Min Regular Lesson',
+                        duration_minutes: 50,
+                        total_price: '20.00',
+                        available_balance: '25.00',
+                        order_amount: '0.00',
+                        wallet_covers_full: true,
+                        offer_quick_fill_20: false,
+                        has_active_address: true,
+                        booking_url: '/dashboard/student/booking/?lesson_option=regular_50',
+                    }),
+                };
+            }
+            if (mode === 'single_partial') {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        success: true,
+                        checkout_kind: 'single',
+                        title: '50-Min Regular Lesson',
+                        duration_minutes: 50,
+                        total_price: '20.00',
+                        available_balance: '10.00',
+                        order_amount: '10.00',
+                        wallet_covers_full: false,
+                        offer_quick_fill_20: true,
+                        has_active_address: true,
+                    }),
+                };
+            }
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    success: true,
+                    checkout_kind: 'package',
+                    order_purpose: 'PACKAGE_CHECKOUT',
+                    offer: { id: 9, title: '3-Lesson Pack', lesson_count: 3, duration_minutes: 25, validity_days: 60 },
+                    total_price: '36.00',
+                    available_balance: '0.00',
+                    order_amount: '36.00',
+                    wallet_covers_full: false,
+                    offer_quick_fill_20: true,
+                    has_active_address: true,
+                }),
+            };
+        };
+
+        // 1) Full-wallet single lesson -> "Ready to Book" and no partial note
+        await ctrl.storefront.openPreview('/packages/single-lesson/regular_50/checkout-preview/', false);
+        assert.strictEqual(els.packageCheckoutModalLabel.textContent, 'Ready to Book');
+        assert.strictEqual(els.checkoutPartialBalanceNote.classList.contains('d-none'), true);
+
+        // 2) Partial-wallet single lesson -> "Complete Checkout", partial note visible, single-lesson $20 tip
+        mode = 'single_partial';
+        await ctrl.storefront.openPreview('/packages/single-lesson/regular_50/checkout-preview/', false);
+        assert.strictEqual(els.packageCheckoutModalLabel.textContent, 'Complete Checkout');
+        assert.strictEqual(els.checkoutPartialBalanceNote.classList.contains('d-none'), false);
+        assert.strictEqual(
+            els.checkoutPartialBalanceNote.textContent,
+            'Your available wallet balance ($10.00) will be applied automatically once the transfer confirms.'
+        );
+        assert.doesNotMatch(els.checkoutQuickFill20Text.textContent, /package activates automatically/i);
+        assert.match(els.checkoutQuickFill20Text.textContent, /credited automatically|book right away/i);
+        assert.match(els.checkoutQuickFill20Btn.textContent, /book \+ keep remainder/i);
+
+        // 3) Zero-balance package checkout -> partial note hidden, package $20 tip shown
+        mode = 'package_zero';
+        await ctrl.storefront.openPreview('/packages/offers/9/checkout-preview/', false);
+        assert.strictEqual(els.packageCheckoutModalLabel.textContent, 'Complete Checkout');
+        assert.strictEqual(els.checkoutPartialBalanceNote.classList.contains('d-none'), true);
+        assert.match(els.checkoutQuickFill20Text.textContent, /package activates automatically/i);
+        assert.match(els.checkoutQuickFill20Btn.textContent, /buy \+ keep remainder/i);
     });
 });

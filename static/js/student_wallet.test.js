@@ -1630,6 +1630,12 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         assert.deepStrictEqual(clipboardWrites, ['50.00']);
         assert.strictEqual(elements.copyTopupAmountBtn._spanChild.textContent, 'Copied!');
 
+        // Resetting Step 2 restores "Copy amount" on amount button and "Copy" on address button
+        await elements.changeTopupAmountBtn.dispatchEvent({ type: 'click' });
+        await elements.topupInitiateForm.dispatchEvent({ type: 'submit' });
+        assert.strictEqual(elements.copyTopupAmountBtn._spanChild.textContent, 'Copy amount');
+        assert.strictEqual(elements.copyTopupAddressBtn._spanChild.textContent, 'Copy');
+
         // Copy deposit address works after BEP-20 checkbox with Copied! feedback
         elements.bep20AckCheckbox.checked = true;
         await elements.bep20AckCheckbox.dispatchEvent({ type: 'change' });
