@@ -4,7 +4,7 @@
 {% block page_content %}
 <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4">
     <div>
-        <h2 class="mb-1">Finance</h2>
+        <h1 class="page-title mb-1">Finance</h1>
         <p class="text-muted small mb-0">Review deposits, payment claims, refund requests, lesson disputes, and student wallet activity.</p>
     </div>
     <div class="d-flex align-items-center flex-wrap gap-2">
@@ -94,7 +94,7 @@
     <div class="tab-pane fade" id="financeHistoryPane" role="tabpanel" aria-labelledby="financeHistoryTab" tabindex="0">
         <section class="mb-4" aria-label="Activity History">
             <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
-                <h4 class="mb-0">Activity History</h4>
+                <h2 class="section-heading mb-0">Activity History</h2>
                 <a href="{% url 'payments:export_ledger_csv' %}"
                     class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1"
                     id="historyExportLedgerCsvBtn">
@@ -116,7 +116,7 @@
     <div class="tab-pane fade" id="financeSettingsPane" role="tabpanel" aria-labelledby="financeSettingsTab" tabindex="0">
         <section class="finance-settings-section mb-4" aria-label="Deposit Wallet Address">
             <div class="mb-3">
-                <h4 class="mb-1">Deposit Wallet Address</h4>
+                <h2 class="section-heading mb-1">Deposit Wallet Address</h2>
                 <p class="text-muted small mb-0">
                     Set the USDT deposit wallet address where student transfers are sent.
                 </p>
