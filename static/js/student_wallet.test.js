@@ -189,6 +189,9 @@ describe('Student Wallet Top-Up Modal Controller', () => {
             returnToBookingBanner: new MockEl('DIV', 'returnToBookingBanner'),
             returnToBookingText: new MockEl('SPAN', 'returnToBookingText'),
             returnToBookingCta: new MockEl('A', 'returnToBookingCta'),
+            topupUsdtGuideToggleBtn: new MockEl('BUTTON', 'topupUsdtGuideToggleBtn'),
+            topupUsdtGuideCloseBtn: new MockEl('BUTTON', 'topupUsdtGuideCloseBtn'),
+            topupUsdtGuidePanel: new MockEl('DIV', 'topupUsdtGuidePanel'),
         };
 
         if (options.ingestionEnabled) {
@@ -250,6 +253,8 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         elements.returnToBookingBanner.classList.add('d-none');
         elements.returnToBookingCta.classList.add('btn-outline-secondary');
         elements.returnToBookingCta.textContent = 'Back to Booking';
+        elements.topupUsdtGuidePanel.classList.add('d-none');
+        elements.topupUsdtGuideToggleBtn.setAttribute('aria-expanded', 'false');
 
         if (options.activeOrder) {
             const scriptEl = new MockEl('SCRIPT', 'topupActiveOrderData');
@@ -1928,5 +1933,78 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         assert.match(elements.topupErrorAlert.textContent, /Please wait 30 minutes/);
         assert.strictEqual(elements.topupStepConfirmed.classList.contains('d-none'), true);
         assert.strictEqual(elements.claimTxhashInput.value, '0xretryclaim');
+    });
+
+    test('inline USDT quick-guide drawer toggles without closing or resetting active Top-Up Order', async () => {
+        const expectedAddress = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
+        const sampleTxid = '0x' + 'ab'.repeat(32);
+        buildEnv({
+            hasActiveAddress: 'true',
+            ingestionEnabled: true,
+            activeOrder: {
+                order_id: 911,
+                order_status: 'PENDING',
+                amount: '35.00',
+                currency: 'USD',
+                address: expectedAddress,
+                qr_data_uri: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+                expires_at_display: 'Dec 04, 2026 12:00',
+                already_claimed: false,
+                ingestion_enabled: true,
+                attempts_remaining: 5,
+                txid_submit_url: '/wallet/topup/911/txid/',
+                claim_url: '/wallet/topup/911/claim/',
+                cancel_url: '/wallet/topup/911/cancel/',
+            },
+        });
+
+        studentWallet.initStudentWallet(global.document, global.window);
+        await elements.topUpModal.dispatchEvent({ type: 'show.bs.modal' });
+
+        elements.bep20AckCheckbox.checked = true;
+        await elements.bep20AckCheckbox.dispatchEvent({ type: 'change' });
+        elements.txidInput.value = sampleTxid;
+
+        const guideScrollCalls = [];
+        elements.topupUsdtGuidePanel.scrollIntoView = (opts) => {
+            guideScrollCalls.push(opts);
+        };
+
+        // Drawer starts collapsed
+        assert.strictEqual(elements.topupUsdtGuidePanel.classList.contains('d-none'), true);
+        assert.strictEqual(elements.topupUsdtGuideToggleBtn.getAttribute('aria-expanded'), 'false');
+
+        // Open inline quick guide via toggle button -> smoothly scrolls panel into view
+        await elements.topupUsdtGuideToggleBtn.dispatchEvent({ type: 'click' });
+
+        assert.strictEqual(guideScrollCalls.length, 1);
+        assert.deepStrictEqual(guideScrollCalls[0], { behavior: 'smooth', block: 'nearest' });
+        assert.strictEqual(elements.topupUsdtGuidePanel.classList.contains('d-none'), false);
+        assert.strictEqual(elements.topupUsdtGuideToggleBtn.getAttribute('aria-expanded'), 'true');
+        assert.strictEqual(modalStates.topUpModal.hidden, 0);
+        assert.strictEqual(elements.topupStepInstructions.classList.contains('d-none'), false);
+        assert.strictEqual(elements.topupStepAmount.classList.contains('d-none'), true);
+        assert.strictEqual(elements.topupOrderLabel.textContent, '#911');
+        assert.strictEqual(elements.bep20AckCheckbox.checked, true);
+        assert.strictEqual(elements.topupDepositAddressText.value, expectedAddress);
+        assert.strictEqual(elements.txidInput.value, sampleTxid);
+
+        // Close via Hide button (does not trigger scrollIntoView again)
+        await elements.topupUsdtGuideCloseBtn.dispatchEvent({ type: 'click' });
+
+        assert.strictEqual(guideScrollCalls.length, 1);
+        assert.strictEqual(elements.topupUsdtGuidePanel.classList.contains('d-none'), true);
+        assert.strictEqual(elements.topupUsdtGuideToggleBtn.getAttribute('aria-expanded'), 'false');
+        assert.strictEqual(modalStates.topUpModal.hidden, 0);
+        assert.strictEqual(elements.topupOrderLabel.textContent, '#911');
+        assert.strictEqual(elements.bep20AckCheckbox.checked, true);
+        assert.strictEqual(elements.txidInput.value, sampleTxid);
+
+        // Toggle open then toggle closed via the same toggle button
+        await elements.topupUsdtGuideToggleBtn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(elements.topupUsdtGuidePanel.classList.contains('d-none'), false);
+        await elements.topupUsdtGuideToggleBtn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(elements.topupUsdtGuidePanel.classList.contains('d-none'), true);
+        assert.strictEqual(elements.topupUsdtGuideToggleBtn.getAttribute('aria-expanded'), 'false');
     });
 });

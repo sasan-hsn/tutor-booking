@@ -354,6 +354,8 @@ class LandingPageHeroAndHowItWorksTests(RoleTestCase):
         self.assertIn("Book Your Lesson", html)
         self.assertIn("Add Funds or Pick a Package", html)
         self.assertIn("Learn 1-on-1 Live", html)
+        self.assertIn(f'href="{reverse("portfolio:visual_guide")}"', html)
+        self.assertIn('id="howItWorksGuideLink"', html)
 
     def test_teacher_hero_cta_still_links_to_dashboard(self):
         response = self.teacher_client.get(reverse("portfolio:landing_page"))

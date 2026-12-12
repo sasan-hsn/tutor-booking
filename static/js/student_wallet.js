@@ -244,6 +244,10 @@
             returnToBookingBanner: documentRef.getElementById('returnToBookingBanner'),
             returnToBookingText: documentRef.getElementById('returnToBookingText'),
             returnToBookingCta: documentRef.getElementById('returnToBookingCta'),
+            usdtGuideWrap: documentRef.getElementById('topupUsdtGuideWrap'),
+            usdtGuideToggleBtn: documentRef.getElementById('topupUsdtGuideToggleBtn'),
+            usdtGuideCloseBtn: documentRef.getElementById('topupUsdtGuideCloseBtn'),
+            usdtGuidePanel: documentRef.getElementById('topupUsdtGuidePanel'),
         };
 
         const amountChips =
@@ -587,6 +591,13 @@
             }
             if (elements.stepVerifying) {
                 elements.stepVerifying.classList.toggle('d-none', stepName !== 'verifying');
+            }
+            if (elements.usdtGuideWrap && elements.usdtGuideWrap.classList) {
+                const showGuideWrap = stepName === 'amount' || stepName === 'instructions';
+                elements.usdtGuideWrap.classList.toggle('d-none', !showGuideWrap);
+                if (!showGuideWrap) {
+                    setUsdtGuideOpen(false);
+                }
             }
             if (elements.modalDialog && elements.modalDialog.classList) {
                 const useWideLayout = stepName === 'instructions' && !isCurrentOrderLateExpired();
@@ -1103,6 +1114,25 @@
             }
         }
 
+        function setUsdtGuideOpen(isOpen) {
+            if (elements.usdtGuidePanel && elements.usdtGuidePanel.classList) {
+                elements.usdtGuidePanel.classList.toggle('d-none', !isOpen);
+            }
+            if (
+                elements.usdtGuideToggleBtn
+                && typeof elements.usdtGuideToggleBtn.setAttribute === 'function'
+            ) {
+                elements.usdtGuideToggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+            }
+            if (
+                isOpen
+                && elements.usdtGuidePanel
+                && typeof elements.usdtGuidePanel.scrollIntoView === 'function'
+            ) {
+                elements.usdtGuidePanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        }
+
         function resetModalToAmountStep() {
             stopPolling();
             state.currentOrder = null;
@@ -1607,6 +1637,23 @@
             });
         }
 
+        if (elements.usdtGuideToggleBtn) {
+            elements.usdtGuideToggleBtn.addEventListener('click', function () {
+                const isCurrentlyHidden = Boolean(
+                    elements.usdtGuidePanel
+                    && elements.usdtGuidePanel.classList
+                    && elements.usdtGuidePanel.classList.contains('d-none')
+                );
+                setUsdtGuideOpen(isCurrentlyHidden);
+            });
+        }
+
+        if (elements.usdtGuideCloseBtn) {
+            elements.usdtGuideCloseBtn.addEventListener('click', function () {
+                setUsdtGuideOpen(false);
+            });
+        }
+
         function syncInitialActiveOrderState(options) {
             const activeOrder = state.activePendingOrder || parseActiveOrderData(documentRef);
             restoreOrderState(activeOrder, options);
@@ -1809,6 +1856,7 @@
 
         modalEl.addEventListener('hidden.bs.modal', function () {
             state.openingLateOrder = false;
+            setUsdtGuideOpen(false);
             stopPolling();
         });
 

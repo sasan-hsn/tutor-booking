@@ -330,6 +330,52 @@
                         View on BscScan <i class="bi bi-box-arrow-up-right ms-1"></i>
                     </a>
                 </div>
+
+                <!-- Inline USDT Quick-Guide Trigger & Collapsible Drawer -->
+                <div class="mt-3 pt-2 border-top" id="topupUsdtGuideWrap">
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+                        <button type="button"
+                            class="btn btn-link btn-sm p-0 text-decoration-none topup-fallback-link topup-touch-target-sm"
+                            id="topupUsdtGuideToggleBtn"
+                            aria-expanded="false"
+                            aria-controls="topupUsdtGuidePanel">
+                            New to USDT? View step-by-step guide <span aria-hidden="true">&rarr;</span>
+                        </button>
+                    </div>
+                    <div id="topupUsdtGuidePanel" class="topup-guide-drawer mt-2 d-none" role="region" aria-label="Quick USDT BEP-20 guide">
+                        <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                            <span class="small fw-bold text-dark">
+                                <i class="bi bi-compass me-1 text-primary-brand" aria-hidden="true"></i>Quick USDT (BEP-20) Guide
+                            </span>
+                            <button type="button"
+                                class="btn btn-link btn-sm p-0 text-muted text-decoration-none"
+                                id="topupUsdtGuideCloseBtn"
+                                aria-label="Close quick guide">
+                                Hide
+                            </button>
+                        </div>
+                        <ol class="topup-guide-drawer-list list-unstyled mb-2">
+                            <li class="topup-guide-drawer-step">
+                                <span class="topup-guide-drawer-num">1</span>
+                                <span><strong>Get USDT &amp; confirm network:</strong> Buy USDT in your exchange/wallet, then tick the BEP-20 box above to unlock your QR code &amp; Deposit Address. Always choose <strong>BNB Smart Chain (BEP-20)</strong>.</span>
+                            </li>
+                            <li class="topup-guide-drawer-step">
+                                <span class="topup-guide-drawer-num">2</span>
+                                <span><strong>Send exact USDT:</strong> Add any exchange withdrawal fee on top so the exact order amount arrives on-chain.</span>
+                            </li>
+                            <li class="topup-guide-drawer-step">
+                                <span class="topup-guide-drawer-num">3</span>
+                                <span><strong>Paste TXID or Payment Claim:</strong> Paste your <code>0x...</code> transaction hash (or BscScan link) to auto-verify, or submit a manual confirmation (Payment Claim) for internal transfers.</span>
+                            </li>
+                        </ol>
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 pt-2 border-top small">
+                            <span class="text-muted">Need help with your USDT transfer? <a href="{% url 'chat:inbox' %}" class="fw-semibold">Message your teacher</a>.</span>
+                            <a href="{% url 'portfolio:visual_guide' %}" target="_blank" rel="noopener noreferrer" class="fw-semibold text-decoration-none" id="topupUsdtFullGuideLink">
+                                Open full guide in new tab <i class="bi bi-box-arrow-up-right ms-1" aria-hidden="true"></i>
+                            </a>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
