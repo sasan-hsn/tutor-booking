@@ -1124,6 +1124,13 @@
             ) {
                 elements.usdtGuideToggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
             }
+            if (
+                isOpen
+                && elements.usdtGuidePanel
+                && typeof elements.usdtGuidePanel.scrollIntoView === 'function'
+            ) {
+                elements.usdtGuidePanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
         }
 
         function resetModalToAmountStep() {

@@ -142,7 +142,7 @@ Visual Booking &amp; Payment Guide{% if teacher %} — English with {{ teacher.d
                     <div class="col-lg-5">
                         <div class="guide-diagram" aria-label="Visual diagram of booking steps">
                             <div class="guide-diagram-header">
-                                <span class="small fw-semibold"><i class="bi bi-globe2 me-1 text-primary-brand" aria-hidden="true"></i>Asia/Tehran · Change</span>
+                                <span class="small fw-semibold"><i class="bi bi-globe2 me-1 text-primary-brand" aria-hidden="true"></i>Asia/Taipei · Change</span>
                                 <span class="guide-mini-pill">Local Time</span>
                             </div>
                             <div class="guide-mini-grid-2 mb-3">
@@ -180,8 +180,8 @@ Visual Booking &amp; Payment Guide{% if teacher %} — English with {{ teacher.d
                     <div class="d-flex align-items-center gap-3">
                         <span class="guide-step-badge">2</span>
                         <div>
-                            <h2 class="h4 fw-bold mb-1">How to Add Funds (USDT BEP-20 or Directly with Your Teacher)</h2>
-                            <p class="text-muted small mb-0">Fund your wallet self-serve with USDT on BNB Smart Chain (BEP-20) or arrange a direct top-up with your teacher.</p>
+                            <h2 class="h4 fw-bold mb-1">How to Add Funds (USDT BEP-20)</h2>
+                            <p class="text-muted small mb-0">Fund your wallet self-serve with USDT on BNB Smart Chain (BEP-20), or coordinate with your teacher in Messages when needed.</p>
                         </div>
                     </div>
                     <span class="guide-icon-chip" aria-hidden="true">
@@ -234,15 +234,15 @@ Visual Booking &amp; Payment Guide{% if teacher %} — English with {{ teacher.d
                             <div class="d-flex align-items-start gap-2">
                                 <i class="bi bi-chat-dots-fill text-primary-brand mt-1 flex-shrink-0" aria-hidden="true"></i>
                                 <div class="small">
-                                    <strong>Don't use USDT? Add balance directly with your teacher.</strong>
+                                    <strong>Need help with your USDT transfer or manual confirmation?</strong>
                                     <span class="text-muted d-block mt-1">
-                                        Message your teacher in
+                                        All self-serve top-ups use <strong>USDT on BNB Smart Chain (BEP-20)</strong>. If your exchange sent an internal transfer without a TXID, use <strong>Submit manual confirmation</strong> (a <strong>Payment Claim</strong>) on your Top-Up Order—or message your teacher in
                                         {% if user.is_authenticated %}
                                         <a href="{% url 'chat:inbox' %}" class="fw-semibold">Messages</a>
                                         {% else %}
                                         Messages
                                         {% endif %}
-                                        to arrange a direct transfer—your teacher will credit your wallet via a <strong>Manual Top-Up</strong>.
+                                        when direct coordination or a <strong>Manual Top-Up</strong> is needed.
                                     </span>
                                 </div>
                             </div>
@@ -284,6 +284,66 @@ Visual Booking &amp; Payment Guide{% if teacher %} — English with {{ teacher.d
                                         <div class="text-muted guide-diagram-meta">Verified Amount credited to Available Balance</div>
                                     </div>
                                 </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Beginner USDT Walkthrough Subsection -->
+                <div class="guide-beginner-panel mt-4" id="guide-usdt-beginner">
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+                        <div>
+                            <h3 class="h6 fw-bold mb-1">
+                                <i class="bi bi-lightbulb text-primary-brand me-1" aria-hidden="true"></i>
+                                New to USDT? How to get started online in 4 quick steps
+                            </h3>
+                            <p class="text-muted small mb-0">First time using crypto? Follow these basics before opening your Top-Up Order.</p>
+                        </div>
+                        <span class="guide-mini-pill">Beginner Walkthrough</span>
+                    </div>
+                    <div class="row g-3">
+                        <div class="col-sm-6 col-lg-3">
+                            <div class="guide-beginner-step h-100">
+                                <div class="d-flex align-items-center gap-2 mb-2">
+                                    <span class="guide-checklist-num mt-0">1</span>
+                                    <span class="small fw-bold">Create an account</span>
+                                </div>
+                                <p class="text-muted small mb-0">
+                                    Sign up on a trusted crypto exchange or wallet app (e.g., Binance, Bybit, OKX, or Trust Wallet) and complete any quick verification.
+                                </p>
+                            </div>
+                        </div>
+                        <div class="col-sm-6 col-lg-3">
+                            <div class="guide-beginner-step h-100">
+                                <div class="d-flex align-items-center gap-2 mb-2">
+                                    <span class="guide-checklist-num mt-0">2</span>
+                                    <span class="small fw-bold">Buy USDT</span>
+                                </div>
+                                <p class="text-muted small mb-0">
+                                    Purchase <strong>USDT</strong> (1 USDT ≈ $1.00 USD) inside the app using your card, bank transfer, or peer-to-peer payment.
+                                </p>
+                            </div>
+                        </div>
+                        <div class="col-sm-6 col-lg-3">
+                            <div class="guide-beginner-step h-100">
+                                <div class="d-flex align-items-center gap-2 mb-2">
+                                    <span class="guide-checklist-num mt-0">3</span>
+                                    <span class="small fw-bold">Send via BEP-20</span>
+                                </div>
+                                <p class="text-muted small mb-0">
+                                    Choose <strong>Withdraw / Send USDT</strong>, pick <strong>BNB Smart Chain (BEP-20)</strong>, paste your Deposit Address, and add the withdrawal fee so the exact order amount arrives.
+                                </p>
+                            </div>
+                        </div>
+                        <div class="col-sm-6 col-lg-3">
+                            <div class="guide-beginner-step h-100">
+                                <div class="d-flex align-items-center gap-2 mb-2">
+                                    <span class="guide-checklist-num mt-0">4</span>
+                                    <span class="small fw-bold">Paste TXID or claim</span>
+                                </div>
+                                <p class="text-muted small mb-0">
+                                    Copy your <code>0x...</code> TXID from transfer history and paste it into your Top-Up Order—or submit a <strong>Payment Claim</strong> for internal transfers.
+                                </p>
                             </div>
                         </div>
                     </div>

@@ -5532,6 +5532,20 @@ details.finance-history-disclosure > summary {
     font-size: 0.72rem;
 }
 
+.guide-beginner-panel {
+    background-color: var(--bg-main);
+    border: 1px solid var(--sage-border);
+    border-radius: var(--radius-md);
+    padding: 1.15rem;
+}
+
+.guide-beginner-step {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-sm);
+    padding: 0.85rem;
+}
+
 .topup-guide-drawer {
     background-color: var(--bg-main);
     border: 1px solid var(--sage-border);

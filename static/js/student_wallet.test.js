@@ -1965,13 +1965,20 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         await elements.bep20AckCheckbox.dispatchEvent({ type: 'change' });
         elements.txidInput.value = sampleTxid;
 
+        const guideScrollCalls = [];
+        elements.topupUsdtGuidePanel.scrollIntoView = (opts) => {
+            guideScrollCalls.push(opts);
+        };
+
         // Drawer starts collapsed
         assert.strictEqual(elements.topupUsdtGuidePanel.classList.contains('d-none'), true);
         assert.strictEqual(elements.topupUsdtGuideToggleBtn.getAttribute('aria-expanded'), 'false');
 
-        // Open inline quick guide via toggle button
+        // Open inline quick guide via toggle button -> smoothly scrolls panel into view
         await elements.topupUsdtGuideToggleBtn.dispatchEvent({ type: 'click' });
 
+        assert.strictEqual(guideScrollCalls.length, 1);
+        assert.deepStrictEqual(guideScrollCalls[0], { behavior: 'smooth', block: 'nearest' });
         assert.strictEqual(elements.topupUsdtGuidePanel.classList.contains('d-none'), false);
         assert.strictEqual(elements.topupUsdtGuideToggleBtn.getAttribute('aria-expanded'), 'true');
         assert.strictEqual(modalStates.topUpModal.hidden, 0);
@@ -1982,9 +1989,10 @@ describe('Student Wallet Top-Up Modal Controller', () => {
         assert.strictEqual(elements.topupDepositAddressText.value, expectedAddress);
         assert.strictEqual(elements.txidInput.value, sampleTxid);
 
-        // Close via Hide button
+        // Close via Hide button (does not trigger scrollIntoView again)
         await elements.topupUsdtGuideCloseBtn.dispatchEvent({ type: 'click' });
 
+        assert.strictEqual(guideScrollCalls.length, 1);
         assert.strictEqual(elements.topupUsdtGuidePanel.classList.contains('d-none'), true);
         assert.strictEqual(elements.topupUsdtGuideToggleBtn.getAttribute('aria-expanded'), 'false');
         assert.strictEqual(modalStates.topUpModal.hidden, 0);

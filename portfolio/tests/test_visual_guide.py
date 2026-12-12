@@ -49,6 +49,12 @@ class VisualGuideViewTests(RoleTestCase):
                 self.assertIn("22.00", html)
                 self.assertIn("5.00", html)
                 self.assertIn("25.00", html)
+                self.assertIn("Asia/Taipei", html)
+                self.assertNotIn("Asia/Tehran", html)
+                self.assertNotIn("Don't use USDT?", html)
+                self.assertIn("New to USDT?", html)
+                self.assertIn("Buy USDT", html)
+                self.assertIn("withdrawal fee", html)
 
     def test_guide_displays_free_trial_and_hides_trial_when_disabled(self):
         self.teacher.trial_price = None
