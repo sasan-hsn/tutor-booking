@@ -568,7 +568,11 @@ def _build_teacher_packages_context(request, *, custom_form=None):
 
     User = get_user_model()
     filter_students = (
-        User.objects.filter(student_packages__tenant=tenant)
+        User.objects.filter(
+            student_packages__tenant=tenant,
+            is_staff=False,
+            is_superuser=False,
+        )
         .distinct()
         .order_by("first_name", "last_name", "username")
         if tenant is not None

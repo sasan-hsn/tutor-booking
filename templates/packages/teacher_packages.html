@@ -170,10 +170,12 @@
             <input type="hidden" name="tab" value="students">
             <div class="col-md-4">
                 <label for="filterStudentSelect" class="form-label small fw-semibold mb-1">Student</label>
-                <select class="form-select form-select-sm" id="filterStudentSelect" name="student">
+                <select class="form-select form-select-sm" id="filterStudentSelect" name="student" data-student-picker="single">
                     <option value="">All Students</option>
                     {% for st in filter_students %}
-                    <option value="{{ st.id }}" {% if filter_student_id == st.id|stringformat:"s" %}selected{% endif %}>
+                    <option value="{{ st.id }}"
+                        data-search="{{ st.get_full_name }} {{ st.username }} {{ st.email }}"
+                        {% if filter_student_id == st.id|stringformat:"s" %}selected{% endif %}>
                         {{ st.get_full_name|default:st.username }}
                     </option>
                     {% endfor %}
@@ -367,5 +369,6 @@
 
 {% block extra_js %}
 {{ block.super }}
+<script src="{% static 'js/student_picker.js' %}"></script>
 <script src="{% static 'js/teacher_packages.js' %}"></script>
 {% endblock %}

@@ -44,6 +44,26 @@ def _validate_min_topup_amount(amount: Decimal, tenant) -> Decimal:
     return amount
 
 
+class StudentPickerSelect(forms.Select):
+    """Select widget attaching option `data-search` metadata for `[data-student-picker]`."""
+
+    def create_option(
+        self, name, value, label, selected, index, subindex=None, attrs=None
+    ):
+        option = super().create_option(
+            name, value, label, selected, index, subindex=subindex, attrs=attrs
+        )
+        instance = getattr(value, "instance", None)
+        if instance is not None:
+            search_parts = [
+                get_user_display_name(instance),
+                getattr(instance, "username", ""),
+                getattr(instance, "email", ""),
+            ]
+            option["attrs"]["data-search"] = " ".join(p for p in search_parts if p)
+        return option
+
+
 class StudentChoiceField(forms.ModelChoiceField):
     """Displays student full name (or username) alongside email in select options."""
 
@@ -60,10 +80,11 @@ class ManualTopUpForm(forms.Form):
     student = StudentChoiceField(
         queryset=User.objects.none(),
         empty_label="Select a student...",
-        widget=forms.Select(
+        widget=StudentPickerSelect(
             attrs={
                 "class": "form-select",
                 "id": "manualTopupStudent",
+                "data-student-picker": "single",
                 "required": True,
             }
         ),
@@ -434,10 +455,11 @@ class AssignCryptoDepositForm(forms.Form):
     student = StudentChoiceField(
         queryset=User.objects.none(),
         empty_label="Select a student...",
-        widget=forms.Select(
+        widget=StudentPickerSelect(
             attrs={
                 "class": "form-select",
                 "id": "assignCryptoStudent",
+                "data-student-picker": "single",
                 "required": True,
             }
         ),
@@ -458,10 +480,11 @@ class ManualCryptoCreditForm(forms.Form):
         queryset=User.objects.none(),
         empty_label="Select a student...",
         required=False,
-        widget=forms.Select(
+        widget=StudentPickerSelect(
             attrs={
                 "class": "form-select",
                 "id": "manualCryptoCreditStudent",
+                "data-student-picker": "single",
             }
         ),
     )

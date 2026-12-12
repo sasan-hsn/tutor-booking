@@ -54,6 +54,60 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
         self.assertContains(response, f'value="{self.student_user.id}"')
         self.assertContains(response, 'id="status-filter-arrow"')
 
+    def test_teacher_calendar_lessons_with_picker_excludes_staff_and_uses_user_id(self):
+        self.student_user.first_name = "Nadia"
+        self.student_user.last_name = "Khoury"
+        self.student_user.email = "nadia.khoury@example.com"
+        self.student_user.save(update_fields=["first_name", "last_name", "email"])
+
+        staff_student = User.objects.create_user(
+            username="cal_staff_student",
+            email="cal.staff@example.com",
+            password="password123",
+            role=User.Role.STUDENT,
+            is_staff=True,
+        )
+        super_student = User.objects.create_user(
+            username="cal_super_student",
+            email="cal.super@example.com",
+            password="password123",
+            role=User.Role.STUDENT,
+            is_superuser=True,
+        )
+        inactive_student = User.objects.create_user(
+            username="cal_inactive_student",
+            email="cal.inactive@example.com",
+            password="password123",
+            role=User.Role.STUDENT,
+            is_active=False,
+        )
+
+        for idx, st in enumerate(
+            (self.student_user, staff_student, super_student, inactive_student), start=1
+        ):
+            Booking.objects.create(
+                student=st,
+                teacher=self.teacher,
+                start_at=datetime(2026, 12, 7, 8 + idx, 0, tzinfo=dt_timezone.utc),
+                end_at=datetime(2026, 12, 7, 8 + idx, 50, tzinfo=dt_timezone.utc),
+                lesson_type=Booking.LessonType.REGULAR,
+                duration_minutes=50,
+                status=Booking.Status.CONFIRMED,
+            )
+
+        response = self.teacher_client.get(reverse("booking:teacher_calendar"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "js/student_picker.js")
+        self.assertContains(response, 'data-student-picker="multi"')
+        self.assertContains(response, "nadia.khoury@example.com")
+        self.assertContains(response, f'value="{self.student_user.id}"')
+
+        picker_user_ids = {sp.user_id for sp in response.context["students"]}
+        self.assertEqual(picker_user_ids, {self.student_user.id})
+        self.assertNotContains(response, "cal.staff@example.com")
+        self.assertNotContains(response, "cal.super@example.com")
+        self.assertNotContains(response, "cal.inactive@example.com")
+
     def test_events_positive_half_hour_offset_midnight_boundaries_and_availability(
         self,
     ):
