@@ -538,6 +538,9 @@ def _build_teacher_packages_context(request, *, custom_form=None):
     for pkg in student_packages_qs:
         deadline_info = _format_package_deadline_display(pkg, viewer_tz, now)
         local_purchased = to_viewer_local(pkg.purchased_at, viewer_tz)
+        local_cancelled = (
+            to_viewer_local(pkg.cancelled_at, viewer_tz) if pkg.cancelled_at else None
+        )
         can_extend = (
             pkg.status
             not in (
@@ -558,6 +561,10 @@ def _build_teacher_packages_context(request, *, custom_form=None):
                 "package": pkg,
                 "student_name": get_user_display_name(pkg.student),
                 "purchased_local": local_purchased,
+                "cancelled_local": local_cancelled,
+                "is_cancelled_refunded": (
+                    pkg.status == StudentPackage.Status.CANCELLED_REFUNDED
+                ),
                 "deadline": deadline_info,
                 "can_extend": can_extend,
                 "min_extend_date": (

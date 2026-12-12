@@ -1,11 +1,21 @@
 from decimal import Decimal
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
 from accounts.models import User
 from accounts.tests.base import RoleTestCase
 from portfolio.forms import TeacherBookingSettingsForm, TeacherPortfolioSettingsForm
 from portfolio.models import Certificate
+
+
+def _make_test_gif(name: str = "test.gif") -> SimpleUploadedFile:
+    tiny_gif = (
+        b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!"
+        b"\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01"
+        b"\x00\x00\x02\x02D\x01\x00;"
+    )
+    return SimpleUploadedFile(name, tiny_gif, content_type="image/gif")
 
 
 class TeacherAccountSettingsTests(RoleTestCase):
@@ -46,6 +56,142 @@ class TeacherAccountSettingsTests(RoleTestCase):
         )
         self.assertEqual(response.status_code, 200)  # re-renders form, no redirect
         self.assertContains(response, "already taken")
+
+    def test_account_settings_renders_cards_readonly_email_verified_change_email_and_security(
+        self,
+    ):
+        self.teacher_user.is_email_verified = True
+        self.teacher_user.save(update_fields=["is_email_verified"])
+        response = self.teacher_client.get(
+            reverse("portfolio:teacher_settings_account")
+        )
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn("max-width: 820px", html)
+        self.assertIn("Save Changes", html)
+        self.assertIn(self.teacher_user.email, html)
+        self.assertIn("Verified", html)
+        self.assertIn("Change email", html)
+        self.assertIn('id="changeEmailModal"', html)
+        self.assertIn('id="changePasswordForm"', html)
+
+    def test_account_settings_upload_and_remove_avatar(self):
+        avatar = _make_test_gif("avatar.gif")
+        res = self.teacher_client.post(
+            reverse("portfolio:teacher_settings_account"),
+            {
+                "username": self.teacher_user.username,
+                "first_name": "Mary",
+                "last_name": "Smith",
+                "timezone": "UTC",
+                "profile_picture": avatar,
+            },
+        )
+        self.assertRedirects(res, reverse("portfolio:teacher_settings_account"))
+        profile = self.teacher_user.teacher_profile
+        profile.refresh_from_db()
+        self.assertTrue(bool(profile.profile_picture))
+
+        get_res = self.teacher_client.get(reverse("portfolio:teacher_settings_account"))
+        self.assertContains(get_res, 'name="remove_avatar"')
+        self.assertContains(get_res, "Remove Photo")
+
+        res_remove = self.teacher_client.post(
+            reverse("portfolio:teacher_settings_account"),
+            {
+                "username": self.teacher_user.username,
+                "first_name": "Mary",
+                "last_name": "Smith",
+                "timezone": "UTC",
+                "remove_avatar": "1",
+            },
+        )
+        self.assertRedirects(res_remove, reverse("portfolio:teacher_settings_account"))
+        profile.refresh_from_db()
+        self.assertFalse(bool(profile.profile_picture))
+
+    def test_account_settings_change_email_modal_flow_preserves_profile(self):
+        self.teacher_user.first_name = "Mary"
+        self.teacher_user.last_name = "Smith"
+        self.teacher_user.save(update_fields=["first_name", "last_name"])
+
+        res = self.teacher_client.post(
+            reverse("portfolio:teacher_settings_account"),
+            {"email": "newteacher@example.com"},
+            follow=True,
+        )
+        self.assertRedirects(res, reverse("portfolio:teacher_settings_account"))
+        self.teacher_user.refresh_from_db()
+        self.assertEqual(self.teacher_user.pending_email, "newteacher@example.com")
+        self.assertEqual(self.teacher_user.first_name, "Mary")
+        self.assertEqual(self.teacher_user.last_name, "Smith")
+        html = res.content.decode()
+        self.assertIn("Pending confirmation:", html)
+        self.assertIn('id="settingsToastMessages"', html)
+
+        # Duplicate email re-opens modal with inline error
+        User.objects.create_user(
+            username="taken_email_user",
+            email="taken@example.com",
+            password="x",
+            role=User.Role.STUDENT,
+        )
+        dup_res = self.teacher_client.post(
+            reverse("portfolio:teacher_settings_account"),
+            {"email": "taken@example.com"},
+        )
+        self.assertEqual(dup_res.status_code, 200)
+        dup_html = dup_res.content.decode()
+        self.assertIn('id="changeEmailModal"', dup_html)
+        self.assertIn('data-auto-open-modal="true"', dup_html)
+        self.assertIn("already exists", dup_html)
+
+        # Blank email submission in Change Email modal re-opens modal with inline error
+        blank_res = self.teacher_client.post(
+            reverse("portfolio:teacher_settings_account"),
+            {"email": ""},
+        )
+        self.assertEqual(blank_res.status_code, 200)
+        blank_html = blank_res.content.decode()
+        self.assertIn('data-auto-open-modal="true"', blank_html)
+        self.assertIn("This field is required.", blank_html)
+
+    def test_teacher_change_password_validates_enforces_role_and_preserves_session(
+        self,
+    ):
+        url = reverse("portfolio:teacher_change_password")
+        self.assertEqual(self.student_client.post(url, {}).status_code, 403)
+
+        self.teacher_user.set_password("OldTeacherPass123!")
+        self.teacher_user.save()
+        self.teacher_client.force_login(self.teacher_user)
+
+        bad_res = self.teacher_client.post(
+            url,
+            {
+                "old_password": "WrongPassword!",
+                "new_password1": "NewTeacherPass456!",
+                "new_password2": "NewTeacherPass456!",
+            },
+        )
+        self.assertEqual(bad_res.status_code, 200)
+        self.teacher_user.refresh_from_db()
+        self.assertTrue(self.teacher_user.check_password("OldTeacherPass123!"))
+
+        good_res = self.teacher_client.post(
+            url,
+            {
+                "old_password": "OldTeacherPass123!",
+                "new_password1": "NewTeacherPass456!",
+                "new_password2": "NewTeacherPass456!",
+            },
+            follow=True,
+        )
+        self.assertRedirects(good_res, reverse("portfolio:teacher_settings_account"))
+        self.teacher_user.refresh_from_db()
+        self.assertTrue(self.teacher_user.check_password("NewTeacherPass456!"))
+        self.assertIn("_auth_user_id", self.teacher_client.session)
+        self.assertIn("Password updated.", good_res.content.decode())
 
 
 class TeacherPortfolioSettingsTests(RoleTestCase):
@@ -115,6 +261,50 @@ class TeacherPortfolioSettingsTests(RoleTestCase):
         )
         self.assertEqual(response.status_code, 404)
         self.assertTrue(Certificate.objects.filter(id=other_cert.id).exists())
+
+    def test_portfolio_settings_renders_card_layout_cover_preview_social_grid_and_toast(
+        self,
+    ):
+        self.teacher.hero_image = _make_test_gif("cover.gif")
+        self.teacher.save()
+        Certificate.objects.create(
+            teacher=self.teacher,
+            title="CELTA",
+            issued_by="Cambridge",
+            issue_date="2021-06-15",
+        )
+
+        get_res = self.teacher_client.get(
+            reverse("portfolio:teacher_settings_portfolio")
+        )
+        self.assertEqual(get_res.status_code, 200)
+        html = get_res.content.decode()
+        self.assertIn("max-width: 820px", html)
+        self.assertIn("Save Changes", html)
+        self.assertIn(self.teacher.hero_image.url, html)
+        self.assertIn("Social &amp; Contact Links", html)
+        self.assertIn('id="certificatesList"', html)
+        self.assertIn("CELTA — Cambridge (2021)", html)
+        self.assertIn('id="certificateAddForm"', html)
+
+        post_res = self.teacher_client.post(
+            reverse("portfolio:teacher_settings_portfolio"),
+            {
+                "headline": "Updated Headline",
+                "bio": "Bio",
+                "teaching_philosophy": "Phil",
+                "intro_video_url": "",
+                "contact_email": "mary@example.com",
+                "whatsapp_number": "",
+                "telegram_username": "",
+                "instagram_username": "",
+            },
+            follow=True,
+        )
+        self.assertRedirects(post_res, reverse("portfolio:teacher_settings_portfolio"))
+        post_html = post_res.content.decode()
+        self.assertIn('id="settingsToastMessages"', post_html)
+        self.assertIn("Portfolio updated.", post_html)
 
 
 class TeacherBookingSettingsTests(RoleTestCase):
@@ -234,6 +424,32 @@ class TeacherBookingSettingsTests(RoleTestCase):
         self.assertContains(response, "50 min")
         self.assertNotContains(response, "id_lesson_duration_minutes")
         self.assertNotContains(response, "id_trial_duration_minutes")
+
+    def test_booking_settings_renders_unified_820px_card_save_changes_cta_and_toast(
+        self,
+    ):
+        get_res = self.teacher_client.get(reverse("portfolio:teacher_settings_booking"))
+        self.assertEqual(get_res.status_code, 200)
+        html = get_res.content.decode()
+        self.assertIn("max-width: 820px", html)
+        self.assertIn("Save Changes", html)
+        self.assertNotIn("Save Settings", html)
+
+        post_res = self.teacher_client.post(
+            reverse("portfolio:teacher_settings_booking"),
+            {
+                "lesson_price": "50.00",
+                "lesson_price_25": "28.00",
+                "offers_trial": "on",
+                "trial_price": "15.00",
+                "instant_tutoring_enabled": "",
+            },
+            follow=True,
+        )
+        self.assertRedirects(post_res, reverse("portfolio:teacher_settings_booking"))
+        post_html = post_res.content.decode()
+        self.assertIn('id="settingsToastMessages"', post_html)
+        self.assertIn("Booking settings updated.", post_html)
 
 
 class TeacherProfileCompletionTests(RoleTestCase):

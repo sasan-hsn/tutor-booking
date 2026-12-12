@@ -12,6 +12,11 @@ urlpatterns = [
         name="teacher_settings_account",
     ),
     path(
+        "teacher/settings/password/",
+        views.teacher_change_password,
+        name="teacher_change_password",
+    ),
+    path(
         "teacher/settings/portfolio/",
         views.teacher_settings_portfolio,
         name="teacher_settings_portfolio",

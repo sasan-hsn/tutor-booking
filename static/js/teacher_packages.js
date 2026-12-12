@@ -226,6 +226,9 @@
             documentRef.getElementById('createCustomOfferModal')
             || documentRef.getElementById('extendExpiryModal')
             || documentRef.getElementById('teacherClawbackPreviewModal')
+            || documentRef.querySelector('.standard-tier-form')
+            || documentRef.querySelector('.btn-copy-offer-link')
+            || documentRef.getElementById('studentPackagesFilterForm')
             || documentRef.body;
         if (boundMarker && boundMarker.dataset) {
             if (boundMarker.dataset.teacherPackagesBound === 'true') {
@@ -272,6 +275,120 @@
         const clawbackRefund = documentRef.getElementById('teacherClawbackRefund');
         const clawbackBlockNote = documentRef.getElementById('teacherClawbackBlockNote');
 
+        function initStandardTierDirtyTracking() {
+            const forms = documentRef.querySelectorAll('.standard-tier-form');
+            for (let i = 0; i < forms.length; i++) {
+                const form = forms[i];
+                const saveBtn = form.querySelector('.btn-save-standard-tier');
+                if (!saveBtn) continue;
+
+                const controls = form.querySelectorAll('input, select, textarea');
+                const tracked = [];
+                for (let j = 0; j < controls.length; j++) {
+                    const el = controls[j];
+                    if ((el.type || '').toLowerCase() === 'hidden') continue;
+                    const isBool = el.type === 'checkbox' || el.type === 'radio';
+                    tracked.push({
+                        el: el,
+                        isBool: isBool,
+                        initial: isBool ? Boolean(el.checked) : String(el.value || ''),
+                    });
+                }
+
+                function syncSaveState() {
+                    let dirty = false;
+                    for (let k = 0; k < tracked.length; k++) {
+                        const item = tracked[k];
+                        const current = item.isBool
+                            ? Boolean(item.el.checked)
+                            : String(item.el.value || '');
+                        if (current !== item.initial) {
+                            dirty = true;
+                            break;
+                        }
+                    }
+                    saveBtn.disabled = !dirty;
+                }
+
+                for (let k = 0; k < tracked.length; k++) {
+                    tracked[k].el.addEventListener('input', syncSaveState);
+                    tracked[k].el.addEventListener('change', syncSaveState);
+                }
+                syncSaveState();
+            }
+        }
+
+        function initStudentPackagesAutoFilter() {
+            const filterForm = documentRef.getElementById('studentPackagesFilterForm');
+            if (!filterForm) return;
+
+            function submitFilters() {
+                if (typeof filterForm.requestSubmit === 'function') {
+                    filterForm.requestSubmit();
+                } else if (typeof filterForm.submit === 'function') {
+                    filterForm.submit();
+                }
+            }
+
+            const studentSelect = documentRef.getElementById('filterStudentSelect');
+            const statusSelect = documentRef.getElementById('filterStatusSelect');
+            if (studentSelect) {
+                studentSelect.addEventListener('change', submitFilters);
+            }
+            if (statusSelect) {
+                statusSelect.addEventListener('change', submitFilters);
+            }
+        }
+
+        async function copyOfferLink(btn) {
+            if (!btn || btn.disabled) return false;
+            const rawPath = btn.dataset ? btn.dataset.copyOfferLink : '';
+            if (!rawPath) return false;
+
+            const origin = windowRef && windowRef.location && windowRef.location.origin
+                ? windowRef.location.origin
+                : '';
+            const fullUrl = origin && rawPath.charAt(0) === '/' ? `${origin}${rawPath}` : rawPath;
+            const clipboard = windowRef && windowRef.navigator && windowRef.navigator.clipboard
+                ? windowRef.navigator.clipboard
+                : (typeof navigator !== 'undefined' ? navigator.clipboard : null);
+
+            if (!clipboard || typeof clipboard.writeText !== 'function') {
+                return false;
+            }
+            try {
+                await clipboard.writeText(fullUrl);
+            } catch (_) {
+                return false;
+            }
+
+            if (!btn.dataset) btn.dataset = {};
+            if (!btn.dataset.originalLabel) {
+                btn.dataset.originalLabel = (btn.textContent || 'Copy Offer Link').trim() || 'Copy Offer Link';
+            }
+            const originalLabel = btn.dataset.originalLabel;
+
+            const clearTimer = windowRef && typeof windowRef.clearTimeout === 'function'
+                ? windowRef.clearTimeout.bind(windowRef)
+                : clearTimeout;
+            const setTimer = windowRef && typeof windowRef.setTimeout === 'function'
+                ? windowRef.setTimeout.bind(windowRef)
+                : setTimeout;
+
+            if (btn._copyResetTimer) {
+                clearTimer(btn._copyResetTimer);
+            }
+            btn.textContent = 'Copied! ✓';
+            btn._copyResetTimer = setTimer(function () {
+                btn.textContent = originalLabel;
+                btn._copyResetTimer = null;
+            }, 2000);
+            return true;
+        }
+
+        initStandardTierDirtyTracking();
+        initStudentPackagesAutoFilter();
+
         async function toggleOfferActive(btn) {
             const url = btn.dataset ? btn.dataset.toggleUrl : '';
             if (!url) return null;
@@ -295,6 +412,17 @@
                         badge.className = data.is_active
                             ? 'badge offer-status-badge bg-success-subtle text-success'
                             : 'badge offer-status-badge text-bg-secondary';
+                    }
+                    const copyBtn = row ? row.querySelector('.btn-copy-offer-link') : null;
+                    if (copyBtn) {
+                        copyBtn.disabled = !data.is_active;
+                        const nextTitle = data.is_active
+                            ? 'Copy direct storefront link'
+                            : 'Activate offer to copy link';
+                        copyBtn.title = nextTitle;
+                        if (typeof copyBtn.setAttribute === 'function') {
+                            copyBtn.setAttribute('title', nextTitle);
+                        }
                     }
                     btn.textContent = data.is_active ? 'Deactivate' : 'Activate';
                 }
@@ -400,7 +528,7 @@
                 }
             } catch (_) {
                 if (clawbackError) {
-                    clawbackError.textContent = 'Network error loading refund preview.';
+                    clawbackError.textContent = 'Network error loading refund breakdown.';
                     clawbackError.classList.remove('d-none');
                 }
                 return null;
@@ -428,6 +556,14 @@
         }
 
         documentRef.addEventListener('click', function (e) {
+            const copyBtn = e.target && typeof e.target.closest === 'function'
+                ? e.target.closest('.btn-copy-offer-link')
+                : null;
+            if (copyBtn) {
+                copyOfferLink(copyBtn);
+                return;
+            }
+
             const toggleBtn = e.target && typeof e.target.closest === 'function'
                 ? e.target.closest('.btn-toggle-offer-active')
                 : null;
@@ -476,6 +612,7 @@
         return {
             syncCustomOfferFormGroups: function () { syncCustomOfferFormGroups(documentRef); },
             studentPicker: studentPicker,
+            copyOfferLink: copyOfferLink,
             toggleOfferActive: toggleOfferActive,
             submitExtendExpiry: submitExtendExpiry,
             openClawbackPreview: openClawbackPreview,

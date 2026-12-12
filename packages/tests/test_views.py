@@ -798,3 +798,151 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
         self.assertNotIn("#rates", html)
         self.assertIn("storefront-checkout-btn", html)
         self.assertIn('id="browsePackagesModal"', html)
+
+    def test_teacher_packages_tab1_renders_base_rates_save_tier_disabled_and_copy_offer_links(
+        self,
+    ):
+        inactive_std = PackageOffer.objects.get(
+            tenant=self.tenant,
+            offer_kind=PackageOffer.OfferKind.STANDARD,
+            duration_minutes=25,
+            lesson_count=10,
+        )
+        inactive_std.is_active = False
+        inactive_std.save(update_fields=["is_active"])
+        active_custom = PackageOffer.objects.create(
+            tenant=self.tenant,
+            teacher=self.teacher,
+            title="Active Custom Deal",
+            offer_kind=PackageOffer.OfferKind.CUSTOM,
+            duration_minutes=50,
+            lesson_count=3,
+            pricing_mode=PackageOffer.PricingMode.FIXED_PRICE,
+            fixed_total_price=Decimal("55.00"),
+            validity_days=60,
+            visibility=PackageOffer.Visibility.PUBLIC,
+            is_active=True,
+        )
+        inactive_custom = PackageOffer.objects.create(
+            tenant=self.tenant,
+            teacher=self.teacher,
+            title="Inactive Custom Deal",
+            offer_kind=PackageOffer.OfferKind.CUSTOM,
+            duration_minutes=50,
+            lesson_count=4,
+            pricing_mode=PackageOffer.PricingMode.FIXED_PRICE,
+            fixed_total_price=Decimal("70.00"),
+            validity_days=60,
+            visibility=PackageOffer.Visibility.PUBLIC,
+            is_active=False,
+        )
+
+        res = self.teacher_client.get(reverse("packages:teacher_packages"))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode()
+
+        # Base single-lesson rates helper note above Standard Tiers
+        self.assertIn("$12.00 / 25m", html)
+        self.assertIn("$20.00 / 50m", html)
+
+        # Save Tier buttons start disabled until card inputs change
+        self.assertIn(
+            'class="btn btn-sm btn-primary btn-save-standard-tier" disabled', html
+        )
+
+        # Active offers have enabled Copy Offer Link pointing to /?buy_offer=<id>#rates
+        self.assertIn(
+            f'data-copy-offer-link="/?buy_offer={self.standard_50.id}#rates"', html
+        )
+        self.assertIn(
+            f'data-copy-offer-link="/?buy_offer={active_custom.id}#rates"', html
+        )
+        self.assertIn("Copy Offer Link", html)
+
+        # Inactive offers render Copy Offer Link disabled with tooltip
+        self.assertRegex(
+            html,
+            rf'data-copy-offer-link="/\?buy_offer={inactive_std.id}#rates"\s+disabled',
+        )
+        self.assertRegex(
+            html,
+            rf'data-copy-offer-link="/\?buy_offer={inactive_custom.id}#rates"\s+disabled',
+        )
+        self.assertIn("Activate offer to copy link", html)
+
+    def test_teacher_packages_tab2_renders_inline_credits_auto_filter_and_cancelled_row_rules(
+        self,
+    ):
+        now = timezone.now()
+        common = dict(
+            tenant=self.tenant,
+            student=self.student_user,
+            teacher=self.teacher,
+            source_offer=self.standard_50,
+            duration_minutes=50,
+            total_paid=Decimal("95.00"),
+            regular_unit_price_snapshot=Decimal("20.00"),
+        )
+        pkg_active = StudentPackage.objects.create(
+            **common,
+            title="Active Pack Row",
+            total_credits=5,
+            used_credits=0,
+            reserved_credits=1,
+            status=StudentPackage.Status.ACTIVE,
+            purchased_at=now - timedelta(days=1),
+            expires_at=now + timedelta(days=30),
+        )
+        pkg_cancelled = StudentPackage.objects.create(
+            **common,
+            title="Cancelled Pack Row",
+            total_credits=5,
+            used_credits=1,
+            reserved_credits=0,
+            status=StudentPackage.Status.CANCELLED_REFUNDED,
+            purchased_at=now - timedelta(days=3),
+            cancelled_at=now - timedelta(hours=2),
+            refunded_amount=Decimal("75.00"),
+        )
+
+        res = self.teacher_client.get(
+            f"{reverse('packages:teacher_packages')}?tab=students"
+        )
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode()
+
+        # Manual Filter submit button removed; Reset link retained
+        form_start = html.index('id="studentPackagesFilterForm"')
+        form_end = html.index("</form>", form_start)
+        filter_form_html = html[form_start:form_end]
+        self.assertNotIn('type="submit"', filter_form_html)
+        self.assertIn("Reset", filter_form_html)
+
+        # Read-only Refund Breakdown naming everywhere (never Refund Preview)
+        self.assertIn("Refund Breakdown", html)
+        self.assertNotIn("Refund Preview", html)
+
+        # Active row shows inline credits and action buttons
+        active_marker = f'data-teacher-student-pkg-row="{pkg_active.id}"'
+        cancelled_marker = f'data-teacher-student-pkg-row="{pkg_cancelled.id}"'
+        active_row = html[
+            html.index(active_marker) : html.index("</tr>", html.index(active_marker))
+        ]
+        self.assertIn("4 avail &middot; 0 used &middot; 1 booked", active_row)
+        self.assertIn("Extend Expiry", active_row)
+        self.assertIn("Refund Breakdown", active_row)
+
+        # Cancelled & Refunded row hides credits, expiry countdown, and action buttons
+        cancelled_row = html[
+            html.index(cancelled_marker) : html.index(
+                "</tr>", html.index(cancelled_marker)
+            )
+        ]
+        self.assertIn("Cancelled on", cancelled_row)
+        self.assertIn("Refunded", cancelled_row)
+        self.assertNotIn("avail", cancelled_row)
+        self.assertNotIn("booked", cancelled_row)
+        self.assertNotIn("of 5 total", cancelled_row)
+        self.assertNotIn("Extend Expiry", cancelled_row)
+        self.assertNotIn("Refund Breakdown", cancelled_row)
+        self.assertNotIn("No expiration", cancelled_row)
