@@ -1,0 +1,25 @@
+<div class="mb-4">
+    <h2 class="mb-1">Teacher Settings</h2>
+    <p class="text-muted small mb-0">Manage your account, public portfolio, and booking preferences.</p>
+</div>
+
+<div class="d-flex gap-2 mb-4">
+    <a href="{% url 'portfolio:teacher_settings_account' %}" class="settings-nav-link {% if active == 'account' %}active{% endif %}">Account</a>
+    <a href="{% url 'portfolio:teacher_settings_portfolio' %}" class="settings-nav-link {% if active == 'portfolio' %}active{% endif %}">Portfolio</a>
+    <a href="{% url 'portfolio:teacher_settings_booking' %}" class="settings-nav-link {% if active == 'booking' %}active{% endif %}">Booking</a>
+</div>
+
+{% if messages %}
+<div id="settingsToastMessages" class="d-none" aria-hidden="true">
+    {% for message in messages %}
+        {% if 'error' not in message.tags and 'warning' not in message.tags %}
+        <span data-settings-toast data-toast-message="{{ message }}" data-toast-level="{{ message.tags|default:'success' }}"></span>
+        {% endif %}
+    {% endfor %}
+</div>
+{% for message in messages %}
+    {% if 'error' in message.tags or 'warning' in message.tags %}
+    <div class="alert alert-{{ message.tags|default:'warning' }} mb-3" role="alert">{{ message }}</div>
+    {% endif %}
+{% endfor %}
+{% endif %}

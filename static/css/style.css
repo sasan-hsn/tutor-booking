@@ -5078,6 +5078,28 @@ details.finance-history-disclosure > summary {
     max-width: 720px;
 }
 
+.teacher-settings-shell {
+    max-width: 820px;
+}
+
+.teacher-settings-card {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-md);
+}
+
+.teacher-cover-preview {
+    width: 140px;
+    height: 84px;
+    object-fit: cover;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-soft);
+}
+
+.certificates-list .existing-range {
+    max-width: 100%;
+}
+
 .btn-open-cancel-package:disabled,
 .btn-open-cancel-package[aria-disabled="true"] {
     cursor: not-allowed;

@@ -3,6 +3,7 @@ from decimal import Decimal
 from urllib.parse import parse_qs, urlparse
 
 from django.contrib import messages
+from django.contrib.auth import update_session_auth_hash
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -10,6 +11,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from accounts.decorators import teacher_required
+from accounts.forms import StyledPasswordChangeForm
 from accounts.legal import get_default_tenant
 from accounts.tasks import safe_send_email_change_emails
 from booking.models import Review
@@ -116,9 +118,30 @@ def landing_page(request):
     return render(request, "portfolio/home.html", context)
 
 
+def _build_teacher_account_context(
+    request,
+    *,
+    form=None,
+    password_form=None,
+    open_change_email_modal: bool = False,
+) -> dict:
+    teacher = request.user.teacher_profile
+    if form is None:
+        form = TeacherAccountSettingsForm(user=request.user, profile=teacher)
+    if password_form is None:
+        password_form = StyledPasswordChangeForm(request.user)
+    return {
+        "form": form,
+        "password_form": password_form,
+        "active": "account",
+        "open_change_email_modal": open_change_email_modal,
+    }
+
+
 @teacher_required
 def teacher_settings_account(request):
     teacher = request.user.teacher_profile
+    open_change_email_modal = False
     if request.method == "POST":
         form = TeacherAccountSettingsForm(
             request.POST, request.FILES, user=request.user, profile=teacher
@@ -136,12 +159,35 @@ def teacher_settings_account(request):
             else:
                 messages.success(request, "Account settings updated.")
             return redirect("portfolio:teacher_settings_account")
+        if form["email"].errors:
+            open_change_email_modal = True
     else:
         form = TeacherAccountSettingsForm(user=request.user, profile=teacher)
     return render(
         request,
         "portfolio/teacher_settings_account.html",
-        {"form": form, "active": "account"},
+        _build_teacher_account_context(
+            request,
+            form=form,
+            open_change_email_modal=open_change_email_modal,
+        ),
+    )
+
+
+@teacher_required
+@require_POST
+def teacher_change_password(request):
+    password_form = StyledPasswordChangeForm(request.user, request.POST)
+    if password_form.is_valid():
+        user = password_form.save()
+        update_session_auth_hash(request, user)
+        messages.success(request, "Password updated.")
+        return redirect("portfolio:teacher_settings_account")
+
+    return render(
+        request,
+        "portfolio/teacher_settings_account.html",
+        _build_teacher_account_context(request, password_form=password_form),
     )
 
 

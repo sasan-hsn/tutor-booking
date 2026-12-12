@@ -1,31 +1,20 @@
 {% extends "dashboard_base.html" %}
 
 {% block page_content %}
-<h2 class="mb-4">Teacher Settings</h2>
+<div class="settings-shell teacher-settings-shell mx-auto" style="max-width: 820px;">
+    {% include "portfolio/partials/_teacher_settings_header.html" with active="booking" %}
 
-<div class="d-flex gap-2 mb-4">
-    <a href="{% url 'portfolio:teacher_settings_account' %}" class="settings-nav-link">Account</a>
-    <a href="{% url 'portfolio:teacher_settings_portfolio' %}" class="settings-nav-link">Portfolio</a>
-    <a href="{% url 'portfolio:teacher_settings_booking' %}" class="settings-nav-link active">Booking</a>
-</div>
-
-{% if messages %}
-{% for message in messages %}
-<div class="alert alert-success">{{ message }}</div>
-{% endfor %}
-{% endif %}
-
-{% if form.non_field_errors %}
-<div class="alert alert-danger">{{ form.non_field_errors }}</div>
-{% endif %}
-
-<form method="post">
-    {% csrf_token %}
-    {% if next %}
-    <input type="hidden" name="next" value="{{ next }}">
+    {% if form.non_field_errors %}
+    <div class="alert alert-danger">{{ form.non_field_errors }}</div>
     {% endif %}
 
-    <div class="card mb-4 border-0 shadow-sm">
+    <form method="post">
+        {% csrf_token %}
+        {% if next %}
+        <input type="hidden" name="next" value="{{ next }}">
+        {% endif %}
+
+        <div class="card mb-4 teacher-settings-card shadow-sm">
         <div class="card-body p-4">
             <h5 class="card-title mb-3">Classroom Video Link</h5>
             <div class="mb-3">
@@ -41,9 +30,9 @@
         </div>
     </div>
 
-    <div class="card mb-4 border-0 shadow-sm">
-        <div class="card-body p-4">
-            <h5 class="card-title mb-1">Regular Lesson Rates</h5>
+        <div class="card mb-4 teacher-settings-card shadow-sm">
+            <div class="card-body p-4">
+                <h5 class="card-title mb-1">Regular Lesson Rates</h5>
             <p class="text-muted small mb-4">Lesson durations are standard fixed intervals (25 min and 50 min).</p>
 
             <div class="row g-4">
@@ -84,9 +73,9 @@
         </div>
     </div>
 
-    <div class="card mb-4 border-0 shadow-sm">
-        <div class="card-body p-4">
-            <h5 class="card-title mb-1">Trial Lesson</h5>
+        <div class="card mb-4 teacher-settings-card shadow-sm">
+            <div class="card-body p-4">
+                <h5 class="card-title mb-1">Trial Lesson</h5>
             <p class="text-muted small mb-3">Introductory session for new students (fixed duration: 25 min standard).</p>
 
             <div class="form-check form-switch mb-3">
@@ -108,9 +97,9 @@
         </div>
     </div>
 
-    <div class="card mb-4 border-0 shadow-sm">
-        <div class="card-body p-4">
-            <h5 class="card-title mb-1">Instant Tutoring</h5>
+        <div class="card mb-4 teacher-settings-card shadow-sm">
+            <div class="card-body p-4">
+                <h5 class="card-title mb-1">Instant Tutoring</h5>
             <div class="form-check form-switch mt-3">
                 {{ form.instant_tutoring_enabled }}
                 <label class="form-check-label fw-semibold" for="{{ form.instant_tutoring_enabled.id_for_label }}">Enable Instant Tutoring</label>
@@ -124,6 +113,7 @@
         </div>
     </div>
 
-    <button type="submit" class="btn btn-primary px-4 py-2">Save Settings</button>
-</form>
+        <button type="submit" class="btn btn-primary px-4 py-2">Save Changes</button>
+    </form>
+</div>
 {% endblock %}

@@ -10,12 +10,13 @@ from .models import Certificate, TeacherProfile
 
 
 class TeacherAccountSettingsForm(EmailNormalizationAndUniquenessMixin, forms.Form):
-    username = forms.CharField(max_length=150)
-    email = forms.EmailField(required=True)
+    username = forms.CharField(max_length=150, required=False)
+    email = forms.EmailField(required=False)
     first_name = forms.CharField(max_length=150, required=False)
     last_name = forms.CharField(max_length=150, required=False)
     profile_picture = forms.ImageField(required=False)
-    timezone = forms.ChoiceField(choices=[])
+    remove_avatar = forms.BooleanField(required=False, widget=forms.HiddenInput())
+    timezone = forms.ChoiceField(choices=[], required=False)
 
     def __init__(self, *args, user=None, profile=None, **kwargs):
         self.user = user
@@ -31,11 +32,20 @@ class TeacherAccountSettingsForm(EmailNormalizationAndUniquenessMixin, forms.For
             self.fields["timezone"].initial = user.timezone
 
         for name, field in self.fields.items():
+            if name == "remove_avatar":
+                continue
             widget_class = "form-select" if name == "timezone" else "form-control"
-            field.widget.attrs.update({"class": widget_class})
+            attrs = {"class": widget_class}
+            if name == "profile_picture":
+                attrs["accept"] = "image/*"
+            field.widget.attrs.update(attrs)
 
     def clean_username(self):
-        username = self.cleaned_data["username"]
+        if "username" not in self.data:
+            return self.user.username if self.user else ""
+        username = (self.cleaned_data.get("username") or "").strip()
+        if not username:
+            raise forms.ValidationError("This field is required.")
         if (
             self.user
             and User.objects.exclude(pk=self.user.pk).filter(username=username).exists()
@@ -43,7 +53,25 @@ class TeacherAccountSettingsForm(EmailNormalizationAndUniquenessMixin, forms.For
             raise forms.ValidationError("This username is already taken.")
         return username
 
+    def clean_email(self):
+        email = super().clean_email()
+        if "email" in self.data and not email:
+            raise forms.ValidationError("This field is required.")
+        return email
+
     def save(self):
+        if self.profile:
+            if self.cleaned_data.get("remove_avatar") and not self.cleaned_data.get(
+                "profile_picture"
+            ):
+                if self.profile.profile_picture:
+                    self.profile.profile_picture.delete(save=False)
+                self.profile.profile_picture = None
+                self.profile.save(update_fields=["profile_picture", "updated_at"])
+            elif self.cleaned_data.get("profile_picture"):
+                self.profile.profile_picture = self.cleaned_data["profile_picture"]
+                self.profile.save()
+
         email = self.cleaned_data.get("email")
         email_changed = False
         if email and self.user:
@@ -54,15 +82,18 @@ class TeacherAccountSettingsForm(EmailNormalizationAndUniquenessMixin, forms.For
                     email_changed = True
 
         if self.user:
-            self.user.username = self.cleaned_data["username"]
-            self.user.first_name = self.cleaned_data["first_name"]
-            self.user.last_name = self.cleaned_data["last_name"]
-            self.user.timezone = self.cleaned_data["timezone"]
+            if "username" in self.data:
+                self.user.username = self.cleaned_data["username"]
+            if "first_name" in self.data:
+                self.user.first_name = (
+                    self.cleaned_data.get("first_name") or ""
+                ).strip()
+            if "last_name" in self.data:
+                self.user.last_name = (self.cleaned_data.get("last_name") or "").strip()
+            tz = self.cleaned_data.get("timezone")
+            if tz:
+                self.user.timezone = tz
             self.user.save()
-
-        if self.profile and self.cleaned_data.get("profile_picture"):
-            self.profile.profile_picture = self.cleaned_data["profile_picture"]
-            self.profile.save()
 
         return email_changed
 
