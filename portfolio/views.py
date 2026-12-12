@@ -2,13 +2,14 @@ import re
 from decimal import Decimal
 from urllib.parse import parse_qs, urlparse
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from accounts.decorators import teacher_required
 from accounts.forms import StyledPasswordChangeForm
@@ -59,6 +60,29 @@ def extract_youtube_id(url: str | None) -> str | None:
     return None
 
 
+def _get_approved_reviews(teacher):
+    """Return up to 6 approved, non-empty reviews for the given teacher."""
+    if not teacher:
+        return Review.objects.none()
+    return (
+        Review.objects.filter(
+            is_approved=True,
+            booking__teacher=teacher,
+        )
+        .exclude(comment__isnull=True)
+        .exclude(comment__exact="")
+        .select_related("student")[:6]
+    )
+
+
+def _is_trial_free(teacher) -> bool:
+    """Return True when the teacher's trial lesson has no price set or costs $0.00."""
+    return bool(
+        teacher
+        and (teacher.trial_price is None or teacher.trial_price == Decimal("0.00"))
+    )
+
+
 def landing_page(request):
     teacher = (
         TeacherProfile.objects.select_related("user")
@@ -71,17 +95,7 @@ def landing_page(request):
         if teacher and teacher.headline
         else "Unlock your English potential with personalized, engaging lessons tailored to your goals."
     )
-    reviews = (
-        Review.objects.filter(
-            is_approved=True,
-            booking__teacher=teacher,
-        )
-        .exclude(comment__isnull=True)
-        .exclude(comment__exact="")
-        .select_related("student")[:6]
-        if teacher
-        else Review.objects.none()
-    )
+    reviews = _get_approved_reviews(teacher)
 
     tenant = get_default_tenant(teacher=teacher) if teacher else None
     storefront_ctx = build_storefront_offer_context(
@@ -94,9 +108,7 @@ def landing_page(request):
     show_trial_cta = False
     trial_is_free = True
     if teacher and teacher.offers_trial:
-        trial_is_free = teacher.trial_price is None or teacher.trial_price == Decimal(
-            "0.00"
-        )
+        trial_is_free = _is_trial_free(teacher)
         if is_student:
             show_trial_cta = is_trial_eligible(teacher, request.user)
         else:
@@ -116,6 +128,49 @@ def landing_page(request):
         **storefront_ctx,
     }
     return render(request, "portfolio/home.html", context)
+
+
+@require_GET
+def visual_guide(request):
+    """Render the public Visual Booking & Payment Guide with live teacher pricing context."""
+    teacher = TeacherProfile.objects.select_related("user").first()
+    tenant = get_default_tenant(teacher=teacher) if teacher else None
+
+    lesson_price_50 = (
+        teacher.lesson_price
+        if teacher and teacher.lesson_price and teacher.lesson_price > 0
+        else None
+    )
+    lesson_price_25 = (
+        teacher.lesson_price_25
+        if teacher and teacher.lesson_price_25 and teacher.lesson_price_25 > 0
+        else None
+    )
+    offers_trial = bool(teacher and teacher.offers_trial)
+    trial_is_free = offers_trial and _is_trial_free(teacher)
+    trial_price = teacher.trial_price if offers_trial and not trial_is_free else None
+
+    min_topup_amount = (
+        tenant.min_topup_amount
+        if tenant is not None
+        else getattr(settings, "MIN_TOPUP_AMOUNT", Decimal("20.00"))
+    )
+    currency = tenant.default_currency if tenant is not None else "USD"
+
+    context = {
+        "teacher": teacher,
+        "tenant": tenant,
+        "reviews": _get_approved_reviews(teacher),
+        "lesson_price_50": lesson_price_50,
+        "lesson_price_25": lesson_price_25,
+        "offers_trial": offers_trial,
+        "trial_is_free": trial_is_free,
+        "trial_price": trial_price,
+        "min_topup_amount": min_topup_amount,
+        "topup_expiry_hours": getattr(settings, "ORDER_EXPIRY_HOURS", 24),
+        "currency": currency,
+    }
+    return render(request, "portfolio/guide.html", context)
 
 
 def _build_teacher_account_context(

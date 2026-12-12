@@ -1,0 +1,412 @@
+{% extends 'landing_base.html' %}
+{% load static %}
+
+{% block meta_description %}Step-by-step visual guide to booking 1-on-1 English lessons, adding funds via USDT (BEP-20) or directly with your teacher, and using Lesson Packages.{% endblock %}
+
+{% block title %}
+Visual Booking &amp; Payment Guide{% if teacher %} — English with {{ teacher.display_name }}{% endif %}
+{% endblock %}
+
+{% block page_content %}
+<section class="guide-hero border-bottom">
+    <div class="container max-w-5xl px-4 py-5">
+        <div class="d-flex flex-column gap-3">
+            <div>
+                <a href="{% url 'portfolio:landing_page' %}" class="nav-link-custom small fw-semibold text-decoration-none d-inline-flex align-items-center gap-1">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                    <span>Back to Home</span>
+                </a>
+            </div>
+            <div class="row align-items-end g-4">
+                <div class="col-lg-8">
+                    <span class="guide-eyebrow mb-2">
+                        <i class="bi bi-compass me-1" aria-hidden="true"></i>Visual Guide
+                    </span>
+                    <h1 class="guide-title mb-2">Booking, Payments &amp; Packages Made Simple</h1>
+                    <p class="text-muted mb-0 guide-lead">
+                        Follow these three step-by-step walkthroughs to book your lesson in your local timezone, fund your wallet, and make the most of Lesson Packages.
+                    </p>
+                </div>
+                <div class="col-lg-4 text-lg-end">
+                    <div class="d-flex flex-wrap justify-content-lg-end gap-2">
+                        {% if user.is_authenticated and user.role == 'teacher' %}
+                        <a href="{% url 'booking:teacher_dashboard' %}" class="btn btn-primary rounded-pill px-4 fw-semibold">
+                            Go to Dashboard <span aria-hidden="true">&rarr;</span>
+                        </a>
+                        {% elif user.is_authenticated %}
+                        <a href="{% url 'booking:student_booking' %}" class="btn-accent shadow-sm py-2 px-4 fs-6">
+                            Book a Lesson <span class="btn-arrow">&rarr;</span>
+                        </a>
+                        {% else %}
+                        <a href="{% url 'accounts:login' %}?next={% url 'booking:student_booking' %}" class="btn-accent shadow-sm py-2 px-4 fs-6">
+                            Book a Lesson <span class="btn-arrow">&rarr;</span>
+                        </a>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <nav class="d-flex flex-wrap gap-2 pt-2" aria-label="Guide sections">
+                <a href="#guide-booking" class="guide-jump-pill">
+                    <i class="bi bi-calendar2-check me-1" aria-hidden="true"></i>1. Book a Lesson
+                </a>
+                <a href="#guide-funds" class="guide-jump-pill">
+                    <i class="bi bi-wallet2 me-1" aria-hidden="true"></i>2. Add Funds
+                </a>
+                <a href="#guide-packages" class="guide-jump-pill">
+                    <i class="bi bi-box-seam me-1" aria-hidden="true"></i>3. Packages &amp; Credits
+                </a>
+            </nav>
+        </div>
+    </div>
+</section>
+
+<section class="section-padding py-5">
+    <div class="container max-w-5xl px-4">
+        <div class="d-flex flex-column gap-5">
+
+            <!-- Card 1: How to Book a Lesson -->
+            <article id="guide-booking" class="guide-step-card">
+                <div class="guide-step-card-header">
+                    <div class="d-flex align-items-center gap-3">
+                        <span class="guide-step-badge">1</span>
+                        <div>
+                            <h2 class="h4 fw-bold mb-1">How to Book a Lesson</h2>
+                            <p class="text-muted small mb-0">Pick a duration, confirm your local timezone, reserve an open slot, and join live.</p>
+                        </div>
+                    </div>
+                    <span class="guide-icon-chip" aria-hidden="true">
+                        <i class="bi bi-calendar-check"></i>
+                    </span>
+                </div>
+
+                <div class="row g-4 align-items-center mt-1">
+                    <div class="col-lg-7">
+                        <ol class="guide-checklist list-unstyled mb-0">
+                            <li class="guide-checklist-item">
+                                <span class="guide-checklist-num">1</span>
+                                <div>
+                                    <div class="fw-semibold">Pick your lesson duration</div>
+                                    <p class="text-muted small mb-0">
+                                        Choose a session length that matches your goals
+                                        {% if lesson_price_25 or lesson_price_50 or offers_trial %}
+                                        (
+                                        {% if offers_trial %}
+                                            {% if trial_is_free %}Free trial · 25 min{% else %}Trial ${{ trial_price|floatformat:2 }} · 25 min{% endif %}
+                                            {% if lesson_price_25 or lesson_price_50 %} · {% endif %}
+                                        {% endif %}
+                                        {% if lesson_price_25 %}
+                                            25 min (${{ lesson_price_25|floatformat:2 }})
+                                            {% if lesson_price_50 %} · {% endif %}
+                                        {% endif %}
+                                        {% if lesson_price_50 %}
+                                            50 min (${{ lesson_price_50|floatformat:2 }})
+                                        {% endif %}
+                                        ).
+                                        {% else %}
+                                        (25-minute or 50-minute 1-on-1 sessions).
+                                        {% endif %}
+                                    </p>
+                                </div>
+                            </li>
+                            <li class="guide-checklist-item">
+                                <span class="guide-checklist-num">2</span>
+                                <div>
+                                    <div class="fw-semibold">Check your local timezone pill</div>
+                                    <p class="text-muted small mb-0">
+                                        Every slot on the calendar automatically converts to your saved timezone shown in the top timezone pill. Click <strong>Change</strong> anytime if you travel.
+                                    </p>
+                                </div>
+                            </li>
+                            <li class="guide-checklist-item">
+                                <span class="guide-checklist-num">3</span>
+                                <div>
+                                    <div class="fw-semibold">Reserve your open slot</div>
+                                    <p class="text-muted small mb-0">
+                                        Tap an available day and time slot, review the confirmation summary, and reserve using an eligible <strong>Lesson Package</strong> credit or your <strong>Available Balance</strong>.
+                                    </p>
+                                </div>
+                            </li>
+                            <li class="guide-checklist-item">
+                                <span class="guide-checklist-num">4</span>
+                                <div>
+                                    <div class="fw-semibold">Join 10 minutes before start</div>
+                                    <p class="text-muted small mb-0">
+                                        Open <strong>Upcoming Lessons</strong> on your Dashboard—the <strong>Join Lesson</strong> button activates 10 minutes before your session begins.
+                                    </p>
+                                </div>
+                            </li>
+                        </ol>
+                    </div>
+
+                    <div class="col-lg-5">
+                        <div class="guide-diagram" aria-label="Visual diagram of booking steps">
+                            <div class="guide-diagram-header">
+                                <span class="small fw-semibold"><i class="bi bi-globe2 me-1 text-primary-brand" aria-hidden="true"></i>Asia/Tehran · Change</span>
+                                <span class="guide-mini-pill">Local Time</span>
+                            </div>
+                            <div class="guide-mini-grid-2 mb-3">
+                                <div class="guide-mini-option">
+                                    <div class="small fw-semibold">25 min</div>
+                                    <div class="text-muted tabular-nums guide-diagram-meta">
+                                        {% if lesson_price_25 %}${{ lesson_price_25|floatformat:2 }}{% else %}Quick practice{% endif %}
+                                    </div>
+                                </div>
+                                <div class="guide-mini-option is-active">
+                                    <div class="small fw-semibold">50 min <i class="bi bi-check-circle-fill ms-1" aria-hidden="true"></i></div>
+                                    <div class="text-muted tabular-nums guide-diagram-meta">
+                                        {% if lesson_price_50 %}${{ lesson_price_50|floatformat:2 }}{% else %}Full lesson{% endif %}
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="d-flex flex-wrap gap-2 mb-3">
+                                <span class="guide-slot-chip">10:00</span>
+                                <span class="guide-slot-chip is-selected">11:30</span>
+                                <span class="guide-slot-chip">14:00</span>
+                                <span class="guide-slot-chip">16:30</span>
+                            </div>
+                            <div class="guide-diagram-footer">
+                                <i class="bi bi-camera-video-fill text-primary-brand me-2" aria-hidden="true"></i>
+                                <span class="small"><strong>Join Lesson</strong> opens 10 min before start</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- Card 2: How to Add Funds -->
+            <article id="guide-funds" class="guide-step-card">
+                <div class="guide-step-card-header">
+                    <div class="d-flex align-items-center gap-3">
+                        <span class="guide-step-badge">2</span>
+                        <div>
+                            <h2 class="h4 fw-bold mb-1">How to Add Funds (USDT BEP-20 or Directly with Your Teacher)</h2>
+                            <p class="text-muted small mb-0">Fund your wallet self-serve with USDT on BNB Smart Chain (BEP-20) or arrange a direct top-up with your teacher.</p>
+                        </div>
+                    </div>
+                    <span class="guide-icon-chip" aria-hidden="true">
+                        <i class="bi bi-coin"></i>
+                    </span>
+                </div>
+
+                <div class="row g-4 align-items-center mt-1">
+                    <div class="col-lg-7">
+                        <ol class="guide-checklist list-unstyled mb-3">
+                            <li class="guide-checklist-item">
+                                <span class="guide-checklist-num">1</span>
+                                <div>
+                                    <div class="fw-semibold">Choose your amount</div>
+                                    <p class="text-muted small mb-0 tabular-nums">
+                                        Click <strong>Add Funds</strong> in your Wallet, pick a quick chip or enter at least <strong>${{ min_topup_amount|floatformat:2 }} {{ currency }}</strong>, and press <strong>Continue</strong> to open a {{ topup_expiry_hours }}-hour <strong>Top-Up Order</strong>.
+                                    </p>
+                                </div>
+                            </li>
+                            <li class="guide-checklist-item">
+                                <span class="guide-checklist-num">2</span>
+                                <div>
+                                    <div class="fw-semibold">Confirm BNB Smart Chain (BEP-20)</div>
+                                    <p class="text-muted small mb-0">
+                                        Tick the network confirmation checkbox to reveal the QR code and <strong>Deposit Address</strong>. Always select <strong>BNB Smart Chain (BEP-20 / BSC)</strong> in your exchange or wallet—never TRC-20 or ERC-20.
+                                    </p>
+                                </div>
+                            </li>
+                            <li class="guide-checklist-item">
+                                <span class="guide-checklist-num">3</span>
+                                <div>
+                                    <div class="fw-semibold">Send exact USDT</div>
+                                    <p class="text-muted small mb-0">
+                                        Copy the Deposit Address and exact USDT amount. Make sure to cover any exchange withdrawal fee so the full order amount arrives on-chain.
+                                    </p>
+                                </div>
+                            </li>
+                            <li class="guide-checklist-item">
+                                <span class="guide-checklist-num">4</span>
+                                <div>
+                                    <div class="fw-semibold">Paste TXID or submit a Payment Claim</div>
+                                    <p class="text-muted small mb-0">
+                                        Paste your <code>0x...</code> transaction hash (or BscScan URL) and click <strong>Verify Transaction</strong> for automatic crediting—or use <strong>Submit manual confirmation</strong> (a <strong>Payment Claim</strong>) if your exchange sent an internal transfer without a TXID.
+                                    </p>
+                                </div>
+                            </li>
+                        </ol>
+
+                        <div class="guide-callout">
+                            <div class="d-flex align-items-start gap-2">
+                                <i class="bi bi-chat-dots-fill text-primary-brand mt-1 flex-shrink-0" aria-hidden="true"></i>
+                                <div class="small">
+                                    <strong>Don't use USDT? Add balance directly with your teacher.</strong>
+                                    <span class="text-muted d-block mt-1">
+                                        Message your teacher in
+                                        {% if user.is_authenticated %}
+                                        <a href="{% url 'chat:inbox' %}" class="fw-semibold">Messages</a>
+                                        {% else %}
+                                        Messages
+                                        {% endif %}
+                                        to arrange a direct transfer—your teacher will credit your wallet via a <strong>Manual Top-Up</strong>.
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-5">
+                        <div class="guide-diagram" aria-label="Visual diagram of USDT BEP-20 top-up flow">
+                            <div class="guide-diagram-header">
+                                <span class="small fw-semibold">Top-Up Order Flow</span>
+                                <span class="guide-mini-pill">USDT · BEP-20</span>
+                            </div>
+                            <div class="d-flex flex-column gap-2">
+                                <div class="guide-flow-row">
+                                    <span class="guide-flow-icon"><i class="bi bi-cash-stack" aria-hidden="true"></i></span>
+                                    <div class="min-w-0">
+                                        <div class="small fw-semibold">1. Enter Amount</div>
+                                        <div class="text-muted tabular-nums guide-diagram-meta">Min ${{ min_topup_amount|floatformat:2 }} {{ currency }} · Valid {{ topup_expiry_hours }}h</div>
+                                    </div>
+                                </div>
+                                <div class="guide-flow-row is-highlight">
+                                    <span class="guide-flow-icon"><i class="bi bi-shield-check" aria-hidden="true"></i></span>
+                                    <div class="min-w-0">
+                                        <div class="small fw-semibold">2. Confirm BEP-20 Network</div>
+                                        <div class="text-muted guide-diagram-meta">Unlocks QR code &amp; Deposit Address</div>
+                                    </div>
+                                </div>
+                                <div class="guide-flow-row">
+                                    <span class="guide-flow-icon"><i class="bi bi-qr-code" aria-hidden="true"></i></span>
+                                    <div class="min-w-0">
+                                        <div class="small fw-semibold">3. Send Exact USDT</div>
+                                        <div class="text-muted font-monospace text-truncate guide-diagram-mono">0x71C...89A (BNB Smart Chain)</div>
+                                    </div>
+                                </div>
+                                <div class="guide-flow-row">
+                                    <span class="guide-flow-icon"><i class="bi bi-check2-circle" aria-hidden="true"></i></span>
+                                    <div class="min-w-0">
+                                        <div class="small fw-semibold">4. Paste TXID or Payment Claim</div>
+                                        <div class="text-muted guide-diagram-meta">Verified Amount credited to Available Balance</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- Card 3: How Lesson Packages & Credits Work -->
+            <article id="guide-packages" class="guide-step-card">
+                <div class="guide-step-card-header">
+                    <div class="d-flex align-items-center gap-3">
+                        <span class="guide-step-badge">3</span>
+                        <div>
+                            <h2 class="h4 fw-bold mb-1">How Lesson Packages &amp; Credits Work</h2>
+                            <p class="text-muted small mb-0">Lock in multi-lesson savings while keeping your wallet balance and package credits clearly separated.</p>
+                        </div>
+                    </div>
+                    <span class="guide-icon-chip" aria-hidden="true">
+                        <i class="bi bi-box2-heart"></i>
+                    </span>
+                </div>
+
+                <div class="row g-4 align-items-center mt-1">
+                    <div class="col-lg-7">
+                        <ol class="guide-checklist list-unstyled mb-0">
+                            <li class="guide-checklist-item">
+                                <span class="guide-checklist-num">1</span>
+                                <div>
+                                    <div class="fw-semibold">Save per lesson with a Lesson Package</div>
+                                    <p class="text-muted small mb-0">
+                                        Multi-lesson bundles lower your per-lesson rate for 25-minute or 50-minute lessons. You can buy public packages or claim a <strong>Targeted Private Offer</strong> shared by your teacher.
+                                    </p>
+                                </div>
+                            </li>
+                            <li class="guide-checklist-item">
+                                <span class="guide-checklist-num">2</span>
+                                <div>
+                                    <div class="fw-semibold">FEFO automatic credit selection on booking</div>
+                                    <p class="text-muted small mb-0">
+                                        When you book a matching lesson duration, the booking modal automatically selects your eligible <strong>Lesson Package</strong> expiring soonest (First-Expired, First-Out) before using your <strong>Available Balance</strong>.
+                                    </p>
+                                </div>
+                            </li>
+                            <li class="guide-checklist-item">
+                                <span class="guide-checklist-num">3</span>
+                                <div>
+                                    <div class="fw-semibold">Available Balance vs. Lesson Package credits</div>
+                                    <p class="text-muted small mb-0">
+                                        <strong>Available Balance</strong> is flexible USD cash for any single lesson, new package purchase, or <strong>Refund Request</strong>. <strong>Lesson Package</strong> credits are pre-committed sessions for a specific duration (25 min or 50 min) and validity period; cancelling an eligible package releases any remaining value (after standard single-lesson pricing for already-used lessons) back to Available Balance.
+                                    </p>
+                                </div>
+                            </li>
+                        </ol>
+                    </div>
+
+                    <div class="col-lg-5">
+                        <div class="guide-diagram" aria-label="Comparison between Available Balance and Lesson Package credits">
+                            <div class="guide-diagram-header">
+                                <span class="small fw-semibold">Wallet vs. Package Credits</span>
+                                <span class="guide-mini-pill">Auto-FEFO</span>
+                            </div>
+                            <div class="d-flex flex-column gap-2">
+                                <div class="guide-compare-box">
+                                    <div class="d-flex align-items-center justify-content-between mb-1">
+                                        <span class="small fw-bold"><i class="bi bi-wallet2 me-1 text-primary-brand" aria-hidden="true"></i>Available Balance</span>
+                                        <span class="badge text-bg-light border tabular-nums">$ USD</span>
+                                    </div>
+                                    <ul class="small text-muted mb-0 ps-3">
+                                        <li>Book any single lesson (25m / 50m / Trial)</li>
+                                        <li>Buy or top up toward a Lesson Package</li>
+                                        <li>Eligible for Refund Requests</li>
+                                    </ul>
+                                </div>
+                                <div class="guide-compare-box is-package">
+                                    <div class="d-flex align-items-center justify-content-between mb-1">
+                                        <span class="small fw-bold"><i class="bi bi-ticket-perforated me-1 text-primary-brand" aria-hidden="true"></i>Lesson Package</span>
+                                        <span class="badge-package-credit">Earliest expiry used first</span>
+                                    </div>
+                                    <ul class="small text-muted mb-0 ps-3">
+                                        <li>Discounted per-lesson rate</li>
+                                        <li>Matched automatically by duration &amp; FEFO</li>
+                                        <li>Tracked separately under <strong>My Packages</strong></li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+        </div>
+
+        <!-- Bottom CTA Card -->
+        <div class="guide-bottom-cta mt-5 p-4 p-md-5 rounded-4 border bg-white text-center">
+            <h3 class="h4 fw-bold mb-2">Ready to get started?</h3>
+            <p class="text-muted mb-4">Choose a time slot or explore available rates and multi-lesson packages.</p>
+            <div class="d-flex flex-wrap justify-content-center gap-3">
+                {% if user.is_authenticated and user.role == 'teacher' %}
+                <a href="{% url 'booking:teacher_dashboard' %}" class="btn btn-primary rounded-pill px-4 fw-semibold">
+                    Go to Dashboard
+                </a>
+                <a href="{% url 'portfolio:landing_page' %}#rates" class="btn-hero-secondary">
+                    View Lesson Rates
+                </a>
+                {% elif user.is_authenticated %}
+                <a href="{% url 'booking:student_booking' %}" class="btn-accent shadow-sm py-2 px-4 fs-6">
+                    Book a Lesson <span class="btn-arrow">&rarr;</span>
+                </a>
+                <a href="{% url 'wallet:student_wallet' %}?topup=1" class="btn-hero-secondary py-2 px-4 fs-6">
+                    Add Funds
+                </a>
+                <a href="{% url 'packages:student_packages' %}" class="btn-hero-secondary py-2 px-4 fs-6">
+                    My Packages
+                </a>
+                {% else %}
+                <a href="{% url 'accounts:login' %}?next={% url 'booking:student_booking' %}" class="btn-accent shadow-sm py-2 px-4 fs-6">
+                    Book a Lesson <span class="btn-arrow">&rarr;</span>
+                </a>
+                <a href="{% url 'portfolio:landing_page' %}#rates" class="btn-hero-secondary py-2 px-4 fs-6">
+                    View Lesson Rates
+                </a>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</section>
+{% endblock %}

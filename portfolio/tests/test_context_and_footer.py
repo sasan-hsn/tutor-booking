@@ -68,6 +68,8 @@ class FooterConsistencyTests(RoleTestCase):
                 self.assertContains(response, 'href="/#about"')
                 self.assertContains(response, 'href="/#how-it-works"')
                 self.assertContains(response, 'href="/#rates"')
+                self.assertContains(response, 'href="/guide/"')
+                self.assertContains(response, "Visual Guide")
                 self.assertContains(response, 'href="/#contact"')
 
     def test_footer_omits_whatsapp_link_when_number_blank(self):

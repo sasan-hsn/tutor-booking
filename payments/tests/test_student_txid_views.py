@@ -595,6 +595,11 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         self.assertContains(resp, 'id="topupQrAmountSurface"')
         self.assertContains(resp, 'id="topupQrLockOverlay"')
         self.assertContains(resp, "BEP-20 Deposit Address")
+        self.assertContains(resp, 'id="topupUsdtGuideToggleBtn"')
+        self.assertContains(resp, "New to USDT? View step-by-step guide")
+        self.assertContains(resp, 'id="topupUsdtGuidePanel"')
+        self.assertContains(resp, "Open full guide in new tab")
+        self.assertContains(resp, f'href="{reverse("portfolio:visual_guide")}"')
 
         html = resp.content.decode("utf-8")
         self.assertLess(
