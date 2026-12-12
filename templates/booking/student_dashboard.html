@@ -1,7 +1,8 @@
 {% extends "dashboard_base.html" %}
 
 {% block page_content %}
-<h2 class="mb-3">Upcoming Lessons</h2>
+<h1 class="visually-hidden">Student Dashboard</h1>
+<h2 class="section-heading mb-3">Upcoming Lessons</h2>
 
 <div class="lessons-row">
     <div class="lessons-actions">
@@ -17,7 +18,7 @@
 </div>
 
 <div class="past-lessons-section">
-    <h2 class="mb-3">Past Lessons <i class="bi bi-clock-history text-muted"></i></h2>
+    <h2 class="section-heading mb-3">Past Lessons <i class="bi bi-clock-history text-muted"></i></h2>
     <div class="lessons-row">
         {% include 'partials/_past_lesson_cards.html' %}
     </div>

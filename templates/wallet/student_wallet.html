@@ -4,7 +4,7 @@
 {% block page_content %}
 <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4">
     <div>
-        <h2 class="mb-1">My Wallet</h2>
+        <h1 class="page-title mb-1">My Wallet</h1>
         <p class="text-muted small mb-0">View your prepaid lesson balance, reserved holds, and transaction history.</p>
     </div>
     <div class="d-flex align-items-center flex-wrap gap-2">
@@ -167,7 +167,7 @@
     <div class="tab-pane fade show active" id="walletTransactionsPane" role="tabpanel" aria-labelledby="walletTransactionsTab" tabindex="0">
         <section aria-label="Transaction Ledger History">
             <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
-                <h4 class="mb-0">Transaction History</h4>
+                <h2 class="section-heading mb-0">Transaction History</h2>
                 <div class="d-flex align-items-center flex-wrap gap-1" role="group" aria-label="Filter transactions by type">
                     <a href="{% url 'wallet:student_wallet' %}"
                         class="btn btn-sm {% if not active_type_filter %}btn-primary{% else %}btn-outline-secondary{% endif %}">
@@ -188,7 +188,7 @@
 
     <div class="tab-pane fade" id="walletRefundsPane" role="tabpanel" aria-labelledby="walletRefundsTab" tabindex="0">
         <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
-            <h4 class="mb-0">Refund Requests</h4>
+            <h2 class="section-heading mb-0">Refund Requests</h2>
             {% if wallet_snapshot.available_balance > 0 %}
             <button type="button" class="btn btn-outline-sage d-inline-flex align-items-center gap-2"
                 id="requestRefundBtn" data-bs-toggle="modal" data-bs-target="#refundModal">
