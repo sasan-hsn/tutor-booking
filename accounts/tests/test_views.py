@@ -869,6 +869,8 @@ class StudentUnifiedSettingsTests(TestCase):
         self.assertIn('id="changeEmailModal"', html)
         self.assertIn('id="changePasswordForm"', html)
         self.assertIn('id="deactivateAccountModal"', html)
+        self.assertIn('id="id_old_password"', html)
+        self.assertNotIn("autofocus", html)
 
     def test_student_change_password_updates_password_and_rejects_wrong_current(self):
         self.client.force_login(self.student)
@@ -916,7 +918,11 @@ class StudentUnifiedSettingsTests(TestCase):
         res = self.client.get(reverse("accounts:profile_settings"))
         self.assertEqual(res.status_code, 200)
         html = res.content.decode()
-        self.assertIn("available balance of 15.00 USD", html)
+        self.assertIn("Your wallet still has $15.00 available", html)
+        self.assertIn(reverse("wallet:student_wallet"), html)
+        self.assertNotIn(f"wallet #{wallet.id}", html)
+        self.assertNotIn("settled balance", html.lower())
+        self.assertEqual(html.count("Your wallet still has $15.00 available"), 1)
 
     def test_deactivate_account_requires_password_and_anonymizes_when_eligible(self):
         self.client.force_login(self.student)
@@ -963,4 +969,94 @@ class StudentUnifiedSettingsTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.student.refresh_from_db()
         self.assertTrue(self.student.is_active)
-        self.assertContains(res, "available balance of 10.00 USD")
+        html = res.content.decode()
+        self.assertIn("Your wallet still has $10.00 available", html)
+        self.assertIn(reverse("wallet:student_wallet"), html)
+        self.assertNotIn(f"wallet #{wallet.id}", html)
+        self.assertNotIn("settled balance", html.lower())
+        # Both the Danger Zone card and the auto-opened modal alert show the friendly blocker
+        modal_html = html.split('id="deactivateAccountModal"', 1)[1]
+        self.assertIn("Your wallet still has $10.00 available", modal_html)
+        self.assertIn(reverse("wallet:student_wallet"), modal_html)
+
+    def test_student_deactivation_blockers_deduplicate_package_and_cover_reserved_and_bookings(
+        self,
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from accounts.services import (
+            get_deactivation_blockers,
+            get_student_deactivation_blockers,
+        )
+        from booking.models import Booking
+        from packages.models import PackageOffer, StudentPackage
+        from wallet.services import credit_wallet, get_or_create_wallet, reserve_funds
+
+        wallet = get_or_create_wallet(
+            tenant=self.tenant, user=self.student, currency="USD"
+        )
+        credit_wallet(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("25.00"),
+            idempotency_key="deact-dedup-1",
+            reference_id="dedup-1",
+            description="Seed",
+        )
+        reserve_funds(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("25.00"),
+            idempotency_key="deact-dedup-res-1",
+            reference_id="dedup-res-1",
+            description="Reserve",
+        )
+        wallet.package_balance = Decimal("50.00")
+        wallet.settled_balance = Decimal("75.00")
+        wallet.save(update_fields=["package_balance", "settled_balance"])
+
+        offer = PackageOffer.objects.create(
+            tenant=self.tenant,
+            teacher=self.teacher.teacher_profile,
+            title="Starter 3",
+            lesson_count=3,
+            duration_minutes=25,
+            discount_percent=Decimal("10.00"),
+            is_active=True,
+        )
+        StudentPackage.objects.create(
+            tenant=self.tenant,
+            student=self.student,
+            teacher=self.teacher.teacher_profile,
+            source_offer=offer,
+            title=offer.title,
+            total_credits=3,
+            duration_minutes=25,
+            total_paid=Decimal("50.00"),
+            regular_unit_price_snapshot=Decimal("20.00"),
+            status=StudentPackage.Status.ACTIVE,
+        )
+        start = timezone.now() + timedelta(days=2)
+        Booking.objects.create(
+            student=self.student,
+            teacher=self.teacher.teacher_profile,
+            start_at=start,
+            end_at=start + timedelta(minutes=25),
+            duration_minutes=25,
+            status=Booking.Status.PENDING,
+            lesson_type=Booking.LessonType.REGULAR,
+            price=Decimal("20.00"),
+        )
+
+        raw = get_deactivation_blockers(self.student)
+        self.assertTrue(any(f"wallet #{wallet.id}" in msg for msg in raw))
+
+        friendly = get_student_deactivation_blockers(self.student)
+        codes = [b["code"] for b in friendly]
+        self.assertEqual(
+            codes, ["wallet_reserved", "active_packages", "pending_bookings"]
+        )
+        self.assertTrue(all("wallet #" not in b["message"] for b in friendly))
+        self.assertIn("$25.00 reserved", friendly[0]["message"])

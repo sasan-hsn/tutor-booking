@@ -6,7 +6,7 @@
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header py-2 px-3">
-                <div>
+                <div id="checkoutHeaderText">
                     <h5 class="modal-title mb-0 fs-6 fw-semibold" id="packageCheckoutModalLabel">Complete Checkout</h5>
                     <p class="small text-muted mb-0" id="checkoutSubtitle">Review your balance and confirm</p>
                 </div>
@@ -52,6 +52,8 @@
                         </tbody>
                     </table>
 
+                    <div id="checkoutPartialBalanceNote" class="alert alert-info d-none small py-2 px-3 mb-3" role="note"></div>
+
                     <div id="checkoutDustFloorNote" class="alert alert-info d-none small py-2 px-3 mb-3" role="note">
                         <i class="bi bi-info-circle me-1"></i>
                         Your remaining balance needed is under $1.00. Because crypto transfers have a <strong>$1.00 minimum crypto transfer</strong>, this checkout will request $1.00 and keep the extra cents in your Available Balance.
@@ -59,7 +61,7 @@
 
                     <div id="checkoutQuickFill20Box" class="alert alert-light border d-none small py-2 px-3 mb-0">
                         <div class="fw-semibold mb-1">Tip on exchange withdrawal minimums</div>
-                        <div class="text-muted mb-2">
+                        <div class="text-muted mb-2" id="checkoutQuickFill20Text">
                             Many exchanges have minimum withdrawal amounts or network fees for transfers under $10.00. You can deposit $20.00 instead—your package activates automatically and the rest stays in your Available Balance.
                         </div>
                         <button type="button" class="btn btn-sm btn-outline-sage w-100" id="checkoutQuickFill20Btn">

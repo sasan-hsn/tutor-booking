@@ -694,7 +694,11 @@
         function resetCopyButtonLabel(btnEl) {
             if (!btnEl) return;
             const span = btnEl.querySelector('span');
-            if (span) span.textContent = 'Copy';
+            if (!span) return;
+            const defaultLabel =
+                (typeof btnEl.getAttribute === 'function' && btnEl.getAttribute('data-default-label'))
+                || (btnEl === elements.copyAmountBtn ? 'Copy amount' : 'Copy');
+            span.textContent = defaultLabel;
         }
 
         function resetAllCopyButtonLabels() {

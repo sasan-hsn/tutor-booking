@@ -773,6 +773,9 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
         self.assertNotIn("#rates", html)
         self.assertIn('id="browsePackagesModal"', html)
         self.assertIn('id="packageCheckoutModal"', html)
+        self.assertIn('id="checkoutHeaderText"', html)
+        self.assertIn('id="checkoutPartialBalanceNote"', html)
+        self.assertIn('id="checkoutQuickFill20Text"', html)
         self.assertIn('id="topUpModal"', html)
         self.assertIn('id="termsAcceptanceModal"', html)
 

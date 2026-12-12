@@ -432,6 +432,25 @@ class StudentWalletDashboardViewTests(RoleTestCase):
         )
         self.assertNotContains(response, 'id="activeTopupOrderSection"')
 
+    def test_topup_modal_renders_polished_copy_step_cues_and_copy_amount_button(self):
+        TenantPaymentAccount.objects.create(
+            tenant=self.tenant,
+            provider="crypto_usdt",
+            ingestion_enabled=True,
+        )
+        response = self.student_client.get(reverse("wallet:student_wallet"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+        self.assertNotIn("coming soon", html.lower())
+        self.assertIn("Don't use USDT?", html)
+        self.assertIn("Message your teacher", html)
+        self.assertIn("to add balance directly.", html)
+        self.assertIn(reverse("chat:inbox"), html)
+        self.assertIn("1. Confirm network", html)
+        self.assertIn("2. Send exact amount", html)
+        self.assertIn("3. Verify transfer", html)
+        self.assertIn("<span>Copy amount</span>", html)
+
     def test_active_pending_order_card_surfaces_all_statuses_and_cancel_eligibility(
         self,
     ):

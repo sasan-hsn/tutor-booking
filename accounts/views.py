@@ -28,7 +28,10 @@ from .rate_limiting import (
     record_resend_attempt,
     reset_login_rate_limit,
 )
-from .services import deactivate_and_anonymize_user, get_deactivation_blockers
+from .services import (
+    deactivate_and_anonymize_user,
+    get_student_deactivation_blockers,
+)
 from .tasks import (
     safe_send_email_change_confirmation_email,
     safe_send_email_change_emails,
@@ -138,6 +141,7 @@ def _build_student_settings_context(
     form=None,
     password_form=None,
     deactivate_error: str | None = None,
+    deactivate_error_is_blocker: bool = False,
     open_deactivate_modal: bool = False,
     open_change_email_modal: bool = False,
 ) -> dict:
@@ -146,13 +150,14 @@ def _build_student_settings_context(
         form = StudentProfileSettingsForm(profile=profile, user=request.user)
     if password_form is None:
         password_form = StyledPasswordChangeForm(request.user)
-    deactivation_blockers = get_deactivation_blockers(request.user)
+    deactivation_blockers = get_student_deactivation_blockers(request.user)
     return {
         "form": form,
         "password_form": password_form,
         "deactivation_blockers": deactivation_blockers,
         "can_deactivate": not deactivation_blockers,
         "deactivate_error": deactivate_error,
+        "deactivate_error_is_blocker": deactivate_error_is_blocker,
         "open_deactivate_modal": open_deactivate_modal,
         "open_change_email_modal": open_change_email_modal,
     }
@@ -225,14 +230,15 @@ def deactivate_account(request):
     if request.user.role == User.Role.TEACHER:
         return redirect("portfolio:teacher_settings_account")
 
-    blockers = get_deactivation_blockers(request.user)
+    blockers = get_student_deactivation_blockers(request.user)
     if blockers:
         return render(
             request,
             "accounts/profile_settings.html",
             _build_student_settings_context(
                 request,
-                deactivate_error=blockers[0],
+                deactivate_error=blockers[0]["message"],
+                deactivate_error_is_blocker=True,
                 open_deactivate_modal=True,
             ),
         )
@@ -251,13 +257,20 @@ def deactivate_account(request):
 
     try:
         deactivate_and_anonymize_user(request.user)
-    except ValidationError as exc:
+    except ValidationError:
+        student_blockers = get_student_deactivation_blockers(request.user)
+        fallback_msg = (
+            student_blockers[0]["message"]
+            if student_blockers
+            else "Account cannot be deactivated until remaining balances or active lessons are resolved."
+        )
         return render(
             request,
             "accounts/profile_settings.html",
             _build_student_settings_context(
                 request,
-                deactivate_error=exc.messages[0] if exc.messages else str(exc),
+                deactivate_error=fallback_msg,
+                deactivate_error_is_blocker=bool(student_blockers),
                 open_deactivate_modal=True,
             ),
         )
