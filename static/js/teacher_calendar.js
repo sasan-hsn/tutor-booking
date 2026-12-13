@@ -549,6 +549,12 @@
             }
         });
 
+        document.addEventListener('availability:updated', () => {
+            if (calendar && typeof calendar.refetchEvents === 'function') {
+                calendar.refetchEvents();
+            }
+        });
+
         return calendar;
     }
 

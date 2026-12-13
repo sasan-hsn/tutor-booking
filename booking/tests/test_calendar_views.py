@@ -480,3 +480,23 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
         self.assertIn(".fc-timeGridWeek-view > table.fc-scrollgrid", css)
         self.assertIn("min-width: 680px;", css)
         self.assertIn(".fc-timegrid-event .fc-event-main", css)
+
+    def test_teacher_calendar_renders_availability_button_and_shared_schedule_modal(
+        self,
+    ):
+        response = self.teacher_client.get(reverse("booking:teacher_calendar"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        header_start = html.index('class="teacher-calendar-header"')
+        card_start = html.index('class="teacher-calendar-card"')
+        header_html = html[header_start:card_start]
+
+        self.assertIn('id="openAvailabilityBtn"', header_html)
+        self.assertIn('data-bs-target="#scheduleModal"', header_html)
+        self.assertIn("Availability", header_html)
+
+        self.assertIn('id="scheduleModal"', html)
+        self.assertIn('id="regularScheduleRows"', html)
+        self.assertIn('id="overrideMiniCalendar"', html)
+        self.assertIn('id="upcomingOverridesList"', html)

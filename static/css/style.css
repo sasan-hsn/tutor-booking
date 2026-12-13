@@ -3569,10 +3569,226 @@ select.form-select::-ms-expand {
     color: var(--text-main);
 }
 
-.override-date-inputs {
+.override-range-hint {
+    font-size: 0.74rem;
+}
+
+.override-mini-calendar {
+    padding: 0.75rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+}
+
+.override-cal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.55rem;
+}
+
+.override-cal-nav-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--border-default);
+    background: var(--bg-subtle);
+    color: var(--text-main);
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.override-cal-nav-btn:hover:not(:disabled),
+.override-cal-nav-btn:focus-visible:not(:disabled) {
+    background: var(--brand-primary-soft);
+    border-color: var(--brand-primary-border);
+    color: var(--brand-primary);
+}
+
+.override-cal-nav-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.override-cal-month-label {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--text-main);
+}
+
+.override-cal-weekdays {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: 0.6rem;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0.2rem;
+    margin-bottom: 0.3rem;
+    text-align: center;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.override-cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0.2rem;
+}
+
+.override-cal-spacer {
+    height: 36px;
+}
+
+.override-cal-day {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    height: 36px;
+    min-width: 0;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--text-main);
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.override-cal-day:hover:not(:disabled),
+.override-cal-day:focus-visible:not(:disabled) {
+    background: var(--brand-primary-soft);
+    border-color: var(--brand-primary-border);
+    outline: none;
+}
+
+.override-cal-day.is-past {
+    color: var(--text-muted);
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.override-cal-day.is-today:not(.is-selected-start):not(.is-selected-end) {
+    border-color: var(--brand-primary-border);
+    background: color-mix(in srgb, var(--brand-primary-soft) 45%, transparent);
+}
+
+.override-cal-day.is-in-range {
+    background: var(--brand-primary-soft);
+    color: var(--brand-primary);
+    border-radius: 2px;
+}
+
+.override-cal-day.is-selected-start,
+.override-cal-day.is-selected-end {
+    background: var(--brand-primary);
+    color: #ffffff;
+    border-color: var(--brand-primary);
+}
+
+.override-cal-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 5px;
+}
+
+.override-cal-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+}
+
+.override-dot-off {
+    background-color: var(--status-danger);
+}
+
+.override-dot-custom {
+    background-color: var(--brand-primary);
+}
+
+.override-cal-day.is-selected-start .override-dot-custom,
+.override-cal-day.is-selected-end .override-dot-custom {
+    background-color: #ffffff;
+}
+
+.override-cal-day.is-selected-start .override-dot-off,
+.override-cal-day.is-selected-end .override-dot-off {
+    background-color: var(--status-danger-soft);
+}
+
+.override-cal-legend {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.75rem;
+    margin-top: 0.55rem;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--border-default);
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+.override-cal-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.override-selection-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.4rem 0.65rem;
+    border-radius: var(--radius-xs);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+}
+
+.override-selection-text {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-main);
+}
+
+.override-clear-selection-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+
+.override-clear-selection-btn:hover {
+    background: var(--bg-subtle);
+    color: var(--text-main);
+}
+
+.override-existing-hint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: var(--radius-xs);
+    background: var(--brand-primary-soft);
+    border: 1px solid var(--brand-primary-border);
+    color: var(--text-main);
 }
 
 .override-mode-options {
@@ -3644,11 +3860,17 @@ select.form-select::-ms-expand {
     border: 1px solid var(--border-default);
 }
 
-.override-list-item-main {
+.override-list-inspect-btn {
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
     min-width: 0;
+    flex: 1 1 auto;
+    padding: 0;
+    border: none;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
 }
 
 .override-item-date {
@@ -3811,6 +4033,12 @@ select.form-select::-ms-expand {
     display: flex;
     align-items: center;
     justify-content: flex-end;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+}
+
+.teacher-calendar-availability-btn {
+    white-space: nowrap;
 }
 
 .calendar-page .student-calendar-nav {
@@ -4765,12 +4993,14 @@ select.form-select::-ms-expand {
 
     .teacher-calendar-header-right {
         width: 100%;
-        justify-content: flex-start;
+        justify-content: space-between;
+        gap: 0.5rem;
     }
 
     .teacher-calendar-header-right .calendar-filters {
-        width: 100%;
-        justify-content: space-between;
+        width: auto;
+        flex: 1 1 auto;
+        justify-content: flex-end;
         gap: 0.5rem;
     }
 
@@ -5787,7 +6017,9 @@ select.form-select::-ms-expand {
 .student-roster-table td,
 .schedule-time-select,
 .override-item-date,
-.override-badge-custom {
+.override-badge-custom,
+.override-cal-day-num,
+.override-selection-text {
     font-variant-numeric: tabular-nums;
     font-feature-settings: "tnum" 1;
 }

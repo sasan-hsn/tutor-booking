@@ -1826,6 +1826,8 @@ describe('PR-R2-06 Regular Schedule Horizontal Glass Rows', () => {
 
         let alertCalled = false;
         let confirmCalled = false;
+        let availabilityEvents = 0;
+        doc.addEventListener('availability:updated', () => { availabilityEvents += 1; });
         global.document = doc;
         global.window = {
             location: { pathname: '/teacher/' },
@@ -1938,13 +1940,14 @@ describe('PR-R2-06 Regular Schedule Horizontal Glass Rows', () => {
         tueToggle.dispatchEvent({ type: 'change', target: tueToggle });
         await new Promise((r) => setTimeout(r, 20));
         assert.strictEqual(rowsEl.querySelectorAll('.schedule-glass-row')[1].classList.contains('is-day-off'), true);
+        assert.strictEqual(availabilityEvents >= 3, true);
 
         assert.strictEqual(alertCalled, false);
         assert.strictEqual(confirmCalled, false);
     });
 });
 
-describe('PR-R2-06 Weekly Overrides Add Panel & Chronological List', () => {
+describe('PR-R2-06 Weekly Overrides Mini Month Calendar & Chronological List', () => {
     function setupOverrideDom(doc) {
         const modalEl = doc.createElement('div');
         modalEl.id = 'scheduleModal';
@@ -1972,26 +1975,41 @@ describe('PR-R2-06 Weekly Overrides Add Panel & Chronological List', () => {
         conflictPrompt.appendChild(confirmReplaceBtn);
         conflictPrompt.appendChild(cancelReplaceBtn);
 
-        const dateSingleRadio = doc.createElement('input');
-        dateSingleRadio.type = 'radio';
-        dateSingleRadio.id = 'overrideDateModeSingle';
-        dateSingleRadio.checked = true;
-        const dateRangeRadio = doc.createElement('input');
-        dateRangeRadio.type = 'radio';
-        dateRangeRadio.id = 'overrideDateModeRange';
-        dateRangeRadio.checked = false;
+        const miniCal = doc.createElement('div');
+        miniCal.id = 'overrideMiniCalendar';
+        const prevMonthBtn = doc.createElement('button');
+        prevMonthBtn.id = 'overrideCalPrevMonthBtn';
+        const monthLabel = doc.createElement('span');
+        monthLabel.id = 'overrideCalMonthLabel';
+        const nextMonthBtn = doc.createElement('button');
+        nextMonthBtn.id = 'overrideCalNextMonthBtn';
+        const calGrid = doc.createElement('div');
+        calGrid.id = 'overrideCalGrid';
+        miniCal.appendChild(prevMonthBtn);
+        miniCal.appendChild(monthLabel);
+        miniCal.appendChild(nextMonthBtn);
+        miniCal.appendChild(calGrid);
 
-        const startDateLabel = doc.createElement('label');
-        startDateLabel.id = 'overrideStartDateLabel';
-        const startDateInput = doc.createElement('input');
-        startDateInput.id = 'overrideStartDateInput';
-        startDateInput.value = '';
-        const endDateWrapper = doc.createElement('div');
-        endDateWrapper.id = 'overrideEndDateWrapper';
-        endDateWrapper.classList.add('d-none');
-        const endDateInput = doc.createElement('input');
-        endDateInput.id = 'overrideEndDateInput';
-        endDateInput.value = '';
+        const selectionSummary = doc.createElement('div');
+        selectionSummary.id = 'overrideSelectionSummary';
+        const selectionText = doc.createElement('span');
+        selectionText.id = 'overrideSelectionText';
+        const clearSelectionBtn = doc.createElement('button');
+        clearSelectionBtn.id = 'overrideClearSelectionBtn';
+        clearSelectionBtn.classList.add('d-none');
+        selectionSummary.appendChild(selectionText);
+        selectionSummary.appendChild(clearSelectionBtn);
+
+        const existingHint = doc.createElement('div');
+        existingHint.id = 'overrideExistingHint';
+        existingHint.classList.add('d-none');
+        const existingHintText = doc.createElement('span');
+        existingHintText.id = 'overrideExistingHintText';
+        const inspectRemoveBtn = doc.createElement('button');
+        inspectRemoveBtn.id = 'overrideInspectRemoveBtn';
+        inspectRemoveBtn.classList.add('d-none');
+        existingHint.appendChild(existingHintText);
+        existingHint.appendChild(inspectRemoveBtn);
 
         const modeUnavailableRadio = doc.createElement('input');
         modeUnavailableRadio.type = 'radio';
@@ -2029,8 +2047,7 @@ describe('PR-R2-06 Weekly Overrides Add Panel & Chronological List', () => {
         upcomingList.id = 'upcomingOverridesList';
 
         [
-            overrideTab, errorEl, conflictPrompt, dateSingleRadio, dateRangeRadio,
-            startDateLabel, startDateInput, endDateWrapper, endDateInput,
+            overrideTab, errorEl, conflictPrompt, miniCal, selectionSummary, existingHint,
             modeUnavailableCard, modeCustomCard, customSection, saveBtn,
             upcomingCount, upcomingList,
         ].forEach((el) => modalEl.appendChild(el));
@@ -2043,13 +2060,18 @@ describe('PR-R2-06 Weekly Overrides Add Panel & Chronological List', () => {
 
         return {
             modalEl, errorEl, conflictPrompt, confirmReplaceBtn,
-            dateSingleRadio, dateRangeRadio, startDateInput, endDateWrapper, endDateInput,
+            prevMonthBtn, monthLabel, nextMonthBtn, calGrid,
+            selectionText, clearSelectionBtn, existingHint, existingHintText, inspectRemoveBtn,
             modeUnavailableRadio, modeCustomRadio, customSection, addIntervalBtn, customIntervals,
             saveBtn, upcomingCount, upcomingList, toastContainer,
         };
     }
 
-    test('renders upcoming overrides, creates range & custom overrides with inline conflict replace, and deletes without alert/confirm', async () => {
+    function findDayBtn(calGrid, isoDate) {
+        return calGrid.querySelectorAll('.override-cal-day').find((b) => b.dataset.date === isoDate);
+    }
+
+    test('renders mini month calendar with status dots, 1st/2nd/3rd click range selection, inspect/replace, and dispatches availability:updated', async () => {
         const { initOverrideScheduleModal } = require('./main.js');
         assert.strictEqual(typeof initOverrideScheduleModal, 'function');
 
@@ -2058,6 +2080,8 @@ describe('PR-R2-06 Weekly Overrides Add Panel & Chronological List', () => {
 
         let alertCalled = false;
         let confirmCalled = false;
+        let availabilityEvents = 0;
+        doc.addEventListener('availability:updated', () => { availabilityEvents += 1; });
         global.document = doc;
         global.window = {
             location: { pathname: '/teacher/' },
@@ -2143,12 +2167,33 @@ describe('PR-R2-06 Weekly Overrides Add Panel & Chronological List', () => {
         dom.modalEl.dispatchEvent({ type: 'show.bs.modal' });
         await new Promise((r) => setTimeout(r, 15));
 
-        assert.strictEqual(dom.upcomingList.querySelectorAll('.override-list-item').length, 1);
-        assert.strictEqual(dom.upcomingCount.textContent, '1');
-        assert.strictEqual(dom.startDateInput.value, '2026-12-13');
+        assert.strictEqual(dom.monthLabel.textContent, 'December 2026');
+        const pastBtn = findDayBtn(dom.calGrid, '2026-12-12');
+        const todayBtn = findDayBtn(dom.calGrid, '2026-12-13');
+        const dec20Btn = findDayBtn(dom.calGrid, '2026-12-20');
+        assert.strictEqual(pastBtn.disabled, true);
+        assert.strictEqual(pastBtn.classList.contains('is-past'), true);
+        assert.strictEqual(Boolean(todayBtn.disabled), false);
+        assert.strictEqual(todayBtn.classList.contains('is-today'), true);
+        assert.ok(dec20Btn.querySelector('.override-dot-custom'));
 
-        // Conflict on 2026-12-20 shows inline prompt, then confirm replace saves with replace_existing=true
-        dom.startDateInput.value = '2026-12-20';
+        // Month navigation
+        dom.nextMonthBtn.dispatchEvent({ type: 'click', target: dom.nextMonthBtn });
+        assert.strictEqual(dom.monthLabel.textContent, 'January 2027');
+        dom.prevMonthBtn.dispatchEvent({ type: 'click', target: dom.prevMonthBtn });
+        assert.strictEqual(dom.monthLabel.textContent, 'December 2026');
+
+        // Click existing override date 2026-12-20 -> inspects existing custom hours
+        const dec20Fresh = findDayBtn(dom.calGrid, '2026-12-20');
+        dec20Fresh.dispatchEvent({ type: 'click', target: dec20Fresh });
+        assert.strictEqual(dom.existingHint.classList.contains('d-none'), false);
+        assert.strictEqual(dom.modeCustomRadio.checked, true);
+        assert.strictEqual(dom.customIntervals.querySelector('.override-interval-start').value, '10:00');
+
+        // Switch to Unavailable all day and save -> conflict prompt -> confirm replace -> dispatches availability:updated
+        dom.modeUnavailableRadio.checked = true;
+        dom.modeCustomRadio.checked = false;
+        dom.modeUnavailableRadio.dispatchEvent({ type: 'change', target: dom.modeUnavailableRadio });
         dom.saveBtn.dispatchEvent({ type: 'click', target: dom.saveBtn });
         await new Promise((r) => setTimeout(r, 15));
         assert.strictEqual(dom.conflictPrompt.classList.contains('d-none'), false);
@@ -2156,47 +2201,40 @@ describe('PR-R2-06 Weekly Overrides Add Panel & Chronological List', () => {
         dom.confirmReplaceBtn.dispatchEvent({ type: 'click', target: dom.confirmReplaceBtn });
         await new Promise((r) => setTimeout(r, 20));
         assert.strictEqual(dom.conflictPrompt.classList.contains('d-none'), true);
-        assert.strictEqual(
-            postCalls.some((c) => c.params.replace_existing === 'true' && c.params.is_available === 'false'),
-            true
-        );
+        assert.ok(findDayBtn(dom.calGrid, '2026-12-20').querySelector('.override-dot-off'));
+        assert.strictEqual(availabilityEvents >= 1, true);
 
-        // Date range mode
-        dom.dateRangeRadio.checked = true;
-        dom.dateSingleRadio.checked = false;
-        dom.dateRangeRadio.dispatchEvent({ type: 'change', target: dom.dateRangeRadio });
-        assert.strictEqual(dom.endDateWrapper.classList.contains('d-none'), false);
+        // 1st click: Dec 24; 2nd click: Dec 26 (range); 3rd click: Dec 28 (fresh start)
+        findDayBtn(dom.calGrid, '2026-12-24').dispatchEvent({ type: 'click', target: findDayBtn(dom.calGrid, '2026-12-24') });
+        assert.strictEqual(findDayBtn(dom.calGrid, '2026-12-24').classList.contains('is-selected-start'), true);
 
-        dom.startDateInput.value = '2026-12-25';
-        dom.endDateInput.value = '2026-12-26';
-        dom.saveBtn.dispatchEvent({ type: 'click', target: dom.saveBtn });
-        await new Promise((r) => setTimeout(r, 20));
-        assert.strictEqual(dom.upcomingList.querySelectorAll('.override-list-item').length, 3);
+        findDayBtn(dom.calGrid, '2026-12-26').dispatchEvent({ type: 'click', target: findDayBtn(dom.calGrid, '2026-12-26') });
+        assert.strictEqual(findDayBtn(dom.calGrid, '2026-12-24').classList.contains('is-selected-start'), true);
+        assert.strictEqual(findDayBtn(dom.calGrid, '2026-12-25').classList.contains('is-in-range'), true);
+        assert.strictEqual(findDayBtn(dom.calGrid, '2026-12-26').classList.contains('is-selected-end'), true);
+        assert.strictEqual(dom.selectionText.textContent.includes('3 days'), true);
 
-        // Custom hours mode
-        dom.dateSingleRadio.checked = true;
-        dom.dateRangeRadio.checked = false;
-        dom.dateSingleRadio.dispatchEvent({ type: 'change', target: dom.dateSingleRadio });
-        dom.modeCustomRadio.checked = true;
-        dom.modeUnavailableRadio.checked = false;
-        dom.modeCustomRadio.dispatchEvent({ type: 'change', target: dom.modeCustomRadio });
-        assert.strictEqual(dom.customSection.classList.contains('d-none'), false);
-        assert.strictEqual(dom.customIntervals.querySelectorAll('.override-interval-row').length, 1);
+        findDayBtn(dom.calGrid, '2026-12-28').dispatchEvent({ type: 'click', target: findDayBtn(dom.calGrid, '2026-12-28') });
+        assert.strictEqual(findDayBtn(dom.calGrid, '2026-12-25').classList.contains('is-in-range'), false);
+        assert.strictEqual(findDayBtn(dom.calGrid, '2026-12-28').classList.contains('is-selected-start'), true);
 
-        dom.startDateInput.value = '2026-12-28';
+        // 2nd click: Dec 30 -> save range
+        findDayBtn(dom.calGrid, '2026-12-30').dispatchEvent({ type: 'click', target: findDayBtn(dom.calGrid, '2026-12-30') });
         dom.saveBtn.dispatchEvent({ type: 'click', target: dom.saveBtn });
         await new Promise((r) => setTimeout(r, 20));
         assert.strictEqual(
-            postCalls.some((c) => c.params.is_available === 'true' && c.params.date === '2026-12-28'),
+            postCalls.some((c) => c.params.start_date === '2026-12-28' && c.params.end_date === '2026-12-30' && c.params.is_available === 'false'),
             true
         );
 
-        // One-click delete removes item without confirm()
+        // One-click delete removes item and dispatches availability:updated
+        const prevEvents = availabilityEvents;
         const delBtns = dom.upcomingList.querySelectorAll('.override-delete-btn');
         const initialLen = delBtns.length;
         delBtns[0].dispatchEvent({ type: 'click', target: delBtns[0] });
         await new Promise((r) => setTimeout(r, 20));
         assert.strictEqual(dom.upcomingList.querySelectorAll('.override-list-item').length, initialLen - 1);
+        assert.strictEqual(availabilityEvents > prevEvents, true);
         assert.strictEqual(dom.toastContainer.children.length > 0, true);
         assert.strictEqual(alertCalled, false);
         assert.strictEqual(confirmCalled, false);

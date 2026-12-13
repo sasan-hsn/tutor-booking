@@ -2091,6 +2091,83 @@ function buildTimeRangeSelects(documentRef, {
     return { startSel, sep, endSel };
 }
 
+function dispatchAvailabilityUpdated(documentRef, windowRef, detail = {}) {
+    if (!documentRef || typeof documentRef.dispatchEvent !== 'function') return;
+    const EventCtor = (windowRef && windowRef.CustomEvent) || (typeof CustomEvent !== 'undefined' ? CustomEvent : null);
+    if (EventCtor) {
+        documentRef.dispatchEvent(new EventCtor('availability:updated', { detail }));
+    } else {
+        documentRef.dispatchEvent({ type: 'availability:updated', detail });
+    }
+}
+
+function parseIsoDateParts(isoStr) {
+    if (!isoStr || typeof isoStr !== 'string') return null;
+    const parts = isoStr.split('-').map(Number);
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+    return { year: parts[0], month: parts[1], day: parts[2] };
+}
+
+function formatIsoDate(year, month, day) {
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function getMonthDaysCount(year, month) {
+    return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+function getMondayBasedWeekday(year, month, day) {
+    return (new Date(Date.UTC(year, month, day)).getUTCDay() + 6) % 7;
+}
+
+function shiftCalendarMonth(year, month, delta) {
+    const totalMonths = year * 12 + (month - 1) + delta;
+    return {
+        year: Math.floor(totalMonths / 12),
+        month: (totalMonths % 12) + 1,
+    };
+}
+
+function formatCalendarMonthLabel(year, month) {
+    return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
+    });
+}
+
+function formatShortIsoDate(isoStr) {
+    const parts = parseIsoDateParts(isoStr);
+    if (!parts) return isoStr || '';
+    return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        timeZone: 'UTC',
+    });
+}
+
+function formatFullIsoDate(isoStr) {
+    const parts = parseIsoDateParts(isoStr);
+    if (!parts) return isoStr || '';
+    return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+    });
+}
+
+function countInclusiveDays(startIso, endIso) {
+    const s = parseIsoDateParts(startIso);
+    const e = parseIsoDateParts(endIso);
+    if (!s || !e) return 0;
+    const msPerDay = 24 * 60 * 60 * 1000;
+    const utcS = Date.UTC(s.year, s.month - 1, s.day);
+    const utcE = Date.UTC(e.year, e.month - 1, e.day);
+    return Math.round((utcE - utcS) / msPerDay) + 1;
+}
+
 function initScheduleModal(
     documentRef = typeof document !== 'undefined' ? document : null,
     windowRef = typeof window !== 'undefined' ? window : null
@@ -2257,6 +2334,7 @@ function initScheduleModal(
                 }
                 openCopyDay = null;
                 renderRows();
+                dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'regular_copy' });
                 showAppToast(
                     `Copied ${DAY_FULL_LABELS[sourceDay]} hours to ${targetDays.length} day${targetDays.length === 1 ? '' : 's'}.`,
                     'success',
@@ -2377,6 +2455,7 @@ function initScheduleModal(
                             );
                             sortDayRanges(dayKey);
                             renderRows();
+                            dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'regular_edit' });
                         } catch (err) {
                             showError('Network error. Please try again.');
                             startSel.value = range.start;
@@ -2408,6 +2487,7 @@ function initScheduleModal(
                                 openCopyDay = null;
                             }
                             renderRows();
+                            dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'regular_delete' });
                         } catch (err) {
                             showError('Network error. Please try again.');
                         } finally {
@@ -2461,6 +2541,7 @@ function initScheduleModal(
                         scheduleData[dayKey].push({ id: data.id, start: data.start, end: data.end });
                         sortDayRanges(dayKey);
                         renderRows();
+                        dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'regular_add' });
                     } catch (err) {
                         showError('Network error. Please try again.');
                     } finally {
@@ -2523,6 +2604,7 @@ function initScheduleModal(
                         if (openCopyDay === day) openCopyDay = null;
                     }
                     renderRows();
+                    dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'regular_toggle' });
                 } catch (err) {
                     showError('Network error. Please try again.');
                     toggle.checked = !toggle.checked;
@@ -2561,7 +2643,7 @@ function initScheduleModal(
 }
 
 /* --------------------------------------------------------------------------
-   8. Weekly Overrides: Add Panel & Chronological Feed (PR-R2-06)
+   8. Weekly Overrides: Interactive Mini Calendar & Chronological Feed (PR-R2-06)
    -------------------------------------------------------------------------- */
 function initOverrideScheduleModal(
     documentRef = typeof document !== 'undefined' ? document : null,
@@ -2583,12 +2665,15 @@ function initOverrideScheduleModal(
     const confirmReplaceBtn = documentRef.getElementById('overrideConfirmReplaceBtn');
     const cancelReplaceBtn = documentRef.getElementById('overrideCancelReplaceBtn');
 
-    const dateSingleRadio = documentRef.getElementById('overrideDateModeSingle');
-    const dateRangeRadio = documentRef.getElementById('overrideDateModeRange');
-    const startDateLabel = documentRef.getElementById('overrideStartDateLabel');
-    const startDateInput = documentRef.getElementById('overrideStartDateInput');
-    const endDateWrapper = documentRef.getElementById('overrideEndDateWrapper');
-    const endDateInput = documentRef.getElementById('overrideEndDateInput');
+    const prevMonthBtn = documentRef.getElementById('overrideCalPrevMonthBtn');
+    const monthLabelEl = documentRef.getElementById('overrideCalMonthLabel');
+    const nextMonthBtn = documentRef.getElementById('overrideCalNextMonthBtn');
+    const calGridEl = documentRef.getElementById('overrideCalGrid');
+    const selectionTextEl = documentRef.getElementById('overrideSelectionText');
+    const clearSelectionBtn = documentRef.getElementById('overrideClearSelectionBtn');
+    const existingHintEl = documentRef.getElementById('overrideExistingHint');
+    const existingHintTextEl = documentRef.getElementById('overrideExistingHintText');
+    const inspectRemoveBtn = documentRef.getElementById('overrideInspectRemoveBtn');
 
     const modeUnavailableRadio = documentRef.getElementById('overrideModeUnavailable');
     const modeCustomRadio = documentRef.getElementById('overrideModeCustom');
@@ -2602,6 +2687,11 @@ function initOverrideScheduleModal(
 
     let upcomingOverrides = [];
     let customIntervals = [{ start: '09:00', end: '17:00' }];
+    let todayIso = null;
+    let viewYear = null;
+    let viewMonth = null;
+    let selectedStartDate = null;
+    let selectedEndDate = null;
     let isBusy = false;
 
     const showError = (msg) => setScheduleAlert(errorEl, msg);
@@ -2618,30 +2708,14 @@ function initOverrideScheduleModal(
         conflictPrompt.classList.add('d-none');
     }
 
-    function isRangeMode() {
-        return Boolean(dateRangeRadio && dateRangeRadio.checked);
-    }
-
     function isCustomMode() {
         return Boolean(modeCustomRadio && modeCustomRadio.checked);
     }
 
-    function syncDateModeUi() {
-        const range = isRangeMode();
-        if (endDateWrapper) {
-            endDateWrapper.classList.toggle('d-none', !range);
-        }
-        if (startDateLabel) {
-            startDateLabel.textContent = range ? 'Start date' : 'Date';
-        }
-        if (range && startDateInput && endDateInput) {
-            if (startDateInput.value) {
-                endDateInput.min = startDateInput.value;
-                if (!endDateInput.value || endDateInput.value < startDateInput.value) {
-                    endDateInput.value = startDateInput.value;
-                }
-            }
-        }
+    function setAvailabilityMode(custom) {
+        if (modeUnavailableRadio) modeUnavailableRadio.checked = !custom;
+        if (modeCustomRadio) modeCustomRadio.checked = custom;
+        syncAvailabilityModeUi();
     }
 
     function syncAvailabilityModeUi() {
@@ -2660,6 +2734,207 @@ function initOverrideScheduleModal(
                 customIntervals = [{ start: '09:00', end: '17:00' }];
             }
             renderCustomIntervals();
+        }
+    }
+
+    function getOverridesByDateMap() {
+        const map = new Map();
+        upcomingOverrides.forEach((item) => {
+            if (!map.has(item.date)) map.set(item.date, []);
+            map.get(item.date).push(item);
+        });
+        return map;
+    }
+
+    function getEffectiveSelectionRange() {
+        if (!selectedStartDate) return null;
+        return {
+            start: selectedStartDate,
+            end: selectedEndDate || selectedStartDate,
+            isRange: Boolean(selectedEndDate && selectedEndDate !== selectedStartDate),
+        };
+    }
+
+    function syncSelectionSummaryAndHint() {
+        const range = getEffectiveSelectionRange();
+        if (selectionTextEl) {
+            if (!range) {
+                selectionTextEl.textContent = 'Click a date to select';
+            } else if (!range.isRange) {
+                selectionTextEl.textContent = `Selected: ${formatFullIsoDate(range.start)}`;
+            } else {
+                const daysCount = countInclusiveDays(range.start, range.end);
+                selectionTextEl.textContent = `Selected: ${formatShortIsoDate(range.start)} – ${formatShortIsoDate(range.end)} (${daysCount} days)`;
+            }
+        }
+        if (clearSelectionBtn) {
+            clearSelectionBtn.classList.toggle('d-none', !range);
+        }
+
+        if (!existingHintEl || !existingHintTextEl) return;
+        if (!range) {
+            existingHintEl.classList.add('d-none');
+            if (inspectRemoveBtn) inspectRemoveBtn.classList.add('d-none');
+            return;
+        }
+
+        const matching = upcomingOverrides.filter(
+            (item) => item.date >= range.start && item.date <= range.end
+        );
+        if (matching.length === 0) {
+            existingHintEl.classList.add('d-none');
+            if (inspectRemoveBtn) inspectRemoveBtn.classList.add('d-none');
+            return;
+        }
+
+        if (!range.isRange) {
+            const first = matching[0];
+            if (!first.is_available) {
+                existingHintTextEl.textContent = `${formatShortIsoDate(range.start)} is currently set to Unavailable all day.`;
+            } else {
+                const hoursText = matching.map((m) => `${m.start}–${m.end}`).join(', ');
+                existingHintTextEl.textContent = `${formatShortIsoDate(range.start)} has custom hours: ${hoursText}. Save to replace.`;
+            }
+            if (inspectRemoveBtn) inspectRemoveBtn.classList.remove('d-none');
+        } else {
+            existingHintTextEl.textContent = 'One or more dates in this range already have an override.';
+            if (inspectRemoveBtn) inspectRemoveBtn.classList.add('d-none');
+        }
+        existingHintEl.classList.remove('d-none');
+    }
+
+    function inspectSingleDateOverrides(isoDate) {
+        const items = upcomingOverrides.filter((item) => item.date === isoDate);
+        if (items.length === 0) return;
+        if (!items[0].is_available) {
+            setAvailabilityMode(false);
+        } else {
+            customIntervals = items
+                .filter((m) => m.start && m.end)
+                .map((m) => ({ start: m.start, end: m.end }));
+            if (customIntervals.length === 0) {
+                customIntervals = [{ start: '09:00', end: '17:00' }];
+            }
+            setAvailabilityMode(true);
+        }
+    }
+
+    function handleDaySelection(isoDate) {
+        clearError();
+        hideConflict();
+
+        if (!selectedStartDate || selectedEndDate !== null || isoDate === selectedStartDate) {
+            selectedStartDate = isoDate;
+            selectedEndDate = null;
+            inspectSingleDateOverrides(isoDate);
+        } else if (isoDate < selectedStartDate) {
+            selectedEndDate = selectedStartDate;
+            selectedStartDate = isoDate;
+        } else {
+            selectedEndDate = isoDate;
+        }
+
+        renderMiniCalendar();
+        syncSelectionSummaryAndHint();
+    }
+
+    function renderMiniCalendar() {
+        if (!calGridEl || !viewYear || !viewMonth) return;
+
+        if (monthLabelEl) {
+            monthLabelEl.textContent = formatCalendarMonthLabel(viewYear, viewMonth);
+        }
+
+        const todayParts = parseIsoDateParts(todayIso);
+        if (prevMonthBtn && todayParts) {
+            const atOrBeforeCurrent =
+                viewYear < todayParts.year
+                || (viewYear === todayParts.year && viewMonth <= todayParts.month);
+            prevMonthBtn.disabled = atOrBeforeCurrent;
+        }
+
+        calGridEl.innerHTML = '';
+        const overridesByDate = getOverridesByDateMap();
+        const leadingBlanks = getMondayBasedWeekday(viewYear, viewMonth, 1);
+        const daysInMonth = getMonthDaysCount(viewYear, viewMonth);
+        const range = getEffectiveSelectionRange();
+
+        for (let i = 0; i < leadingBlanks; i++) {
+            const spacer = documentRef.createElement('span');
+            spacer.className = 'override-cal-spacer';
+            spacer.setAttribute('aria-hidden', 'true');
+            calGridEl.appendChild(spacer);
+        }
+
+        for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+            const isoDate = formatIsoDate(viewYear, viewMonth, dayNum);
+            const isPast = Boolean(todayIso && isoDate < todayIso);
+            const isToday = Boolean(todayIso && isoDate === todayIso);
+            const dayOverrides = overridesByDate.get(isoDate) || [];
+            const hasDayOff = dayOverrides.some((o) => !o.is_available);
+            const hasCustom = dayOverrides.some((o) => o.is_available);
+
+            const btn = documentRef.createElement('button');
+            btn.type = 'button';
+            btn.className = 'override-cal-day';
+            btn.dataset.date = isoDate;
+            if (isPast) {
+                btn.disabled = true;
+                btn.classList.add('is-past');
+            }
+            if (isToday) btn.classList.add('is-today');
+
+            let isSelected = false;
+            if (range) {
+                if (!range.isRange && isoDate === range.start) {
+                    btn.classList.add('is-selected-start');
+                    isSelected = true;
+                } else if (range.isRange) {
+                    if (isoDate === range.start) {
+                        btn.classList.add('is-selected-start');
+                        isSelected = true;
+                    } else if (isoDate === range.end) {
+                        btn.classList.add('is-selected-end');
+                        isSelected = true;
+                    } else if (isoDate > range.start && isoDate < range.end) {
+                        btn.classList.add('is-in-range');
+                        isSelected = true;
+                    }
+                }
+            }
+            btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+
+            let statusDesc = '';
+            if (hasDayOff) statusDesc = ' · Unavailable all day';
+            else if (hasCustom) statusDesc = ' · Custom hours';
+            btn.setAttribute('aria-label', `${formatFullIsoDate(isoDate)}${statusDesc}`);
+
+            const numSpan = documentRef.createElement('span');
+            numSpan.className = 'override-cal-day-num';
+            numSpan.textContent = String(dayNum);
+            btn.appendChild(numSpan);
+
+            if (hasDayOff || hasCustom) {
+                const dots = documentRef.createElement('span');
+                dots.className = 'override-cal-dots';
+                dots.setAttribute('aria-hidden', 'true');
+                if (hasDayOff) {
+                    const dot = documentRef.createElement('span');
+                    dot.className = 'override-cal-dot override-dot-off';
+                    dots.appendChild(dot);
+                }
+                if (hasCustom) {
+                    const dot = documentRef.createElement('span');
+                    dot.className = 'override-cal-dot override-dot-custom';
+                    dots.appendChild(dot);
+                }
+                btn.appendChild(dots);
+            }
+
+            if (!isPast) {
+                btn.addEventListener('click', () => handleDaySelection(isoDate));
+            }
+            calGridEl.appendChild(btn);
         }
     }
 
@@ -2732,8 +3007,10 @@ function initOverrideScheduleModal(
             card.dataset.id = String(item.id);
             card.dataset.date = item.date;
 
-            const main = documentRef.createElement('div');
-            main.className = 'override-list-item-main';
+            const main = documentRef.createElement('button');
+            main.type = 'button';
+            main.className = 'override-list-item-main override-list-inspect-btn';
+            main.setAttribute('aria-label', `Inspect override for ${item.date_label || item.date}`);
 
             const dateEl = documentRef.createElement('span');
             dateEl.className = 'override-item-date';
@@ -2750,6 +3027,20 @@ function initOverrideScheduleModal(
 
             main.appendChild(dateEl);
             main.appendChild(badge);
+            main.addEventListener('click', () => {
+                const parts = parseIsoDateParts(item.date);
+                if (parts) {
+                    viewYear = parts.year;
+                    viewMonth = parts.month;
+                }
+                selectedStartDate = item.date;
+                selectedEndDate = null;
+                clearError();
+                hideConflict();
+                inspectSingleDateOverrides(item.date);
+                renderMiniCalendar();
+                syncSelectionSummaryAndHint();
+            });
 
             const delBtn = documentRef.createElement('button');
             delBtn.type = 'button';
@@ -2773,6 +3064,9 @@ function initOverrideScheduleModal(
                     }
                     upcomingOverrides = upcomingOverrides.filter((o) => o.id !== item.id);
                     renderUpcomingOverrides();
+                    renderMiniCalendar();
+                    syncSelectionSummaryAndHint();
+                    dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'override_delete' });
                     showAppToast('Override removed.', 'success', documentRef, windowRef);
                 } catch (err) {
                     showError('Network error. Please try again.');
@@ -2799,15 +3093,21 @@ function initOverrideScheduleModal(
             const data = await res.json();
             upcomingOverrides = Array.isArray(data.upcoming_overrides) ? data.upcoming_overrides : [];
 
-            if (data.today && startDateInput) {
-                startDateInput.min = data.today;
-                if (!startDateInput.value) {
-                    startDateInput.value = data.today;
+            if (data.today) {
+                todayIso = data.today;
+                const parts = parseIsoDateParts(todayIso);
+                if (parts && (!viewYear || !viewMonth)) {
+                    viewYear = parts.year;
+                    viewMonth = parts.month;
                 }
-                if (endDateInput) {
-                    endDateInput.min = startDateInput.value || data.today;
-                }
+            } else if (!viewYear || !viewMonth) {
+                const now = new Date();
+                viewYear = now.getFullYear();
+                viewMonth = now.getMonth() + 1;
             }
+
+            renderMiniCalendar();
+            syncSelectionSummaryAndHint();
             renderUpcomingOverrides();
         } catch (err) {
             renderScheduleStatusText(
@@ -2824,23 +3124,10 @@ function initOverrideScheduleModal(
         clearError();
         hideConflict();
 
-        const startDate = startDateInput ? String(startDateInput.value || '').trim() : '';
-        const rangeMode = isRangeMode();
-        const endDate = rangeMode && endDateInput ? String(endDateInput.value || '').trim() : '';
-
-        if (!startDate) {
-            showError('Please choose a date.');
+        const range = getEffectiveSelectionRange();
+        if (!range) {
+            showError('Please select a date or date range on the calendar.');
             return;
-        }
-        if (rangeMode) {
-            if (!endDate) {
-                showError('Please choose an end date.');
-                return;
-            }
-            if (endDate < startDate) {
-                showError('End date must be on or after start date.');
-                return;
-            }
         }
 
         const custom = isCustomMode();
@@ -2866,11 +3153,11 @@ function initOverrideScheduleModal(
 
         try {
             const params = new URLSearchParams();
-            if (rangeMode) {
-                params.set('start_date', startDate);
-                params.set('end_date', endDate);
+            if (range.isRange) {
+                params.set('start_date', range.start);
+                params.set('end_date', range.end);
             } else {
-                params.set('date', startDate);
+                params.set('date', range.start);
             }
             params.set('is_available', custom ? 'true' : 'false');
             if (replaceExisting) {
@@ -2911,8 +3198,11 @@ function initOverrideScheduleModal(
             }
 
             customIntervals = [{ start: '09:00', end: '17:00' }];
+            selectedStartDate = null;
+            selectedEndDate = null;
             if (custom) renderCustomIntervals();
             await loadOverrides();
+            dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'override_save' });
             showAppToast(
                 custom ? 'Custom hours override saved.' : 'Unavailable override saved.',
                 'success',
@@ -2928,10 +3218,68 @@ function initOverrideScheduleModal(
         }
     }
 
-    if (dateSingleRadio) dateSingleRadio.addEventListener('change', () => { clearError(); hideConflict(); syncDateModeUi(); });
-    if (dateRangeRadio) dateRangeRadio.addEventListener('change', () => { clearError(); hideConflict(); syncDateModeUi(); });
-    if (startDateInput) startDateInput.addEventListener('change', () => { clearError(); hideConflict(); syncDateModeUi(); });
-    if (endDateInput) endDateInput.addEventListener('change', () => { clearError(); hideConflict(); });
+    if (prevMonthBtn) {
+        prevMonthBtn.addEventListener('click', () => {
+            if (!viewYear || !viewMonth) return;
+            const shifted = shiftCalendarMonth(viewYear, viewMonth, -1);
+            viewYear = shifted.year;
+            viewMonth = shifted.month;
+            renderMiniCalendar();
+        });
+    }
+
+    if (nextMonthBtn) {
+        nextMonthBtn.addEventListener('click', () => {
+            if (!viewYear || !viewMonth) return;
+            const shifted = shiftCalendarMonth(viewYear, viewMonth, 1);
+            viewYear = shifted.year;
+            viewMonth = shifted.month;
+            renderMiniCalendar();
+        });
+    }
+
+    if (clearSelectionBtn) {
+        clearSelectionBtn.addEventListener('click', () => {
+            selectedStartDate = null;
+            selectedEndDate = null;
+            clearError();
+            hideConflict();
+            renderMiniCalendar();
+            syncSelectionSummaryAndHint();
+        });
+    }
+
+    if (inspectRemoveBtn) {
+        inspectRemoveBtn.addEventListener('click', async () => {
+            const range = getEffectiveSelectionRange();
+            if (!range || range.isRange || isBusy) return;
+            const items = upcomingOverrides.filter((o) => o.date === range.start);
+            if (items.length === 0) return;
+
+            isBusy = true;
+            inspectRemoveBtn.disabled = true;
+            clearError();
+            hideConflict();
+            try {
+                for (const item of items) {
+                    const delUrl = deleteUrlTemplate.replace('/0/', `/${item.id}/`);
+                    const res = await csrfFetch(delUrl, { method: 'POST' });
+                    if (!res.ok) throw new Error('Failed to remove override.');
+                }
+                upcomingOverrides = upcomingOverrides.filter((o) => o.date !== range.start);
+                renderUpcomingOverrides();
+                renderMiniCalendar();
+                syncSelectionSummaryAndHint();
+                dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'override_delete' });
+                showAppToast('Override removed.', 'success', documentRef, windowRef);
+            } catch (err) {
+                showError('Could not remove override. Please try again.');
+            } finally {
+                isBusy = false;
+                inspectRemoveBtn.disabled = false;
+            }
+        });
+    }
 
     if (modeUnavailableRadio) modeUnavailableRadio.addEventListener('change', () => { clearError(); hideConflict(); syncAvailabilityModeUi(); });
     if (modeCustomRadio) modeCustomRadio.addEventListener('change', () => { clearError(); hideConflict(); syncAvailabilityModeUi(); });
@@ -2954,13 +3302,15 @@ function initOverrideScheduleModal(
     if (cancelReplaceBtn) cancelReplaceBtn.addEventListener('click', () => hideConflict());
 
     modalEl.addEventListener('show.bs.modal', () => {
-        syncDateModeUi();
+        selectedStartDate = null;
+        selectedEndDate = null;
+        viewYear = null;
+        viewMonth = null;
         syncAvailabilityModeUi();
         loadOverrides();
     });
     if (overrideTabBtn) {
         overrideTabBtn.addEventListener('shown.bs.tab', () => {
-            syncDateModeUi();
             syncAvailabilityModeUi();
             loadOverrides();
         });

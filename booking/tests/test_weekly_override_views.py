@@ -547,7 +547,9 @@ class RegularScheduleViewTests(RoleTestCase):
             'id="scheduleModal"',
             'id="regularScheduleRows"',
             'id="regularScheduleError"',
-            'id="overrideStartDateInput"',
+            'id="overrideMiniCalendar"',
+            'id="overrideCalGrid"',
+            'id="overrideSelectionSummary"',
             'id="overrideModeUnavailable"',
             'id="overrideModeCustom"',
             'id="upcomingOverridesList"',
@@ -567,5 +569,6 @@ class RegularScheduleViewTests(RoleTestCase):
         )
         self.assertIn(".schedule-glass-row", css)
         self.assertIn(".override-layout", css)
+        self.assertIn(".override-mini-calendar", css)
         self.assertNotIn("#4ed2b7", css.lower())
         self.assertNotIn("#818cf8", css.lower())
