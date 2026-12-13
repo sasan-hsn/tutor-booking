@@ -33,9 +33,6 @@
             {% if booking.lesson_type != 'regular' %}
             <span class="badge-lesson-type">{{ booking.get_lesson_type_display }}</span>
             {% endif %}
-            {% if booking.student_package %}
-            <span class="badge-package-credit">Package</span>
-            {% endif %}
             {% if booking.completion_note %}
             <span class="badge-lesson-note" title="Has lesson note"><i class="bi bi-journal-text me-1" aria-hidden="true"></i>Lesson Note</span>
             {% endif %}
@@ -51,9 +48,6 @@
             {% if booking.lesson_type != 'regular' %}
             <span class="badge-lesson-type">{{ booking.get_lesson_type_display }}</span>
             {% endif %}
-            {% if booking.student_package %}
-            <span class="badge-package-credit">Package</span>
-            {% endif %}
             {% if booking.completion_note %}
             <span class="badge-lesson-note" title="Has lesson note"><i class="bi bi-journal-text me-1" aria-hidden="true"></i>Lesson Note</span>
             {% endif %}
@@ -67,10 +61,11 @@
             <span class="badge-rating-chip" aria-label="Rated {{ booking.review.rating }} out of 5">
                 <i class="bi bi-star-fill" aria-hidden="true"></i> {{ booking.review.rating }}
             </span>
-            {% else %}
-            <span class="badge-leave-review"><i class="bi bi-star me-1" aria-hidden="true"></i>Leave Review</span>
             {% endif %}
         </div>
+        {% if not booking.is_awaiting_resolution and booking.status != 'disputing' and booking.status != 'resolved' and not booking.review %}
+        <span class="badge-leave-review"><i class="bi bi-star" aria-hidden="true"></i> Leave review</span>
+        {% endif %}
         {% endif %}
     </div>
     <div class="lesson-card-avatar">

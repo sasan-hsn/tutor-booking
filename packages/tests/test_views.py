@@ -455,7 +455,8 @@ class PackageBookingSelectorWalletAttributionAndRosterTests(RoleTestCase):
         booking.save(update_fields=["status"])
         teacher_dash = self.teacher_client.get(reverse("booking:teacher_dashboard"))
         self.assertEqual(teacher_dash.status_code, 200)
-        self.assertContains(teacher_dash, "badge-package-credit")
+        self.assertContains(teacher_dash, f'id="booking-{booking.id}"')
+        self.assertNotContains(teacher_dash, "badge-package-credit")
         self.assertNotContains(
             teacher_dash,
             f"{pkg.title} · 50 min · $19.00 value",

@@ -53,9 +53,6 @@
             {% elif booking.lesson_type != 'regular' %}
             <span class="badge-lesson-type">{{ booking.get_lesson_type_display }}</span>
             {% endif %}
-            {% if booking.student_package %}
-            <span class="badge-package-credit">Package</span>
-            {% endif %}
         </div>
         {% if booking.is_joinable %}
             {% if booking.meeting_link %}

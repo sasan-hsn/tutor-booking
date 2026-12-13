@@ -60,7 +60,9 @@ class StudentDashboardRedesignTests(RoleTestCase):
         self.assertNotIn('class="lessons-actions"', html)
         self.assertNotIn('class="pending-requests-section"', html)
         self.assertNotIn("Past Lessons", html)
-        self.assertIn("+ Book a Lesson", html)
+        self.assertIn("btn-minimal btn-book-lesson-header", html)
+        self.assertIn("bi-calendar-plus", html)
+        self.assertIn("Book a Lesson", html)
         self.assertIn("Book Your First Lesson", html)
         self.assertIn(reverse("portfolio:visual_guide"), html)
 
@@ -199,12 +201,12 @@ class UnifiedLessonCardsTests(RoleTestCase):
                 self.assertIn(
                     '<span class="badge-lesson-type">Trial Lesson</span>', html
                 )
-                self.assertIn('<span class="badge-package-credit">Package</span>', html)
+                self.assertNotIn("badge-package-credit", html)
                 self.assertIn("lesson-card-time-sep", html)
                 self.assertIn('<span class="badge-duration">50 min</span>', html)
                 self.assertIn('<span class="badge-duration">25 min</span>', html)
 
-    def test_live_package_lesson_preserves_package_badge_alongside_live_now(self):
+    def test_live_package_lesson_shows_live_now_without_package_card_badge(self):
         now = timezone.now()
         self._create_booking(
             start_at=now - timedelta(minutes=10),
@@ -218,7 +220,7 @@ class UnifiedLessonCardsTests(RoleTestCase):
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode("utf-8")
         self.assertIn("Live Now", html)
-        self.assertIn('<span class="badge-package-credit">Package</span>', html)
+        self.assertNotIn("badge-package-credit", html)
 
     def test_past_cards_surface_note_indicator_and_hide_regular_pill_in_ssr_and_ajax(
         self,
@@ -264,9 +266,11 @@ class UnifiedLessonCardsTests(RoleTestCase):
                 )
                 self.assertIn("badge-lesson-note", html)
                 self.assertIn("Lesson Note", html)
+                self.assertNotIn("badge-package-credit", html)
                 self.assertIn("lesson-card-time-sep", html)
                 if client is self.student_client:
                     self.assertIn("badge-leave-review", html)
+                    self.assertIn("Leave review", html)
                     self.assertIn("bi-star", html)
 
     def test_past_cards_render_compact_rating_chip_instead_of_standalone_star_row(self):

@@ -612,6 +612,10 @@ select.form-select::-ms-expand {
     border-color: var(--primary-blue);
 }
 
+.btn-book-lesson-header i {
+    color: var(--brand-primary);
+}
+
 .btn-icon {
     background: transparent;
     border: none;
@@ -1598,6 +1602,7 @@ select.form-select::-ms-expand {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
+    align-self: stretch;
     gap: 0.3rem;
     flex-grow: 1;
     min-width: 0;
@@ -1832,18 +1837,21 @@ select.form-select::-ms-expand {
 .badge-leave-review {
     display: inline-flex;
     align-items: center;
-    padding: 0.2rem 0.65rem;
-    border-radius: var(--radius-full);
+    gap: 0.25rem;
+    padding: 0;
+    border: none;
+    border-radius: 0;
     background-color: transparent;
-    color: var(--brand-accent);
-    border: 1px solid var(--brand-accent);
-    font-size: 0.72rem;
+    color: var(--text-muted);
+    font-size: 0.78rem;
     font-weight: 600;
-    transition: background-color 0.15s ease, color 0.15s ease;
+    margin-top: auto;
+    transition: color 0.15s ease;
 }
 
 .lesson-card-past:hover .badge-leave-review {
-    background-color: var(--brand-accent-soft);
+    background-color: transparent;
+    color: var(--brand-accent);
 }
 
 .badge-lesson-note {
