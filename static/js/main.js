@@ -153,6 +153,8 @@ function initLessonCardsScroll() {
                 rightArrow.disabled = isRightHidden;
                 rightArrow.classList.toggle('is-hidden', isRightHidden);
             }
+            wrapper.classList.toggle('has-scroll-right', !isRightHidden);
+            wrapper.classList.toggle('has-scroll-left', !isLeftHidden);
         }
 
         function checkPrefetch(offset = 0) {

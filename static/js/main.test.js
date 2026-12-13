@@ -960,14 +960,16 @@ describe('PR-R2-03 Dashboard Scroll Arrows, Join Window Badges & Modal UX', () =
         // Fits without scrolling and hasNext=false -> both arrows completely hidden
         assert.strictEqual(leftArrow.classList.contains('is-hidden'), true);
         assert.strictEqual(rightArrow.classList.contains('is-hidden'), true);
+        assert.strictEqual(wrapper.classList.contains('has-scroll-right'), false);
         assert.strictEqual(leftArrow.disabled, true);
         assert.strictEqual(rightArrow.disabled, true);
 
-        // Overflowing at scrollLeft = 0 -> leftArrow hidden, rightArrow visible
+        // Overflowing at scrollLeft = 0 -> leftArrow hidden, rightArrow visible + overflow cue
         scrollEl.scrollWidth = 1000;
         scrollEl.dispatchEvent({ type: 'scroll' });
         assert.strictEqual(leftArrow.classList.contains('is-hidden'), true);
         assert.strictEqual(rightArrow.classList.contains('is-hidden'), false);
+        assert.strictEqual(wrapper.classList.contains('has-scroll-right'), true);
         assert.strictEqual(leftArrow.disabled, true);
         assert.strictEqual(rightArrow.disabled, false);
 
@@ -980,12 +982,15 @@ describe('PR-R2-03 Dashboard Scroll Arrows, Join Window Badges & Modal UX', () =
         scrollEl.dispatchEvent({ type: 'scroll' });
         assert.strictEqual(leftArrow.classList.contains('is-hidden'), false);
         assert.strictEqual(rightArrow.classList.contains('is-hidden'), false);
+        assert.strictEqual(wrapper.classList.contains('has-scroll-left'), true);
+        assert.strictEqual(wrapper.classList.contains('has-scroll-right'), true);
 
         // Scrolled to end -> leftArrow visible, rightArrow hidden
         scrollEl.scrollLeft = 400;
         scrollEl.dispatchEvent({ type: 'scroll' });
         assert.strictEqual(leftArrow.classList.contains('is-hidden'), false);
         assert.strictEqual(rightArrow.classList.contains('is-hidden'), true);
+        assert.strictEqual(wrapper.classList.contains('has-scroll-right'), false);
     });
 
     test('updateLessonJoinWindows never re-injects Regular Lesson badge and preserves Package badge', () => {
