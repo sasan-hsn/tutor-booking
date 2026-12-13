@@ -1,6 +1,6 @@
 {% extends "dashboard_base.html" %}
 
-{% block title %}Verify Email to Message Teacher – {{ site_name }}{% endblock %}
+{% block title %}Verify Email to Message Teacher{% if default_teacher %} – English with {{ default_teacher.display_name }}{% endif %}{% endblock %}
 
 {% block page_content %}
 <div class="container py-5">

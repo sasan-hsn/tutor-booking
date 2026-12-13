@@ -2,6 +2,7 @@
 {% load static %}
 {% load humanize %}
 {% load avatar_tags %}
+{% load chat_tags %}
 
 {% block content %}
 <div class="dashboard-wrapper">
@@ -121,16 +122,33 @@
 
             <div class="d-flex align-items-center gap-1 gap-sm-2 gap-md-3 dashboard-topbar-actions">
                 {% include "partials/_navbar_wallet_badge.html" %}
-                <!-- Chat messages link -->
-                <a href="{% url 'chat:inbox' %}" class="btn btn-link text-dark position-relative p-2 text-decoration-none chat-inbox-btn"
-                    id="chatInboxBtn" aria-label="Messages">
-                    <i class="bi bi-chat-dots fs-5"></i>
-                    <span id="chatBadge"
-                        class="topbar-icon-badge badge rounded-pill bg-danger {% if unread_chat_count == 0 %}d-none{% endif %}">
-                        <span id="chatBadgeCount">{{ unread_chat_count }}</span>
-                        <span class="visually-hidden">unread messages</span>
-                    </span>
-                </a>
+                <!-- Quick Messages dropdown -->
+                <div class="dropdown" id="chatPopoverContainer">
+                    <button class="btn btn-link text-dark position-relative p-2 chat-inbox-btn" type="button"
+                        id="chatInboxBtn" data-bs-toggle="dropdown" aria-expanded="false"
+                        aria-label="Messages" data-popover-url="{% url 'chat:recent_popover' %}">
+                        <i class="bi bi-chat-dots fs-5"></i>
+                        <span id="chatBadge"
+                            class="topbar-icon-badge badge rounded-pill bg-danger {% if unread_chat_count == 0 %}d-none{% endif %}">
+                            <span id="chatBadgeCount">{{ unread_chat_count }}</span>
+                            <span class="visually-hidden">unread messages</span>
+                        </span>
+                    </button>
+                    <div class="dropdown-menu dropdown-menu-end chat-popover-dropdown shadow p-0"
+                        aria-labelledby="chatInboxBtn" id="chatPopoverMenu">
+                        <div class="p-3 border-bottom d-flex align-items-center justify-content-between bg-light rounded-top">
+                            <h6 class="mb-0 fw-semibold">Messages</h6>
+                        </div>
+                        <div class="chat-popover-body" id="chatPopoverBody">
+                            <div class="p-4 text-center text-muted small">Loading messages...</div>
+                        </div>
+                        <div class="p-2 border-top bg-light rounded-bottom text-center">
+                            <a href="{% url 'chat:inbox' %}" class="btn btn-sm btn-link text-decoration-none fw-semibold w-100" id="chatPopoverFooterLink">
+                                {% if user.teacher_profile %}Open Messages &rarr;{% else %}Open full chat &rarr;{% endif %}
+                            </a>
+                        </div>
+                    </div>
+                </div>
 
                 <!-- Notifications dropdown -->
                 <div class="dropdown" id="notificationDropdownContainer">
@@ -153,7 +171,7 @@
                                     {{ unread_notifications_count }} unread
                                 </span>
                             </div>
-                            <button type="button" class="btn btn-sm btn-link text-decoration-none p-0 text-primary fw-medium" id="markAllReadBtn"
+                            <button type="button" class="btn btn-sm btn-link text-decoration-none p-0 text-primary fw-medium {% if unread_notifications_count == 0 %}d-none{% endif %}" id="markAllReadBtn"
                                 {% if unread_notifications_count == 0 %}disabled{% endif %}>
                                 Mark all as read
                             </button>
@@ -174,8 +192,8 @@
                                 <div class="flex-grow-1 min-w-0">
                                     <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
                                         <span class="fw-semibold text-truncate small text-dark">{{ notif.title }}</span>
-                                        <small class="text-muted text-nowrap notification-time" style="font-size: 0.75rem;">
-                                            {{ notif.created_at|naturaltime }}
+                                        <small class="text-muted text-nowrap notification-time flex-shrink-0" style="font-size: 0.75rem;">
+                                            {{ notif.created_at|compact_time:user }}
                                         </small>
                                     </div>
                                     <p class="mb-0 text-muted small text-break">{{ notif.message }}</p>
@@ -235,7 +253,7 @@
         {% endif %}
 
         <!-- Page content -->
-        <main class="dashboard-content">
+        <main class="dashboard-content{% block dashboard_content_class %}{% endblock %}">
             {% block page_content %}
             {% endblock %}
         </main>

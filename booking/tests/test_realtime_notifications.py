@@ -97,6 +97,15 @@ class BookingRealtimeNotificationIntegrationTests(TransactionTestCase):
                 end_time=timezone.datetime.strptime("22:00", "%H:%M").time(),
             )
 
+    @staticmethod
+    def _expected_when(dt, tz_name):
+        local_dt = timezone.localtime(dt, ZoneInfo(tz_name))
+        hour_12 = local_dt.strftime("%I").lstrip("0") or "12"
+        return (
+            f"{local_dt.strftime('%a, %b')} {local_dt.day} at "
+            f"{hour_12}:{local_dt.strftime('%M')} {local_dt.strftime('%p')}"
+        )
+
     async def test_book_slot_emits_booking_requested_notification_to_teacher(self):
         # Teacher connects to their authenticated WebSocket channel
         teacher_ws = await get_authenticated_communicator(
@@ -137,9 +146,11 @@ class BookingRealtimeNotificationIntegrationTests(TransactionTestCase):
         self.assertEqual(frame["event_type"], Notification.EventType.BOOKING_REQUESTED)
         self.assertEqual(frame["level"], Notification.Level.INFO)
         self.assertEqual(frame["title"], "New Lesson Request")
-        self.assertEqual(
-            frame["message"], "John Doe requested a 25-minute Trial Lesson."
+        expected_when = self._expected_when(slot_dt, self.teacher_user.timezone)
+        expected_msg = (
+            f"John Doe requested a 25-minute Trial Lesson for {expected_when}."
         )
+        self.assertEqual(frame["message"], expected_msg)
         self.assertEqual(frame["action_url"], reverse("booking:teacher_dashboard"))
         self.assertEqual(frame["unread_count"], 1)
 
@@ -150,9 +161,7 @@ class BookingRealtimeNotificationIntegrationTests(TransactionTestCase):
             self.assertEqual(notif.recipient, self.teacher_user)
             self.assertEqual(notif.actor, self.student_user)
             self.assertEqual(notif.event_type, Notification.EventType.BOOKING_REQUESTED)
-            self.assertEqual(
-                notif.message, "John Doe requested a 25-minute Trial Lesson."
-            )
+            self.assertEqual(notif.message, expected_msg)
             self.assertEqual(notif.metadata["lesson_duration"], 25)
             self.assertEqual(notif.metadata["participant_name"], "John Doe")
             self.assertEqual(notif.metadata["start_time"], slot_dt.isoformat())
@@ -198,16 +207,16 @@ class BookingRealtimeNotificationIntegrationTests(TransactionTestCase):
         frame = await receive_expected_frame(teacher_ws, "notification_message")
         self.assertEqual(frame["type"], "notification_message")
         self.assertEqual(frame["event_type"], Notification.EventType.BOOKING_REQUESTED)
-        self.assertEqual(
-            frame["message"], "John Doe requested a 50-minute Regular Lesson."
+        expected_when = self._expected_when(slot_dt, self.teacher_user.timezone)
+        expected_msg = (
+            f"John Doe requested a 50-minute Regular Lesson for {expected_when}."
         )
+        self.assertEqual(frame["message"], expected_msg)
 
         @database_sync_to_async
         def verify_db():
             notif = Notification.objects.get(id=frame["id"])
-            self.assertEqual(
-                notif.message, "John Doe requested a 50-minute Regular Lesson."
-            )
+            self.assertEqual(notif.message, expected_msg)
             self.assertEqual(notif.metadata["lesson_type"], "regular")
 
         await verify_db()
@@ -250,8 +259,10 @@ class BookingRealtimeNotificationIntegrationTests(TransactionTestCase):
         self.assertEqual(frame["event_type"], Notification.EventType.BOOKING_CONFIRMED)
         self.assertEqual(frame["level"], Notification.Level.SUCCESS)
         self.assertEqual(frame["title"], "Lesson Confirmed")
+        expected_when = self._expected_when(target_dt, self.student_user.timezone)
         self.assertEqual(
-            frame["message"], "Your Regular Lesson with Mary Smith has been confirmed."
+            frame["message"],
+            f"Your Regular Lesson with Mary Smith on {expected_when} has been confirmed.",
         )
         self.assertEqual(frame["action_url"], reverse("booking:student_dashboard"))
         self.assertEqual(frame["unread_count"], 1)
@@ -305,9 +316,10 @@ class BookingRealtimeNotificationIntegrationTests(TransactionTestCase):
         self.assertEqual(frame["event_type"], Notification.EventType.BOOKING_DECLINED)
         self.assertEqual(frame["level"], Notification.Level.WARNING)
         self.assertEqual(frame["title"], "Lesson Request Declined")
+        expected_when = self._expected_when(target_dt, self.student_user.timezone)
         self.assertEqual(
             frame["message"],
-            "Mary Smith was unable to accept your Regular Lesson request.",
+            f"Mary Smith was unable to accept your Regular Lesson request for {expected_when}.",
         )
         self.assertEqual(frame["action_url"], reverse("booking:student_dashboard"))
 
@@ -359,9 +371,10 @@ class BookingRealtimeNotificationIntegrationTests(TransactionTestCase):
         )
         self.assertEqual(frame["level"], Notification.Level.WARNING)
         self.assertEqual(frame["title"], "Cancellation Requested")
+        expected_when = self._expected_when(target_dt, self.teacher_user.timezone)
         self.assertEqual(
             frame["message"],
-            "John Doe requested to cancel their upcoming Regular Lesson.",
+            f"John Doe requested to cancel their Regular Lesson on {expected_when}.",
         )
         self.assertEqual(frame["action_url"], reverse("booking:teacher_dashboard"))
 
@@ -411,8 +424,10 @@ class BookingRealtimeNotificationIntegrationTests(TransactionTestCase):
         self.assertEqual(frame["event_type"], Notification.EventType.BOOKING_CANCELLED)
         self.assertEqual(frame["level"], Notification.Level.WARNING)
         self.assertEqual(frame["title"], "Lesson Cancelled")
+        expected_when = self._expected_when(target_dt, self.student_user.timezone)
         self.assertEqual(
-            frame["message"], "Your Regular Lesson with Mary Smith has been cancelled."
+            frame["message"],
+            f"Your Regular Lesson with Mary Smith on {expected_when} has been cancelled.",
         )
         self.assertEqual(frame["action_url"], reverse("booking:student_dashboard"))
 
@@ -465,8 +480,10 @@ class BookingRealtimeNotificationIntegrationTests(TransactionTestCase):
         self.assertEqual(frame["type"], "notification_message")
         self.assertEqual(frame["event_type"], Notification.EventType.BOOKING_CANCELLED)
         self.assertEqual(frame["title"], "Lesson Cancelled")
+        expected_when = self._expected_when(target_dt, self.student_user.timezone)
         self.assertEqual(
-            frame["message"], "Your Regular Lesson with Mary Smith has been cancelled."
+            frame["message"],
+            f"Your Regular Lesson with Mary Smith on {expected_when} has been cancelled.",
         )
 
         await student_ws.disconnect()
@@ -511,9 +528,10 @@ class BookingRealtimeNotificationIntegrationTests(TransactionTestCase):
         )
         self.assertEqual(student_frame["level"], Notification.Level.WARNING)
         self.assertEqual(student_frame["title"], "Lesson Request Expired")
+        student_when = self._expected_when(past_dt, self.student_user.timezone)
         self.assertEqual(
             student_frame["message"],
-            "Your Regular Lesson request with Mary Smith has expired.",
+            f"Your Regular Lesson request with Mary Smith for {student_when} has expired.",
         )
         self.assertEqual(
             student_frame["action_url"], reverse("booking:student_dashboard")
@@ -527,9 +545,10 @@ class BookingRealtimeNotificationIntegrationTests(TransactionTestCase):
         )
         self.assertEqual(teacher_frame["level"], Notification.Level.WARNING)
         self.assertEqual(teacher_frame["title"], "Lesson Request Expired")
+        teacher_when = self._expected_when(past_dt, self.teacher_user.timezone)
         self.assertEqual(
             teacher_frame["message"],
-            "The Regular Lesson request from John Doe has expired.",
+            f"The Regular Lesson request from John Doe for {teacher_when} has expired.",
         )
         self.assertEqual(
             teacher_frame["action_url"], reverse("booking:teacher_dashboard")

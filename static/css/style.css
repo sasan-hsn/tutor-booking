@@ -57,6 +57,9 @@
     --z-modal: 1055;
     --z-modal-popover: 1060;
     --z-toast: 1090;
+
+    /* Layout Metrics */
+    --topbar-height: 58px;
 }
 
 /* Tier 1 — Theme-Scoped Semantic Tokens (Default: Sage, Ready for TeacherProfile.theme_slug) */
@@ -312,6 +315,16 @@ h1, h2, h3, h4, h5, h6,
     transform: translateY(-2px);
     box-shadow: 0 4px 12px rgba(var(--brand-accent-rgb), 0.24);
     background-color: var(--brand-accent-hover);
+}
+
+.btn-accent.btn-sm,
+.chat-lesson-drawer .btn-join-lesson {
+    font-size: 0.8rem;
+    padding: 0.28rem 0.85rem;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
 }
 
 .btn-accent:disabled,
@@ -1167,6 +1180,17 @@ select.form-select::-ms-expand {
     min-height: 100vh;
 }
 
+.dashboard-wrapper:has(.dashboard-content--flush) {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+}
+
+.dashboard-wrapper:has(.dashboard-content--flush) .dashboard-main {
+    min-height: 0;
+    height: 100%;
+}
+
 .dashboard-sidebar {
     width: 260px;
     background-color: var(--bg-card);
@@ -1312,6 +1336,7 @@ select.form-select::-ms-expand {
 }
 
 /* Notification Bell, Dropdown & Real-Time Alerts */
+.chat-inbox-btn,
 .notification-bell-btn {
     color: var(--text-main);
     border: none;
@@ -1322,10 +1347,78 @@ select.form-select::-ms-expand {
     transition: background-color 0.2s ease, color 0.2s ease;
 }
 
+.chat-inbox-btn:hover,
+.chat-inbox-btn:focus,
 .notification-bell-btn:hover,
 .notification-bell-btn:focus {
     background-color: var(--primary-blue-light);
     color: var(--primary-blue);
+}
+
+.chat-popover-dropdown {
+    width: 360px;
+    max-width: 92vw;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-soft);
+    overflow-x: hidden;
+}
+
+.chat-popover-body {
+    max-height: 360px;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.chat-popover-thread {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+    color: inherit;
+    text-decoration: none;
+    transition: background-color 0.15s ease;
+}
+
+.chat-popover-thread:hover,
+.chat-popover-thread:focus {
+    background-color: var(--bg-subtle);
+    color: inherit;
+}
+
+.chat-popover-msg {
+    padding: 0.65rem 1rem;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+.chat-popover-msg:last-child,
+.chat-popover-thread:last-child {
+    border-bottom: 0;
+}
+
+.chat-popover-avatar-img,
+.chat-popover-avatar-fallback {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.chat-popover-avatar-img {
+    object-fit: cover;
+}
+
+.chat-popover-avatar-fallback {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    font-weight: 600;
+    font-size: 0.875rem;
+}
+
+.min-w-0 {
+    min-width: 0 !important;
 }
 
 .notification-dropdown {
@@ -1333,11 +1426,13 @@ select.form-select::-ms-expand {
     max-width: 92vw;
     border-radius: var(--radius-md);
     border: 1px solid var(--border-soft);
+    overflow-x: hidden;
 }
 
 .notification-list {
     max-height: 400px;
     overflow-y: auto;
+    overflow-x: hidden;
 }
 
 .notification-item {
@@ -1404,6 +1499,15 @@ select.form-select::-ms-expand {
     min-width: 0;
 }
 
+.dashboard-content--flush {
+    padding: 0 !important;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
 .dashboard-content h1,
 .dashboard-content .page-title {
     font-size: clamp(1.5rem, 2.2vw, 1.85rem);
@@ -1424,6 +1528,10 @@ select.form-select::-ms-expand {
 @media (min-width: 768px) {
     .dashboard-content {
         padding: 1.25rem 1.5rem;
+    }
+
+    .dashboard-content--flush {
+        padding: 0 !important;
     }
 }
 
@@ -5927,13 +6035,30 @@ details.finance-history-disclosure > summary {
 /* --------------------------------------------------------------------------
    12. Components: Chat & Split-View Inbox
    -------------------------------------------------------------------------- */
+.chat-split-container {
+    padding: 0;
+    flex: 1 1 0;
+    height: calc(100vh - var(--topbar-height));
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.dashboard-content--flush .chat-split-container,
+.dashboard-content--flush .chat-split-layout,
+.dashboard-content--flush .chat-container {
+    height: 100%;
+}
+
 .chat-split-layout {
     display: flex;
-    height: calc(100vh - 120px);
-    max-height: 850px;
+    height: calc(100vh - var(--topbar-height));
+    max-height: none;
+    flex: 1 1 auto;
+    min-height: 0;
     background: var(--bg-card);
-    border-radius: var(--radius-md);
-    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 0;
+    border: 0;
     overflow: hidden;
 }
 
@@ -6061,12 +6186,18 @@ details.finance-history-disclosure > summary {
 .chat-container {
     display: flex;
     flex-direction: column;
-    height: calc(100vh - 120px);
-    max-height: 850px;
+    height: calc(100vh - var(--topbar-height));
+    max-height: none;
+    flex: 1 1 auto;
+    min-height: 0;
     background: var(--bg-card);
-    border-radius: var(--radius-md);
-    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 0;
+    border: 0;
     overflow: hidden;
+}
+
+.chat-split-main .chat-container {
+    height: 100%;
 }
 
 .chat-header {
@@ -6160,31 +6291,73 @@ details.finance-history-disclosure > summary {
 }
 
 .chat-lesson-drawer {
-    padding: 0.75rem 1.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    padding: 0.5rem 1.25rem;
     background: var(--bg-subtle);
     border-bottom: 1px solid var(--border-default);
-    font-size: 0.9rem;
+    font-size: 0.875rem;
 }
 
-.chat-system-event-pill {
-    align-self: center;
-    max-width: 92%;
-    margin: 0.35rem auto;
-    padding: 0.35rem 0.85rem;
-    background: var(--bg-subtle);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-full);
-    font-size: 0.825rem;
+.chat-lesson-summary-btn {
+    background: transparent;
+    border: 0;
+    padding: 0.15rem 0;
+    margin: 0;
+    text-align: left;
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.5rem;
+    flex: 1 1 auto;
+    min-width: 0;
+    cursor: pointer;
+    color: inherit;
+    border-radius: var(--radius-xs);
+    transition: opacity 0.15s ease;
+}
+
+.chat-lesson-summary-btn:hover {
+    opacity: 0.85;
+}
+
+.chat-lesson-summary-btn:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
+}
+
+.chat-system-divider {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    margin: 0.5rem 0;
+    font-size: 0.8rem;
     color: var(--text-muted);
+    text-align: center;
+}
+
+.chat-system-divider::before,
+.chat-system-divider::after {
+    content: "";
+    flex: 1 1 0;
+    height: 1px;
+    background-color: var(--border-default);
+}
+
+.chat-system-divider-label {
     display: inline-flex;
     align-items: center;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 0.4rem;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
+    gap: 0.35rem;
+    max-width: 85%;
 }
 
-.chat-system-event-pill a.pill-action-link {
+.chat-system-divider a.divider-action-link {
     font-weight: 600;
     color: var(--primary-blue);
     text-decoration: none;
@@ -6194,7 +6367,7 @@ details.finance-history-disclosure > summary {
     margin-left: 0.25rem;
 }
 
-.chat-system-event-pill a.pill-action-link:hover {
+.chat-system-divider a.divider-action-link:hover {
     text-decoration: underline;
 }
 
@@ -6216,6 +6389,12 @@ details.finance-history-disclosure > summary {
     padding: 0.6rem 1rem;
     font-size: 0.95rem;
     max-height: 120px;
+}
+
+.chat-textarea:focus {
+    outline: none;
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 0.2rem rgba(var(--brand-primary-rgb), 0.18);
 }
 
 .chat-empty-state {

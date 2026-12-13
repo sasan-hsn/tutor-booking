@@ -81,6 +81,11 @@
 
         if (markAllBtn) {
             markAllBtn.disabled = (n === 0);
+            if (n === 0) {
+                markAllBtn.classList.add('d-none');
+            } else {
+                markAllBtn.classList.remove('d-none');
+            }
         }
     }
 
@@ -100,6 +105,159 @@
             } else {
                 chatBadge.classList.remove('d-none');
             }
+        }
+    }
+
+    function createPopoverEmptyState(text) {
+        const empty = document.createElement('div');
+        empty.className = 'p-4 text-center text-muted small';
+        empty.textContent = text;
+        return empty;
+    }
+
+    function renderChatPopover(data, bodyEl, footerLinkEl) {
+        if (!bodyEl || typeof document === 'undefined') return;
+        bodyEl.innerHTML = '';
+
+        if (!data) {
+            bodyEl.appendChild(createPopoverEmptyState('Unable to load messages.'));
+            return;
+        }
+
+        if (footerLinkEl) {
+            if (data.inbox_url && typeof footerLinkEl.setAttribute === 'function') {
+                footerLinkEl.setAttribute('href', data.inbox_url);
+            }
+            footerLinkEl.textContent = data.role === 'teacher' ? 'Open Messages →' : 'Open full chat →';
+        }
+
+        if (data.role === 'teacher') {
+            const threads = Array.isArray(data.threads) ? data.threads : [];
+            if (threads.length === 0) {
+                bodyEl.appendChild(createPopoverEmptyState('No conversations yet'));
+                return;
+            }
+            threads.forEach((thread) => {
+                const row = document.createElement('a');
+                row.className = 'chat-popover-thread';
+                row.setAttribute('href', thread.url || data.inbox_url || '/messages/');
+
+                if (thread.avatar_url) {
+                    const img = document.createElement('img');
+                    img.className = 'chat-popover-avatar-img';
+                    img.setAttribute('src', thread.avatar_url);
+                    img.setAttribute('alt', `${thread.counterpart_name || 'Student'} avatar`);
+                    row.appendChild(img);
+                } else {
+                    const fallback = document.createElement('div');
+                    fallback.className = 'chat-popover-avatar-fallback';
+                    fallback.style.backgroundColor = thread.color || 'var(--brand-primary)';
+                    fallback.textContent = thread.initial || '?';
+                    row.appendChild(fallback);
+                }
+
+                const content = document.createElement('div');
+                content.className = 'flex-grow-1 min-w-0';
+
+                const topRow = document.createElement('div');
+                topRow.className = 'd-flex align-items-baseline justify-content-between gap-2 mb-1';
+
+                const nameEl = document.createElement('span');
+                nameEl.className = `small text-truncate ${thread.unread_count > 0 ? 'fw-bold text-dark' : 'fw-semibold text-dark'}`;
+                nameEl.textContent = thread.counterpart_name || 'Student';
+                topRow.appendChild(nameEl);
+
+                const timeEl = document.createElement('small');
+                timeEl.className = 'text-muted text-nowrap flex-shrink-0';
+                timeEl.style.fontSize = '0.75rem';
+                timeEl.textContent = thread.time_label || '';
+                topRow.appendChild(timeEl);
+
+                content.appendChild(topRow);
+
+                const bottomRow = document.createElement('div');
+                bottomRow.className = 'd-flex align-items-center justify-content-between gap-2';
+
+                const snippetEl = document.createElement('p');
+                snippetEl.className = `mb-0 small text-truncate ${thread.unread_count > 0 ? 'fw-semibold text-dark' : 'text-muted'}`;
+                snippetEl.textContent = thread.snippet || 'No message text';
+                bottomRow.appendChild(snippetEl);
+
+                if (thread.unread_count > 0) {
+                    const badge = document.createElement('span');
+                    badge.className = 'badge rounded-pill bg-primary flex-shrink-0';
+                    badge.textContent = String(thread.unread_count);
+                    bottomRow.appendChild(badge);
+                }
+
+                content.appendChild(bottomRow);
+                row.appendChild(content);
+                bodyEl.appendChild(row);
+            });
+            return;
+        }
+
+        const msgs = Array.isArray(data.messages) ? data.messages : [];
+        if (msgs.length === 0) {
+            bodyEl.appendChild(createPopoverEmptyState('No messages yet'));
+            return;
+        }
+
+        msgs.forEach((msg) => {
+            const item = document.createElement('div');
+            item.className = 'chat-popover-msg';
+
+            const topRow = document.createElement('div');
+            topRow.className = 'd-flex align-items-baseline justify-content-between gap-2 mb-1';
+
+            const senderEl = document.createElement('span');
+            senderEl.className = `small fw-semibold ${msg.is_own ? 'text-primary' : 'text-dark'}`;
+            senderEl.textContent = msg.sender_name || '';
+            topRow.appendChild(senderEl);
+
+            const timeEl = document.createElement('small');
+            timeEl.className = 'text-muted text-nowrap flex-shrink-0';
+            timeEl.style.fontSize = '0.75rem';
+            timeEl.textContent = msg.time_label || '';
+            topRow.appendChild(timeEl);
+
+            const textEl = document.createElement('p');
+            textEl.className = 'mb-0 small text-muted text-truncate';
+            textEl.textContent = msg.text || '';
+
+            item.appendChild(topRow);
+            item.appendChild(textEl);
+            bodyEl.appendChild(item);
+        });
+    }
+
+    async function loadChatPopover(options = {}) {
+        if (typeof document === 'undefined' || typeof fetch !== 'function') return null;
+        const chatBtn = options.chatBtn || document.getElementById('chatInboxBtn');
+        const bodyEl = options.bodyEl || document.getElementById('chatPopoverBody');
+        const footerLinkEl = options.footerLinkEl || document.getElementById('chatPopoverFooterLink');
+        if (!chatBtn || !bodyEl) return null;
+
+        const popoverUrl = (chatBtn.dataset && chatBtn.dataset.popoverUrl) || '/messages/recent-popover/';
+        try {
+            const response = await fetch(popoverUrl, {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            if (!response.ok) {
+                bodyEl.innerHTML = '';
+                bodyEl.appendChild(createPopoverEmptyState('Unable to load messages.'));
+                return null;
+            }
+            const data = await response.json();
+            renderChatPopover(data, bodyEl, footerLinkEl);
+            if (typeof data.unread_count !== 'undefined') {
+                updateUnreadChatCount(data.unread_count, options.elements || {});
+            }
+            return data;
+        } catch (err) {
+            bodyEl.innerHTML = '';
+            bodyEl.appendChild(createPopoverEmptyState('Unable to load messages.'));
+            return null;
         }
     }
 
@@ -672,6 +830,14 @@
             });
         }
 
+        // Attach lazy-load listener for Quick Message Popover dropdown
+        const chatPopoverContainer = document.getElementById('chatPopoverContainer');
+        if (chatPopoverContainer && chatBtn) {
+            chatPopoverContainer.addEventListener('show.bs.dropdown', () => {
+                loadChatPopover({ chatBtn, elements });
+            });
+        }
+
         // Attach listener for tutor:notification:read DOM events to reconcile UI
         if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && !document._notificationReadListenerAttached) {
             document.addEventListener('tutor:notification:read', (event) => {
@@ -716,6 +882,8 @@
         getCurrentUnreadCount,
         updateUnreadCount,
         updateUnreadChatCount,
+        renderChatPopover,
+        loadChatPopover,
         handleWalletBalanceUpdated,
         prependNotificationItem,
         showNotificationToast,

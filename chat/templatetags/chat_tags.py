@@ -4,11 +4,16 @@ from zoneinfo import ZoneInfo
 from django import template
 from django.utils import timezone
 
-from chat.utils import linkify_message_text
+from chat.utils import format_compact_relative_time, linkify_message_text
 
 register = template.Library()
 
 register.filter("chat_linkify", linkify_message_text)
+
+
+@register.filter
+def compact_time(value, user=None):
+    return format_compact_relative_time(value, user=user)
 
 
 @register.filter

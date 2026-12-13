@@ -1742,5 +1742,52 @@ describe('PR-R2-04 Student Calendar Mobile Agenda & Unified Toolbar', () => {
         assert.strictEqual(nextBtn.dataset.url, '/dashboard/student/calendar/ajax/?year=2027&month=1');
         assert.strictEqual(dec13.classList.contains('calendar-day-selected'), true);
     });
+
+    test('initLessonDetailModalManager opens #lessonDetailModal when clicking chat Next Lesson summary button', async () => {
+        const { initLessonDetailModalManager } = require('./main.js');
+        const doc = new MockDocument();
+
+        const modalEl = doc.createElement('div');
+        modalEl.id = 'lessonDetailModal';
+        modalEl.dataset.url = '/dashboard/student/lesson/0/';
+        const modalBody = doc.createElement('div');
+        modalBody.id = 'lessonDetailModalBody';
+        modalEl.appendChild(modalBody);
+
+        const summaryBtn = doc.createElement('button');
+        summaryBtn.classList.add('chat-lesson-summary-btn');
+        summaryBtn.dataset.bookingId = '321';
+
+        const joinLink = doc.createElement('a');
+        joinLink.classList.add('btn-join-lesson');
+        joinLink.setAttribute('href', 'https://meet.example.com/room');
+
+        doc.appendChild(modalEl);
+        doc.appendChild(summaryBtn);
+        doc.appendChild(joinLink);
+
+        let modalShown = false;
+        let fetchedUrl = null;
+        global.document = doc;
+        global.bootstrap = {
+            Modal: { getOrCreateInstance: () => ({ show() { modalShown = true; }, hide() {} }) },
+        };
+        global.fetch = async (url) => {
+            fetchedUrl = url;
+            return { text: async () => '<div class="lesson-detail">Loaded</div>' };
+        };
+
+        initLessonDetailModalManager();
+
+        // Clicking Join Lesson link does NOT open modal
+        doc.dispatchEvent({ type: 'click', target: joinLink });
+        assert.strictEqual(modalShown, false);
+
+        // Clicking Next Lesson summary opens #lessonDetailModal for booking 321
+        doc.dispatchEvent({ type: 'click', target: summaryBtn });
+        await new Promise((r) => setTimeout(r, 10));
+        assert.strictEqual(modalShown, true);
+        assert.strictEqual(fetchedUrl, '/dashboard/student/lesson/321/');
+    });
 });
 
