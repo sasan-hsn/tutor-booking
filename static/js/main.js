@@ -1300,6 +1300,22 @@ function initReviewStarPicker(pickerEl) {
     applyVisualState(0);
 }
 
+function loadLessonDetailModal(url, modalEl, modalBodyEl, modalInstance) {
+    if (!url || !modalEl || !modalBodyEl || !modalInstance) return;
+    modalBodyEl.innerHTML = '<p class="text-muted text-center py-3">Loading...</p>';
+    modalInstance.show();
+
+    fetch(url)
+        .then(res => res.text())
+        .then(html => {
+            modalBodyEl.innerHTML = html;
+            initReviewStarPicker(modalBodyEl.querySelector('#reviewRatingPicker'));
+        })
+        .catch(() => {
+            modalBodyEl.innerHTML = '<p class="text-danger text-center py-3">Something went wrong. Please try again.</p>';
+        });
+}
+
 function initPendingRequestsStrip(doc = typeof document !== 'undefined' ? document : null) {
     const documentRef = doc || (typeof document !== 'undefined' ? document : null);
     if (!documentRef) return;
@@ -1358,6 +1374,14 @@ function initPendingRequestsStrip(doc = typeof document !== 'undefined' ? docume
                 if (countEl) countEl.textContent = String(remaining);
                 if (remaining === 0) {
                     strip.classList.add('d-none');
+                    const pendingOnlyEmpty = documentRef.getElementById('pendingOnlyEmptyState');
+                    if (pendingOnlyEmpty) {
+                        if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+                            window.location.reload();
+                            return;
+                        }
+                        pendingOnlyEmpty.classList.add('d-none');
+                    }
                 }
                 showAppToast('Lesson request cancelled and hold released.', 'success', documentRef);
             } catch (_) {
@@ -1379,18 +1403,7 @@ function initPendingRequestsStrip(doc = typeof document !== 'undefined' ? docume
 
         const modalInstance = bootstrap.Modal.getOrCreateInstance(modalEl);
         const url = urlTemplate.replace('/0/', `/${card.dataset.bookingId}/`);
-        modalBody.innerHTML = '<p class="text-muted text-center py-3">Loading...</p>';
-        modalInstance.show();
-
-        fetch(url)
-            .then(res => res.text())
-            .then(html => {
-                modalBody.innerHTML = html;
-                initReviewStarPicker(modalBody.querySelector('#reviewRatingPicker'));
-            })
-            .catch(() => {
-                modalBody.innerHTML = '<p class="text-danger text-center py-3">Something went wrong. Please try again.</p>';
-            });
+        loadLessonDetailModal(url, modalEl, modalBody, modalInstance);
     });
 }
 
@@ -1411,19 +1424,7 @@ function initLessonDetailModalManager() {
 
         const bookingId = card.dataset.bookingId;
         const url = urlTemplate.replace('/0/', `/${bookingId}/`);
-
-        modalBody.innerHTML = '<p class="text-muted text-center py-3">Loading...</p>';
-        modalInstance.show();
-
-        fetch(url)
-            .then(res => res.text())
-            .then(html => {
-                modalBody.innerHTML = html;
-                initReviewStarPicker(modalBody.querySelector('#reviewRatingPicker'));
-            })
-            .catch(() => {
-                modalBody.innerHTML = '<p class="text-danger text-center py-3">Something went wrong. Please try again.</p>';
-            });
+        loadLessonDetailModal(url, modalEl, modalBody, modalInstance);
     });
 
     // Delegate Modal Actions (Cancel, Complete, Not Held, Request Cancellation, Open Dispute)
@@ -1449,6 +1450,27 @@ function initLessonDetailModalManager() {
                 abort: '#abortOpenDisputeBtn',
                 confirm: '#confirmOpenDisputeBtn',
                 urlAttr: 'disputeUrl',
+                getPostOptions: () => {
+                    const reasonInput = document.getElementById('disputeReasonInput');
+                    const errorEl = document.getElementById('openDisputeError');
+                    const reason = reasonInput ? reasonInput.value.trim() : '';
+                    if (!reason) {
+                        if (errorEl) {
+                            errorEl.textContent = 'Please provide a reason for opening this dispute.';
+                            errorEl.classList.remove('d-none');
+                        }
+                        if (reasonInput) reasonInput.focus();
+                        return null;
+                    }
+                    if (errorEl) {
+                        errorEl.textContent = '';
+                        errorEl.classList.add('d-none');
+                    }
+                    return {
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: `reason=${encodeURIComponent(reason)}`,
+                    };
+                },
             },
             {
                 trigger: '#completeLessonBtn',
@@ -1456,6 +1478,14 @@ function initLessonDetailModalManager() {
                 abort: '#abortCompleteLessonBtn',
                 confirm: '#confirmCompleteLessonBtn',
                 urlAttr: 'completeUrl',
+                getPostOptions: () => {
+                    const noteInput = document.getElementById('completionNoteInput');
+                    const note = noteInput ? noteInput.value : '';
+                    return {
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: `note=${encodeURIComponent(note)}`,
+                    };
+                },
             },
             {
                 trigger: '#markNotHeldBtn',
@@ -1463,6 +1493,15 @@ function initLessonDetailModalManager() {
                 abort: '#abortMarkNotHeldBtn',
                 confirm: '#confirmMarkNotHeldBtn',
                 urlAttr: 'notHeldUrl',
+                getPostOptions: (btn) => {
+                    const faultParty = btn.dataset.faultParty;
+                    return faultParty
+                        ? {
+                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                            body: `fault_party=${encodeURIComponent(faultParty)}`,
+                        }
+                        : {};
+                },
             },
         ];
 
@@ -1492,49 +1531,9 @@ function initLessonDetailModalManager() {
 
             const confirmBtn = e.target.closest(cfg.confirm);
             if (confirmBtn) {
-                if (cfg.confirm === '#confirmOpenDisputeBtn') {
-                    const reasonInput = document.getElementById('disputeReasonInput');
-                    const errorEl = document.getElementById('openDisputeError');
-                    const reason = reasonInput ? reasonInput.value.trim() : '';
-                    if (!reason) {
-                        if (errorEl) {
-                            errorEl.textContent = 'Please provide a reason for opening this dispute.';
-                            errorEl.classList.remove('d-none');
-                        }
-                        if (reasonInput) reasonInput.focus();
-                        return;
-                    }
-                    if (errorEl) {
-                        errorEl.textContent = '';
-                        errorEl.classList.add('d-none');
-                    }
-                    await handleModalPostAction(confirmBtn, confirmBtn.dataset[cfg.urlAttr], {
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                        body: `reason=${encodeURIComponent(reason)}`
-                    });
-                    return;
-                }
-                if (cfg.confirm === '#confirmCompleteLessonBtn') {
-                    const noteInput = document.getElementById('completionNoteInput');
-                    const note = noteInput ? noteInput.value : '';
-                    await handleModalPostAction(confirmBtn, confirmBtn.dataset[cfg.urlAttr], {
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                        body: `note=${encodeURIComponent(note)}`
-                    });
-                    return;
-                }
-                if (cfg.confirm === '#confirmMarkNotHeldBtn') {
-                    const faultParty = confirmBtn.dataset.faultParty;
-                    const postOptions = faultParty
-                        ? {
-                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                            body: `fault_party=${encodeURIComponent(faultParty)}`
-                        }
-                        : {};
-                    await handleModalPostAction(confirmBtn, confirmBtn.dataset[cfg.urlAttr], postOptions);
-                    return;
-                }
-                await handleModalPostAction(confirmBtn, confirmBtn.dataset[cfg.urlAttr]);
+                const extraOptions = cfg.getPostOptions ? cfg.getPostOptions(confirmBtn) : {};
+                if (extraOptions === null) return;
+                await handleModalPostAction(confirmBtn, confirmBtn.dataset[cfg.urlAttr], extraOptions);
                 return;
             }
         }
@@ -2575,16 +2574,7 @@ function initCalendarView() {
 
             const bookingId = row.dataset.bookingId;
             const detailUrl = urlTemplate.replace('/0/', `/${bookingId}/`);
-
-            modalBody.innerHTML = '<p class="text-muted text-center py-3">Loading...</p>';
-            modalInstance.show();
-
-            fetch(detailUrl)
-                .then(res => res.text())
-                .then(html => { modalBody.innerHTML = html; })
-                .catch(() => {
-                    modalBody.innerHTML = '<p class="text-danger text-center py-3">Something went wrong. Please try again.</p>';
-                });
+            loadLessonDetailModal(detailUrl, modalEl, modalBody, modalInstance);
         });
     }
 
@@ -2793,6 +2783,34 @@ function initVerificationBanner() {
 const JOIN_WINDOW_PRE_START_MS = 10 * 60 * 1000;
 const JOIN_WINDOW_POST_END_MS = 10 * 60 * 1000;
 
+function placeCardStatusBadge(cardBody, badgesRow, existingBadge, newBadge) {
+    if (existingBadge) {
+        existingBadge.replaceWith(newBadge);
+    } else if (badgesRow) {
+        badgesRow.insertBefore(newBadge, badgesRow.firstChild || null);
+    } else {
+        const teacherName = cardBody.querySelector('.lesson-card-teacher');
+        if (teacherName) {
+            teacherName.insertAdjacentElement('afterend', newBadge);
+        } else {
+            cardBody.appendChild(newBadge);
+        }
+    }
+}
+
+function restoreFromLiveBadge(cardBody, isRegularLesson, lessonType) {
+    const currentLiveBadge = cardBody.querySelector('.badge-live');
+    if (!currentLiveBadge) return;
+    if (isRegularLesson) {
+        currentLiveBadge.remove();
+        return;
+    }
+    const typeBadge = document.createElement('span');
+    typeBadge.className = 'badge-lesson-type';
+    typeBadge.textContent = lessonType;
+    currentLiveBadge.replaceWith(typeBadge);
+}
+
 function updateLessonJoinWindows(currentTime = new Date()) {
     const cards = document.querySelectorAll('.lesson-card[data-start-at][data-end-at]');
     if (!cards || cards.length === 0) return;
@@ -2881,18 +2899,7 @@ function updateLessonJoinWindows(currentTime = new Date()) {
                 const liveBadge = document.createElement('span');
                 liveBadge.className = 'badge-live';
                 liveBadge.innerHTML = '<span class="badge-live-dot"></span> Live Now';
-                if (badge) {
-                    badge.replaceWith(liveBadge);
-                } else if (badgesRow) {
-                    badgesRow.insertBefore(liveBadge, badgesRow.firstChild || null);
-                } else {
-                    const teacherName = cardBody.querySelector('.lesson-card-teacher');
-                    if (teacherName) {
-                        teacherName.insertAdjacentElement('afterend', liveBadge);
-                    } else {
-                        cardBody.appendChild(liveBadge);
-                    }
-                }
+                placeCardStatusBadge(cardBody, badgesRow, badge, liveBadge);
             }
         } else if (hasEnded) {
             // Once scheduled end_at arrives, Live Now transitions
@@ -2902,45 +2909,14 @@ function updateLessonJoinWindows(currentTime = new Date()) {
                     const needsActionBadge = document.createElement('span');
                     needsActionBadge.className = 'badge-needs-action';
                     needsActionBadge.textContent = 'Needs Action';
-                    if (badge) {
-                        badge.replaceWith(needsActionBadge);
-                    } else if (badgesRow) {
-                        badgesRow.insertBefore(needsActionBadge, badgesRow.firstChild || null);
-                    } else {
-                        const teacherName = cardBody.querySelector('.lesson-card-teacher');
-                        if (teacherName) {
-                            teacherName.insertAdjacentElement('afterend', needsActionBadge);
-                        } else {
-                            cardBody.appendChild(needsActionBadge);
-                        }
-                    }
+                    placeCardStatusBadge(cardBody, badgesRow, badge, needsActionBadge);
                 }
             } else {
-                const currentLiveBadge = cardBody.querySelector('.badge-live');
-                if (currentLiveBadge) {
-                    if (isRegularLesson) {
-                        currentLiveBadge.remove();
-                    } else {
-                        const typeBadge = document.createElement('span');
-                        typeBadge.className = 'badge-lesson-type';
-                        typeBadge.textContent = lessonType;
-                        currentLiveBadge.replaceWith(typeBadge);
-                    }
-                }
+                restoreFromLiveBadge(cardBody, isRegularLesson, lessonType);
             }
         } else {
             // Before start_at: if badge was badge-live, restore non-regular lesson type without injecting Regular Lesson
-            const currentLiveBadge = cardBody.querySelector('.badge-live');
-            if (currentLiveBadge) {
-                if (isRegularLesson) {
-                    currentLiveBadge.remove();
-                } else {
-                    const typeBadge = document.createElement('span');
-                    typeBadge.className = 'badge-lesson-type';
-                    typeBadge.textContent = lessonType;
-                    currentLiveBadge.replaceWith(typeBadge);
-                }
-            }
+            restoreFromLiveBadge(cardBody, isRegularLesson, lessonType);
         }
     });
 }
@@ -3085,6 +3061,7 @@ if (typeof module !== 'undefined' && module.exports) {
         initPendingRequestsStrip,
         initReviewStarPicker,
         initLessonDetailModalManager,
+        initCalendarView,
         showAppToast,
         initTermsAcceptanceModal,
         openTermsAcceptanceModal,

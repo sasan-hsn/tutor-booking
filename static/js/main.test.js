@@ -1336,5 +1336,95 @@ describe('PR-R2-03 Dashboard Scroll Arrows, Join Window Badges & Modal UX', () =
         assert.strictEqual(alertCalled, false);
         assert.strictEqual(toastContainer.children.length, 1);
     });
+
+    test('Pending Requests strip triggers reload when cancelling last request on pending-only dashboard', async () => {
+        const { initPendingRequestsStrip } = require('./main.js');
+        const doc = new MockDocument();
+        const strip = doc.createElement('section');
+        strip.id = 'pendingRequestsStrip';
+        const countEl = doc.createElement('span');
+        countEl.id = 'pendingRequestsCount';
+        countEl.textContent = '1';
+        const card = doc.createElement('div');
+        card.classList.add('pending-request-card');
+        card.dataset.bookingId = '56';
+        const confirmBtn = doc.createElement('button');
+        confirmBtn.classList.add('btn-confirm-pending-cancel');
+        confirmBtn.dataset.cancelUrl = '/dashboard/student/lesson/56/cancel/';
+        card.appendChild(confirmBtn);
+        strip.appendChild(countEl);
+        strip.appendChild(card);
+
+        const pendingOnlyEmpty = doc.createElement('div');
+        pendingOnlyEmpty.id = 'pendingOnlyEmptyState';
+
+        doc.appendChild(strip);
+        doc.appendChild(pendingOnlyEmpty);
+
+        let reloaded = false;
+        global.document = doc;
+        global.window = {
+            location: { reload: () => { reloaded = true; } },
+        };
+        global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ success: true }) });
+
+        initPendingRequestsStrip(doc);
+        strip.dispatchEvent({ type: 'click', target: confirmBtn });
+        await new Promise(r => setTimeout(r, 10));
+
+        assert.strictEqual(reloaded, true);
+    });
+
+    test('initCalendarView initializes 5-star review picker when opening #lessonDetailModal', async () => {
+        const { initCalendarView } = require('./main.js');
+        const doc = new MockDocument();
+        const calPage = doc.createElement('div');
+        calPage.classList.add('calendar-page');
+
+        const row = doc.createElement('div');
+        row.classList.add('calendar-booking-row');
+        row.dataset.bookingId = '91';
+        calPage.appendChild(row);
+
+        const modalEl = doc.createElement('div');
+        modalEl.id = 'lessonDetailModal';
+        modalEl.dataset.url = '/dashboard/student/lesson/0/';
+        const modalBody = doc.createElement('div');
+        modalBody.id = 'lessonDetailModalBody';
+        modalEl.appendChild(modalBody);
+
+        doc.appendChild(calPage);
+        doc.appendChild(modalEl);
+
+        const picker = doc.createElement('div');
+        picker.id = 'reviewRatingPicker';
+        const feedback = doc.createElement('span');
+        feedback.id = 'reviewRatingFeedback';
+        feedback.textContent = 'Select a rating';
+        const label = doc.createElement('label');
+        label.classList.add('review-star-label');
+        label.dataset.rating = '4';
+        picker.appendChild(label);
+        picker.appendChild(feedback);
+
+        // Attach picker inside modalBody once fetch resolves
+        modalBody.querySelector = (sel) => (sel === '#reviewRatingPicker' ? picker : null);
+
+        global.document = doc;
+        global.bootstrap = {
+            Modal: { getOrCreateInstance: () => ({ show() {}, hide() {} }) },
+        };
+        global.fetch = async () => ({
+            text: async () => '<div id="reviewRatingPicker"></div>',
+        });
+
+        initCalendarView();
+        doc.dispatchEvent({ type: 'click', target: row });
+        await new Promise(r => setTimeout(r, 10));
+
+        assert.strictEqual(picker.dataset.starPickerInit, 'true');
+        label.dispatchEvent({ type: 'mouseenter', target: label });
+        assert.strictEqual(feedback.textContent, '4/5 · Very Good');
+    });
 });
 

@@ -11,7 +11,7 @@
 </div>
 {% elif not user.teacher_profile %}
     {% if pending_bookings %}
-    <div class="empty-state empty-state-compact flex-grow-1">
+    <div class="empty-state empty-state-compact flex-grow-1" id="pendingOnlyEmptyState">
         <p class="mb-0">No confirmed lessons yet. Your pending request above is awaiting teacher confirmation.</p>
     </div>
     {% else %}

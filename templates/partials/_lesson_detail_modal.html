@@ -188,17 +188,6 @@
                     Not Held
                 </button>
             </div>
-            <div class="alert alert-warning mt-2 d-none" id="markNotHeldConfirm" role="alert">
-                <p class="small mb-2">Mark this lesson as not held? This will cancel the booking.</p>
-                <div class="d-flex justify-content-end gap-2">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" id="abortMarkNotHeldBtn">Back</button>
-                    <button type="button" class="btn btn-sm btn-danger" id="confirmMarkNotHeldBtn"
-                        data-not-held-url="{% url 'booking:mark_lesson_not_held' booking_id=booking.id %}"
-                        data-fault-party="teacher">
-                        Confirm Not Held
-                    </button>
-                </div>
-            </div>
             {% else %}
             <p class="text-muted small mb-2">This lesson has ended. Did it take place?</p>
             <textarea class="form-control mb-2" id="completionNoteInput" rows="2" placeholder="Optional note..."></textarea>
@@ -212,16 +201,6 @@
                     Mark Completed
                 </button>
             </div>
-            <div class="alert alert-warning mt-2 d-none" id="markNotHeldConfirm" role="alert">
-                <p class="small mb-2">Mark this lesson as not held? This will cancel the booking.</p>
-                <div class="d-flex justify-content-end gap-2">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" id="abortMarkNotHeldBtn">Back</button>
-                    <button type="button" class="btn btn-sm btn-danger" id="confirmMarkNotHeldBtn"
-                        data-not-held-url="{% url 'booking:mark_lesson_not_held' booking_id=booking.id %}">
-                        Confirm Not Held
-                    </button>
-                </div>
-            </div>
             <div class="alert alert-success mt-2 d-none" id="completeLessonConfirm" role="alert">
                 <p class="small mb-2">Mark this lesson as completed?</p>
                 <div class="d-flex justify-content-end gap-2">
@@ -233,6 +212,17 @@
                 </div>
             </div>
             {% endif %}
+            <div class="alert alert-warning mt-2 d-none" id="markNotHeldConfirm" role="alert">
+                <p class="small mb-2">Mark this lesson as not held? This will cancel the booking.</p>
+                <div class="d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="abortMarkNotHeldBtn">Back</button>
+                    <button type="button" class="btn btn-sm btn-danger" id="confirmMarkNotHeldBtn"
+                        data-not-held-url="{% url 'booking:mark_lesson_not_held' booking_id=booking.id %}"
+                        {% if booking.cancellation_requested %}data-fault-party="teacher"{% endif %}>
+                        Confirm Not Held
+                    </button>
+                </div>
+            </div>
         </div>
         {% else %}
         <div class="lesson-detail-notice notice-warning">
