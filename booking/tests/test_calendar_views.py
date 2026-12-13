@@ -1,7 +1,10 @@
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from datetime import timezone as dt_timezone
+from pathlib import Path
 
+from django.conf import settings
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import User
 from accounts.tests.base import RoleTestCase
@@ -21,6 +24,85 @@ class StudentCalendarViewTests(RoleTestCase):
         self.assertContains(response, "Asia/Tehran")
         self.assertContains(response, 'id="status-filter-arrow"')
         self.assertNotContains(response, 'id="student-filter-arrow"')
+
+    def test_student_calendar_single_toolbar_today_button_and_in_dispute_label(self):
+        response = self.student_client.get(reverse("booking:student_calendar"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        self.assertIn('class="student-calendar-header"', html)
+        self.assertIn('id="calendarPrevBtn"', html)
+        self.assertIn('id="calendarMonthLabel"', html)
+        self.assertIn('id="calendarNextBtn"', html)
+        self.assertIn('id="calendarTodayBtn"', html)
+        self.assertIn("Today", html)
+        self.assertIn("In Dispute", html)
+        self.assertNotIn("Disputing", html)
+        self.assertIn("today_year", response.context)
+        self.assertIn("today_month", response.context)
+        self.assertIn("is_current_month_view", response.context)
+        self.assertTrue(response.context["is_current_month_view"])
+
+    def test_student_calendar_cells_hide_teacher_name_and_highlight_live_now(self):
+        self.student_user.timezone = "UTC"
+        self.student_user.save(update_fields=["timezone"])
+        self.teacher_user.first_name = "Maryam"
+        self.teacher_user.last_name = "Feiz"
+        self.teacher_user.save(update_fields=["first_name", "last_name"])
+
+        now = timezone.now()
+        live_booking = Booking.objects.create(
+            student=self.student_user,
+            teacher=self.teacher_user.teacher_profile,
+            start_at=now - timedelta(minutes=15),
+            end_at=now + timedelta(minutes=35),
+            lesson_type=Booking.LessonType.REGULAR,
+            duration_minutes=50,
+            status=Booking.Status.CONFIRMED,
+        )
+        # Keep upcoming booking in the same month (either +2 days or -2 days if near month end)
+        day_offset = 2 if (now + timedelta(days=2)).month == now.month else -2
+        other_start = (now + timedelta(days=day_offset)).replace(
+            hour=14, minute=0, second=0, microsecond=0
+        )
+        other_booking = Booking.objects.create(
+            student=self.student_user,
+            teacher=self.teacher_user.teacher_profile,
+            start_at=other_start,
+            end_at=other_start + timedelta(minutes=25),
+            lesson_type=Booking.LessonType.TRIAL,
+            duration_minutes=25,
+            status=Booking.Status.CONFIRMED,
+        )
+
+        response = self.student_client.get(reverse("booking:student_calendar"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIs(response.context["show_teacher_name"], False)
+        html = response.content.decode("utf-8")
+
+        grid_start = html.index('id="calendar-grid-container"')
+        grid_html = html[grid_start:]
+        self.assertNotIn("Maryam Feiz", grid_html)
+        self.assertIn("· 50m", grid_html)
+        self.assertIn("· 25m", grid_html)
+        self.assertIn(f'data-booking-id="{live_booking.id}"', grid_html)
+        self.assertIn('data-is-live="true"', grid_html)
+        self.assertIn("calendar-live-badge", grid_html)
+        self.assertIn("calendar-mobile-dots", grid_html)
+        self.assertIn('id="mobileCalendarAgenda"', grid_html)
+        self.assertIn(f'data-booking-id="{other_booking.id}"', grid_html)
+
+    def test_student_calendar_ajax_returns_grid_with_navigation_metadata(self):
+        url = reverse("booking:student_calendar_ajax")
+        response = self.student_client.get(url, {"year": 2027, "month": 1})
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        self.assertIn('data-month-label="January 2027"', html)
+        self.assertIn("data-prev-url=", html)
+        self.assertIn("data-next-url=", html)
+        self.assertIn("data-today-url=", html)
+        self.assertNotIn('class="booking-week-nav"', html)
 
 
 class TeacherCalendarEventsViewTests(RoleTestCase):
@@ -269,3 +351,42 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
         self.assertEqual(response.status_code, 200)
         events = response.json()
         self.assertEqual([e["extendedProps"]["bookingId"] for e in events], [b1.id])
+
+    def test_teacher_calendar_uses_in_dispute_label_and_short_search_placeholder(self):
+        response = self.teacher_client.get(reverse("booking:teacher_calendar"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+        self.assertIn("In Dispute", html)
+        self.assertNotIn("Disputing", html)
+        self.assertIn('placeholder="Search students..."', html)
+        self.assertNotIn("Search name, username, or email...", html)
+
+    def test_calendar_css_removes_hacks_separates_pending_expired_and_polishes_teacher_events(
+        self,
+    ):
+        css_path = Path(settings.BASE_DIR) / "static" / "css" / "style.css"
+        css = css_path.read_text(encoding="utf-8")
+
+        # No absolute toolbar hack or 560px mobile overflow
+        self.assertNotIn("padding-right: 175px", css)
+        self.assertNotIn("min-width: 560px", css)
+
+        # Student calendar single toolbar, live highlight, and mobile agenda styles
+        self.assertIn(".student-calendar-header", css)
+        self.assertIn('.calendar-booking-row[data-is-live="true"]', css)
+        self.assertIn(".calendar-mobile-dots", css)
+        self.assertIn(".calendar-mobile-agenda", css)
+
+        # Checkbox brand accent-color
+        self.assertIn("accent-color: var(--brand-primary)", css)
+
+        # Distinct Pending (#D97706 / --status-warning) vs Expired (muted gray --status-expired)
+        self.assertIn("--status-warning: #D97706", css)
+        self.assertIn("--status-expired: #9CA3AF", css)
+        self.assertIn('.status-dot[data-status="expired"]', css)
+        self.assertIn("background-color: var(--status-expired);", css)
+
+        # Teacher FullCalendar contrast and non-clipped event time
+        self.assertIn(".teacher-fullcalendar.fc .fc-availability-bg", css)
+        self.assertIn("opacity: 1 !important;", css)
+        self.assertIn("text-overflow: ellipsis;", css)

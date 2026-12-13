@@ -63,7 +63,7 @@ from .services import (
     get_week_data,
 )
 from .services import open_dispute as open_dispute_service
-from .services import resolve_lesson_option
+from .services import resolve_lesson_option, should_show_teacher_name_on_calendar
 from .tasks import (
     safe_send_booking_cancelled_email,
     safe_send_booking_confirmed_email,
@@ -1428,6 +1428,7 @@ def student_calendar(request):
         "calendar_grid": calendar_grid,
         "ajax_url_name": "booking:student_calendar_ajax",
         "viewer_timezone": request.user.timezone,
+        "show_teacher_name": should_show_teacher_name_on_calendar(),
         **nav,
     }
     return render(request, "booking/student_calendar.html", context)
@@ -1448,6 +1449,7 @@ def student_calendar_ajax(request):
         "calendar_grid": calendar_grid,
         "ajax_url_name": "booking:student_calendar_ajax",
         "viewer_timezone": request.user.timezone,
+        "show_teacher_name": should_show_teacher_name_on_calendar(),
         **nav,
     }
     return render(request, "partials/_calendar_grid.html", context)

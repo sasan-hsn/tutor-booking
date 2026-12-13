@@ -32,6 +32,17 @@ describe('TeacherCalendar Module', () => {
         assert.strictEqual(mobileCfg.height, 'auto');
     });
 
+    test('buildCalendarConfig keeps grid event times concise to prevent overlapping truncation', () => {
+        const cfg = TeacherCalendar.buildCalendarConfig({
+            viewportWidth: 1280,
+            eventsUrl: '/dashboard/teacher/calendar/events/',
+        });
+        assert.strictEqual(cfg.slotEventOverlap, false);
+        assert.strictEqual(cfg.displayEventEnd, false);
+        assert.strictEqual(cfg.eventTimeFormat.hour12, false);
+        assert.strictEqual(cfg.views.listWeek.displayEventEnd, true);
+    });
+
     test('buildEventsUrl serializes start, end, checked statuses, and checked student User IDs', () => {
         const mockRoot = {
             querySelectorAll(selector) {

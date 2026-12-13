@@ -97,10 +97,16 @@
             height: isMobile ? 'auto' : desktopHeight,
             expandRows: true,
             slotEventOverlap: false,
+            displayEventEnd: false,
             eventTimeFormat: {
                 hour: '2-digit',
                 minute: '2-digit',
                 hour12: false,
+            },
+            views: {
+                listWeek: {
+                    displayEventEnd: true,
+                },
             },
             headerToolbar: {
                 left: 'prev,next today',
