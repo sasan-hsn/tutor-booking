@@ -1791,3 +1791,416 @@ describe('PR-R2-04 Student Calendar Mobile Agenda & Unified Toolbar', () => {
     });
 });
 
+describe('PR-R2-06 Regular Schedule Horizontal Glass Rows', () => {
+    function setupRegularScheduleDom(doc) {
+        const modalEl = doc.createElement('div');
+        modalEl.id = 'scheduleModal';
+        modalEl.dataset.url = '/dashboard/teacher/schedule/regular';
+        modalEl.dataset.addUrl = '/dashboard/teacher/schedule/regular/add/';
+        modalEl.dataset.deleteUrl = '/dashboard/teacher/schedule/regular/0/delete/';
+
+        const errorEl = doc.createElement('div');
+        errorEl.id = 'regularScheduleError';
+        errorEl.classList.add('d-none');
+
+        const rowsEl = doc.createElement('div');
+        rowsEl.id = 'regularScheduleRows';
+
+        modalEl.appendChild(errorEl);
+        modalEl.appendChild(rowsEl);
+        doc.appendChild(modalEl);
+
+        const toastContainer = doc.createElement('div');
+        toastContainer.id = 'notificationToastContainer';
+        doc.appendChild(toastContainer);
+
+        return { modalEl, errorEl, rowsEl, toastContainer };
+    }
+
+    test('renders 7 weekday glass rows, edits inline with replace_id, toggles Day Off, and copies without alert/confirm', async () => {
+        const { initScheduleModal } = require('./main.js');
+        assert.strictEqual(typeof initScheduleModal, 'function');
+
+        const doc = new MockDocument();
+        const { modalEl, errorEl, rowsEl, toastContainer } = setupRegularScheduleDom(doc);
+
+        let alertCalled = false;
+        let confirmCalled = false;
+        global.document = doc;
+        global.window = {
+            location: { pathname: '/teacher/' },
+            alert: () => { alertCalled = true; },
+            confirm: () => { confirmCalled = true; return true; },
+            bootstrap: { Toast: class { show() {} } },
+        };
+        global.alert = global.window.alert;
+        global.confirm = global.window.confirm;
+
+        let scheduleState = {
+            '0': [{ id: 10, start: '09:00', end: '17:00' }],
+            '1': [],
+            '2': [],
+            '3': [],
+            '4': [],
+            '5': [],
+            '6': [],
+        };
+        let nextId = 20;
+        const postCalls = [];
+
+        global.fetch = async (url, options = {}) => {
+            if (!options.method || options.method === 'GET') {
+                return { ok: true, json: async () => JSON.parse(JSON.stringify(scheduleState)) };
+            }
+            const bodyStr = options.body ? String(options.body) : '';
+            const params = new URLSearchParams(bodyStr);
+            postCalls.push({ url, params: Object.fromEntries(params.entries()) });
+
+            if (url === '/dashboard/teacher/schedule/regular/add/') {
+                const day = params.get('day_of_week');
+                const start = params.get('start_time');
+                const end = params.get('end_time');
+                const replaceId = params.get('replace_id');
+                if (start >= end) {
+                    return {
+                        ok: false,
+                        status: 400,
+                        json: async () => ({ error: { end_time: ['End time must be after start time.'] } }),
+                    };
+                }
+                if (replaceId) {
+                    scheduleState[day] = scheduleState[day].filter((r) => String(r.id) !== String(replaceId));
+                }
+                const created = { id: nextId++, start, end };
+                scheduleState[day].push(created);
+                scheduleState[day].sort((a, b) => a.start.localeCompare(b.start));
+                return {
+                    ok: true,
+                    json: async () => ({ id: created.id, day_of_week: Number(day), start, end }),
+                };
+            }
+            if (url.includes('/delete/')) {
+                const match = url.match(/\/regular\/(\d+)\/delete\//);
+                const delId = match ? Number(match[1]) : null;
+                Object.keys(scheduleState).forEach((d) => {
+                    scheduleState[d] = scheduleState[d].filter((r) => r.id !== delId);
+                });
+                return { ok: true, json: async () => ({ success: true }) };
+            }
+            return { ok: false, status: 404, json: async () => ({}) };
+        };
+
+        initScheduleModal(doc, global.window);
+        modalEl.dispatchEvent({ type: 'show.bs.modal' });
+        await new Promise((r) => setTimeout(r, 15));
+
+        const rows = rowsEl.querySelectorAll('.schedule-glass-row');
+        assert.strictEqual(rows.length, 7);
+        assert.strictEqual(rows[0].classList.contains('is-day-off'), false);
+        assert.strictEqual(rows[1].classList.contains('is-day-off'), true);
+
+        // Inline edit Monday start time 09:00 -> 10:00 sends replace_id
+        const monStartSelect = rows[0].querySelector('.schedule-start-select');
+        monStartSelect.value = '10:00';
+        monStartSelect.dispatchEvent({ type: 'change', target: monStartSelect });
+        await new Promise((r) => setTimeout(r, 15));
+
+        assert.strictEqual(
+            postCalls.some((c) => c.url === '/dashboard/teacher/schedule/regular/add/' && c.params.replace_id === '10' && c.params.start_time === '10:00'),
+            true
+        );
+
+        // Invalid inline edit (start >= end) shows inline error without alert()
+        const updatedMonStart = rowsEl.querySelectorAll('.schedule-glass-row')[0].querySelector('.schedule-start-select');
+        updatedMonStart.value = '18:00';
+        updatedMonStart.dispatchEvent({ type: 'change', target: updatedMonStart });
+        await new Promise((r) => setTimeout(r, 15));
+        assert.strictEqual(errorEl.classList.contains('d-none'), false);
+
+        // Copy Monday hours to Weekdays (Tue-Fri) via Copy to... popover
+        const copyBtn = rowsEl.querySelectorAll('.schedule-glass-row')[0].querySelector('.schedule-copy-btn');
+        copyBtn.dispatchEvent({ type: 'click', target: copyBtn });
+        const weekdaysPresetBtn = rowsEl.querySelector('.schedule-copy-weekdays-btn');
+        assert.ok(weekdaysPresetBtn);
+        weekdaysPresetBtn.dispatchEvent({ type: 'click', target: weekdaysPresetBtn });
+        const applyCopyBtn = rowsEl.querySelector('.schedule-copy-apply-btn');
+        applyCopyBtn.dispatchEvent({ type: 'click', target: applyCopyBtn });
+        await new Promise((r) => setTimeout(r, 30));
+
+        // Tue (day 1) now has Monday's 10:00-17:00
+        const refreshedRows = rowsEl.querySelectorAll('.schedule-glass-row');
+        assert.strictEqual(refreshedRows[1].classList.contains('is-day-off'), false);
+        assert.strictEqual(toastContainer.children.length > 0, true);
+
+        // Toggle Tuesday off deletes Tuesday's slot without confirm()
+        const tueToggle = refreshedRows[1].querySelector('.schedule-day-toggle');
+        tueToggle.checked = false;
+        tueToggle.dispatchEvent({ type: 'change', target: tueToggle });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.strictEqual(rowsEl.querySelectorAll('.schedule-glass-row')[1].classList.contains('is-day-off'), true);
+
+        assert.strictEqual(alertCalled, false);
+        assert.strictEqual(confirmCalled, false);
+    });
+});
+
+describe('PR-R2-06 Weekly Overrides Add Panel & Chronological List', () => {
+    function setupOverrideDom(doc) {
+        const modalEl = doc.createElement('div');
+        modalEl.id = 'scheduleModal';
+        modalEl.dataset.overrideUrl = '/dashboard/teacher/schedule/overrides/';
+        modalEl.dataset.overrideAddUrl = '/dashboard/teacher/schedule/overrides/add/';
+        modalEl.dataset.overrideDeleteUrl = '/dashboard/teacher/schedule/overrides/0/delete/';
+
+        const overrideTab = doc.createElement('button');
+        overrideTab.id = 'override-tab';
+
+        const errorEl = doc.createElement('div');
+        errorEl.id = 'overrideFormError';
+        errorEl.classList.add('d-none');
+
+        const conflictPrompt = doc.createElement('div');
+        conflictPrompt.id = 'overrideConflictPrompt';
+        conflictPrompt.classList.add('d-none');
+        const conflictMsg = doc.createElement('span');
+        conflictMsg.id = 'overrideConflictMessage';
+        const confirmReplaceBtn = doc.createElement('button');
+        confirmReplaceBtn.id = 'overrideConfirmReplaceBtn';
+        const cancelReplaceBtn = doc.createElement('button');
+        cancelReplaceBtn.id = 'overrideCancelReplaceBtn';
+        conflictPrompt.appendChild(conflictMsg);
+        conflictPrompt.appendChild(confirmReplaceBtn);
+        conflictPrompt.appendChild(cancelReplaceBtn);
+
+        const dateSingleRadio = doc.createElement('input');
+        dateSingleRadio.type = 'radio';
+        dateSingleRadio.id = 'overrideDateModeSingle';
+        dateSingleRadio.checked = true;
+        const dateRangeRadio = doc.createElement('input');
+        dateRangeRadio.type = 'radio';
+        dateRangeRadio.id = 'overrideDateModeRange';
+        dateRangeRadio.checked = false;
+
+        const startDateLabel = doc.createElement('label');
+        startDateLabel.id = 'overrideStartDateLabel';
+        const startDateInput = doc.createElement('input');
+        startDateInput.id = 'overrideStartDateInput';
+        startDateInput.value = '';
+        const endDateWrapper = doc.createElement('div');
+        endDateWrapper.id = 'overrideEndDateWrapper';
+        endDateWrapper.classList.add('d-none');
+        const endDateInput = doc.createElement('input');
+        endDateInput.id = 'overrideEndDateInput';
+        endDateInput.value = '';
+
+        const modeUnavailableRadio = doc.createElement('input');
+        modeUnavailableRadio.type = 'radio';
+        modeUnavailableRadio.id = 'overrideModeUnavailable';
+        modeUnavailableRadio.checked = true;
+        const modeUnavailableCard = doc.createElement('label');
+        modeUnavailableCard.classList.add('override-mode-card', 'is-selected');
+        modeUnavailableCard.appendChild(modeUnavailableRadio);
+
+        const modeCustomRadio = doc.createElement('input');
+        modeCustomRadio.type = 'radio';
+        modeCustomRadio.id = 'overrideModeCustom';
+        modeCustomRadio.checked = false;
+        const modeCustomCard = doc.createElement('label');
+        modeCustomCard.classList.add('override-mode-card');
+        modeCustomCard.appendChild(modeCustomRadio);
+
+        const customSection = doc.createElement('div');
+        customSection.id = 'overrideCustomHoursSection';
+        customSection.classList.add('d-none');
+        const addIntervalBtn = doc.createElement('button');
+        addIntervalBtn.id = 'overrideAddIntervalBtn';
+        const customIntervals = doc.createElement('div');
+        customIntervals.id = 'overrideCustomIntervals';
+        customSection.appendChild(addIntervalBtn);
+        customSection.appendChild(customIntervals);
+
+        const saveBtn = doc.createElement('button');
+        saveBtn.id = 'overrideSaveBtn';
+
+        const upcomingCount = doc.createElement('span');
+        upcomingCount.id = 'upcomingOverridesCount';
+        upcomingCount.classList.add('d-none');
+        const upcomingList = doc.createElement('div');
+        upcomingList.id = 'upcomingOverridesList';
+
+        [
+            overrideTab, errorEl, conflictPrompt, dateSingleRadio, dateRangeRadio,
+            startDateLabel, startDateInput, endDateWrapper, endDateInput,
+            modeUnavailableCard, modeCustomCard, customSection, saveBtn,
+            upcomingCount, upcomingList,
+        ].forEach((el) => modalEl.appendChild(el));
+
+        doc.appendChild(modalEl);
+
+        const toastContainer = doc.createElement('div');
+        toastContainer.id = 'notificationToastContainer';
+        doc.appendChild(toastContainer);
+
+        return {
+            modalEl, errorEl, conflictPrompt, confirmReplaceBtn,
+            dateSingleRadio, dateRangeRadio, startDateInput, endDateWrapper, endDateInput,
+            modeUnavailableRadio, modeCustomRadio, customSection, addIntervalBtn, customIntervals,
+            saveBtn, upcomingCount, upcomingList, toastContainer,
+        };
+    }
+
+    test('renders upcoming overrides, creates range & custom overrides with inline conflict replace, and deletes without alert/confirm', async () => {
+        const { initOverrideScheduleModal } = require('./main.js');
+        assert.strictEqual(typeof initOverrideScheduleModal, 'function');
+
+        const doc = new MockDocument();
+        const dom = setupOverrideDom(doc);
+
+        let alertCalled = false;
+        let confirmCalled = false;
+        global.document = doc;
+        global.window = {
+            location: { pathname: '/teacher/' },
+            alert: () => { alertCalled = true; },
+            confirm: () => { confirmCalled = true; return true; },
+            bootstrap: { Toast: class { show() {} } },
+        };
+        global.alert = global.window.alert;
+        global.confirm = global.window.confirm;
+
+        let upcoming = [
+            { id: 1, date: '2026-12-20', date_label: 'Sun, Dec 20, 2026', is_available: true, start: '10:00', end: '13:00' },
+        ];
+        let nextId = 5;
+        const postCalls = [];
+
+        global.fetch = async (url, options = {}) => {
+            if (!options.method || options.method === 'GET') {
+                return {
+                    ok: true,
+                    json: async () => ({
+                        today: '2026-12-13',
+                        days: {},
+                        upcoming_overrides: JSON.parse(JSON.stringify(upcoming)),
+                    }),
+                };
+            }
+            const params = new URLSearchParams(options.body ? String(options.body) : '');
+            postCalls.push({ url, params: Object.fromEntries(params.entries()) });
+
+            if (url === '/dashboard/teacher/schedule/overrides/add/') {
+                const startD = params.get('start_date') || params.get('date');
+                const endD = params.get('end_date') || startD;
+                const isAvail = params.get('is_available') !== 'false';
+                const replace = params.get('replace_existing') === 'true';
+
+                if (!isAvail && startD === '2026-12-20' && !replace) {
+                    return {
+                        ok: false,
+                        status: 400,
+                        json: async () => ({
+                            code: 'override_conflict',
+                            error: { __all__: ['An override entry already exists for this date.'] },
+                        }),
+                    };
+                }
+                if (replace) {
+                    upcoming = upcoming.filter((u) => u.date < startD || u.date > endD);
+                }
+                const created = {
+                    id: nextId++,
+                    date: startD,
+                    date_label: startD,
+                    is_available: isAvail,
+                    start: isAvail ? params.get('start_time') : null,
+                    end: isAvail ? params.get('end_time') : null,
+                };
+                upcoming.push(created);
+                if (endD && endD !== startD) {
+                    upcoming.push({
+                        id: nextId++,
+                        date: endD,
+                        date_label: endD,
+                        is_available: isAvail,
+                        start: created.start,
+                        end: created.end,
+                    });
+                }
+                upcoming.sort((a, b) => a.date.localeCompare(b.date));
+                return { ok: true, json: async () => ({ ...created, count: endD !== startD ? 2 : 1 }) };
+            }
+
+            if (url.includes('/overrides/') && url.includes('/delete/')) {
+                const match = url.match(/\/overrides\/(\d+)\/delete\//);
+                const delId = match ? Number(match[1]) : null;
+                upcoming = upcoming.filter((u) => u.id !== delId);
+                return { ok: true, json: async () => ({ success: true }) };
+            }
+            return { ok: false, status: 404, json: async () => ({}) };
+        };
+
+        initOverrideScheduleModal(doc, global.window);
+        dom.modalEl.dispatchEvent({ type: 'show.bs.modal' });
+        await new Promise((r) => setTimeout(r, 15));
+
+        assert.strictEqual(dom.upcomingList.querySelectorAll('.override-list-item').length, 1);
+        assert.strictEqual(dom.upcomingCount.textContent, '1');
+        assert.strictEqual(dom.startDateInput.value, '2026-12-13');
+
+        // Conflict on 2026-12-20 shows inline prompt, then confirm replace saves with replace_existing=true
+        dom.startDateInput.value = '2026-12-20';
+        dom.saveBtn.dispatchEvent({ type: 'click', target: dom.saveBtn });
+        await new Promise((r) => setTimeout(r, 15));
+        assert.strictEqual(dom.conflictPrompt.classList.contains('d-none'), false);
+
+        dom.confirmReplaceBtn.dispatchEvent({ type: 'click', target: dom.confirmReplaceBtn });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.strictEqual(dom.conflictPrompt.classList.contains('d-none'), true);
+        assert.strictEqual(
+            postCalls.some((c) => c.params.replace_existing === 'true' && c.params.is_available === 'false'),
+            true
+        );
+
+        // Date range mode
+        dom.dateRangeRadio.checked = true;
+        dom.dateSingleRadio.checked = false;
+        dom.dateRangeRadio.dispatchEvent({ type: 'change', target: dom.dateRangeRadio });
+        assert.strictEqual(dom.endDateWrapper.classList.contains('d-none'), false);
+
+        dom.startDateInput.value = '2026-12-25';
+        dom.endDateInput.value = '2026-12-26';
+        dom.saveBtn.dispatchEvent({ type: 'click', target: dom.saveBtn });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.strictEqual(dom.upcomingList.querySelectorAll('.override-list-item').length, 3);
+
+        // Custom hours mode
+        dom.dateSingleRadio.checked = true;
+        dom.dateRangeRadio.checked = false;
+        dom.dateSingleRadio.dispatchEvent({ type: 'change', target: dom.dateSingleRadio });
+        dom.modeCustomRadio.checked = true;
+        dom.modeUnavailableRadio.checked = false;
+        dom.modeCustomRadio.dispatchEvent({ type: 'change', target: dom.modeCustomRadio });
+        assert.strictEqual(dom.customSection.classList.contains('d-none'), false);
+        assert.strictEqual(dom.customIntervals.querySelectorAll('.override-interval-row').length, 1);
+
+        dom.startDateInput.value = '2026-12-28';
+        dom.saveBtn.dispatchEvent({ type: 'click', target: dom.saveBtn });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.strictEqual(
+            postCalls.some((c) => c.params.is_available === 'true' && c.params.date === '2026-12-28'),
+            true
+        );
+
+        // One-click delete removes item without confirm()
+        const delBtns = dom.upcomingList.querySelectorAll('.override-delete-btn');
+        const initialLen = delBtns.length;
+        delBtns[0].dispatchEvent({ type: 'click', target: delBtns[0] });
+        await new Promise((r) => setTimeout(r, 20));
+        assert.strictEqual(dom.upcomingList.querySelectorAll('.override-list-item').length, initialLen - 1);
+        assert.strictEqual(dom.toastContainer.children.length > 0, true);
+        assert.strictEqual(alertCalled, false);
+        assert.strictEqual(confirmCalled, false);
+    });
+});
+
+
