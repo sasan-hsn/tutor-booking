@@ -90,10 +90,12 @@ class StudentDashboardRedesignTests(RoleTestCase):
         self.assertNotIn("Book Your First Lesson", html)
         self.assertIn("awaiting", html.lower())
 
-        # Pending Requests strip appears directly above Upcoming Lessons
-        self.assertLess(html.index("Pending Requests"), html.index("Upcoming Lessons"))
+        # Pending Requests strip appears directly BELOW Upcoming Lessons
+        self.assertLess(html.index("Upcoming Lessons"), html.index("Pending Requests"))
 
-    def test_populated_student_dashboard_has_header_arrows_and_no_left_column(self):
+    def test_populated_student_dashboard_orders_upcoming_pending_past_and_uses_edge_arrows(
+        self,
+    ):
         self._create_booking(status=Booking.Status.PENDING, hours_offset=72)
         self._create_booking(status=Booking.Status.CONFIRMED, hours_offset=24)
         self._create_booking(
@@ -107,11 +109,11 @@ class StudentDashboardRedesignTests(RoleTestCase):
         html = response.content.decode("utf-8")
 
         self.assertNotIn('class="lessons-actions"', html)
-        self.assertIn('data-scroll-target="lessonCardsScroll"', html)
-        self.assertIn('data-scroll-target="pastLessonCardsScroll"', html)
-        self.assertIn("Pending Requests", html)
-        self.assertIn("Upcoming Lessons", html)
-        self.assertIn("Past Lessons", html)
+        self.assertNotIn("section-scroll-arrows", html)
+        self.assertIn("scroll-arrow-left", html)
+        self.assertIn("scroll-arrow-right", html)
+        self.assertLess(html.index("Upcoming Lessons"), html.index("Pending Requests"))
+        self.assertLess(html.index("Pending Requests"), html.index("Past Lessons"))
 
 
 class UnifiedLessonCardsTests(RoleTestCase):
@@ -266,6 +268,37 @@ class UnifiedLessonCardsTests(RoleTestCase):
                 if client is self.student_client:
                     self.assertIn("badge-leave-review", html)
                     self.assertIn("bi-star", html)
+
+    def test_past_cards_render_compact_rating_chip_instead_of_standalone_star_row(self):
+        from booking.models import Review
+
+        now = timezone.now()
+        reviewed_booking = self._create_booking(
+            start_at=now - timedelta(days=2),
+            end_at=now - timedelta(days=2) + timedelta(minutes=50),
+            lesson_type=Booking.LessonType.REGULAR,
+            duration_minutes=50,
+            status=Booking.Status.COMPLETED,
+        )
+        Review.objects.create(
+            student=self.student_user,
+            booking=reviewed_booking,
+            rating=5,
+            comment="Awesome!",
+        )
+
+        for url_name, client in (
+            ("booking:student_dashboard", self.student_client),
+            ("booking:teacher_dashboard", self.teacher_client),
+        ):
+            for params in ({}, {"section": "past", "page": 1}):
+                headers = {"HTTP_X_REQUESTED_WITH": "XMLHttpRequest"} if params else {}
+                resp = client.get(reverse(url_name), params, **headers)
+                self.assertEqual(resp.status_code, 200)
+                html = resp.content.decode("utf-8")
+                self.assertIn("badge-rating-chip", html)
+                self.assertIn("bi-star-fill", html)
+                self.assertNotIn('class="review-stars"', html)
 
 
 class TeacherDashboardCleanupTests(RoleTestCase):

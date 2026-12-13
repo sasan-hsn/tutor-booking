@@ -669,27 +669,8 @@ select.form-select::-ms-expand {
     right: 8px;
 }
 
-.scroll-arrow.is-hidden,
-.section-scroll-arrows.is-hidden {
-    display: none;
-}
-
-.section-scroll-arrows {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-}
-
-.scroll-arrow.scroll-arrow-inline {
-    position: static;
-    top: auto;
-    left: auto;
-    right: auto;
-    transform: none;
-    width: 32px;
-    height: 32px;
-    font-size: 0.85rem;
-    box-shadow: var(--shadow-sm);
+.scroll-arrow.is-hidden {
+    display: none !important;
 }
 
 .scroll-arrow:disabled {
@@ -1426,9 +1407,10 @@ select.form-select::-ms-expand {
 
 .dashboard-content h2,
 .dashboard-content .section-heading {
-    font-size: clamp(1.15rem, 1.5vw, 1.35rem);
-    line-height: 1.3;
-    letter-spacing: -0.015em;
+    font-size: clamp(1.3rem, 1.8vw, 1.45rem);
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
     color: var(--text-main);
 }
 
@@ -1484,6 +1466,29 @@ select.form-select::-ms-expand {
     min-width: 0;
     display: flex;
     align-items: stretch;
+    overflow: visible;
+}
+
+@media (min-width: 768px) {
+    .lesson-cards-wrapper:not(.testimonials-cards-wrapper) .scroll-arrow {
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.18s ease, background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .lesson-cards-wrapper:not(.testimonials-cards-wrapper):hover .scroll-arrow,
+    .lesson-cards-wrapper:not(.testimonials-cards-wrapper):focus-within .scroll-arrow {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .lesson-cards-wrapper:not(.testimonials-cards-wrapper) .scroll-arrow-left {
+        left: -16px;
+    }
+
+    .lesson-cards-wrapper:not(.testimonials-cards-wrapper) .scroll-arrow-right {
+        right: -16px;
+    }
 }
 
 .lesson-cards-scroll {
@@ -1526,7 +1531,7 @@ select.form-select::-ms-expand {
 }
 
 .lesson-card {
-    flex: 0 0 300px;
+    flex: 0 0 328px;
     scroll-snap-align: start;
     background-color: var(--bg-card);
     border: 1px solid var(--border-soft);
@@ -1535,7 +1540,7 @@ select.form-select::-ms-expand {
     padding: 1rem;
     display: flex;
     align-items: flex-start;
-    gap: 1rem;
+    gap: 0.85rem;
     transition: box-shadow 0.2s ease;
     cursor: pointer;
 }
@@ -1556,7 +1561,7 @@ select.form-select::-ms-expand {
 
 @media (max-width: 575.98px) {
     .lesson-card {
-        flex: 0 0 min(300px, 100%);
+        flex: 0 0 min(320px, 100%);
     }
 }
 
@@ -1566,7 +1571,7 @@ select.form-select::-ms-expand {
     align-items: center;
     line-height: 1.1;
     border-right: 1px solid var(--border-soft);
-    padding-right: 1rem;
+    padding-right: 0.85rem;
     flex-shrink: 0;
 }
 
@@ -1601,18 +1606,20 @@ select.form-select::-ms-expand {
 .lesson-card-time-row {
     display: flex;
     align-items: baseline;
-    gap: 0.35rem;
-    flex-wrap: wrap;
+    gap: 0.3rem;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    max-width: 100%;
 }
 
 .lesson-card-time {
     font-weight: 700;
-    font-size: 0.95rem;
+    font-size: 0.9rem;
 }
 
 .lesson-card-time-sep {
     color: var(--text-muted);
-    font-size: 0.85rem;
+    font-size: 0.82rem;
 }
 
 .lesson-card-time-row .badge-duration {
@@ -1620,7 +1627,7 @@ select.form-select::-ms-expand {
     border: none;
     padding: 0;
     border-radius: 0;
-    font-size: 0.8rem;
+    font-size: 0.78rem;
     font-weight: 500;
     color: var(--text-muted);
 }
@@ -1851,6 +1858,24 @@ select.form-select::-ms-expand {
     font-weight: 600;
 }
 
+.badge-rating-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: var(--radius-full);
+    background-color: var(--status-warning-soft);
+    color: var(--status-warning-text);
+    font-size: 0.72rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.badge-rating-chip i {
+    color: var(--accent-amber);
+    font-size: 0.7rem;
+}
+
 /* Pending Requests Strip & Welcome Card */
 .pending-requests-count {
     background-color: var(--status-warning-soft);
@@ -1989,7 +2014,7 @@ select.form-select::-ms-expand {
 }
 
 .empty-state-compact {
-    padding: 1.5rem 1.25rem;
+    padding: 1rem 1.25rem;
 }
 
 /* Empty State */

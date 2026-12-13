@@ -924,22 +924,17 @@ describe('PR-R2-03 Dashboard Scroll Arrows, Join Window Badges & Modal UX', () =
         global.fetch = originalFetch;
     });
 
-    test('initLessonCardsScroll wires header arrows via data-scroll-target and auto-hides when no scroll needed', () => {
+    test('initLessonCardsScroll smart-hides side edge arrows at scroll bounds and when no scroll needed', () => {
         const { initLessonCardsScroll } = require('./main.js');
 
         const doc = new MockDocument();
-        const headerArrows = doc.createElement('div');
-        headerArrows.classList.add('section-scroll-arrows');
-        headerArrows.dataset.scrollTarget = 'lessonCardsScroll';
+        const wrapper = doc.createElement('div');
+        wrapper.classList.add('lesson-cards-wrapper');
         const leftArrow = doc.createElement('button');
         leftArrow.classList.add('scroll-arrow', 'scroll-arrow-left');
         const rightArrow = doc.createElement('button');
         rightArrow.classList.add('scroll-arrow', 'scroll-arrow-right');
-        headerArrows.appendChild(leftArrow);
-        headerArrows.appendChild(rightArrow);
 
-        const wrapper = doc.createElement('div');
-        wrapper.classList.add('lesson-cards-wrapper');
         const scrollEl = doc.createElement('div');
         scrollEl.id = 'lessonCardsScroll';
         scrollEl.classList.add('lesson-cards-scroll');
@@ -950,16 +945,11 @@ describe('PR-R2-03 Dashboard Scroll Arrows, Join Window Badges & Modal UX', () =
         const scrollCalls = [];
         scrollEl.scrollBy = (opts) => scrollCalls.push(opts);
 
+        wrapper.appendChild(leftArrow);
         wrapper.appendChild(scrollEl);
-        doc.appendChild(headerArrows);
+        wrapper.appendChild(rightArrow);
         doc.appendChild(wrapper);
 
-        doc.querySelector = (sel) => {
-            if (sel === '.section-scroll-arrows[data-scroll-target="lessonCardsScroll"]') {
-                return headerArrows;
-            }
-            return MockDocument.prototype.querySelector.call(doc, sel);
-        };
         global.document = doc;
         global.window = {
             location: { pathname: '/dashboard/student/', hash: '' },
@@ -967,21 +957,35 @@ describe('PR-R2-03 Dashboard Scroll Arrows, Join Window Badges & Modal UX', () =
         };
 
         initLessonCardsScroll();
-        // Fits without scrolling and hasNext=false -> header arrows auto-hidden
-        assert.strictEqual(headerArrows.classList.contains('is-hidden'), true);
+        // Fits without scrolling and hasNext=false -> both arrows completely hidden
+        assert.strictEqual(leftArrow.classList.contains('is-hidden'), true);
+        assert.strictEqual(rightArrow.classList.contains('is-hidden'), true);
         assert.strictEqual(leftArrow.disabled, true);
         assert.strictEqual(rightArrow.disabled, true);
 
-        // Now simulate overflowing content
+        // Overflowing at scrollLeft = 0 -> leftArrow hidden, rightArrow visible
         scrollEl.scrollWidth = 1000;
         scrollEl.dispatchEvent({ type: 'scroll' });
-        assert.strictEqual(headerArrows.classList.contains('is-hidden'), false);
+        assert.strictEqual(leftArrow.classList.contains('is-hidden'), true);
+        assert.strictEqual(rightArrow.classList.contains('is-hidden'), false);
         assert.strictEqual(leftArrow.disabled, true);
         assert.strictEqual(rightArrow.disabled, false);
 
         rightArrow.dispatchEvent({ type: 'click' });
         assert.strictEqual(scrollCalls.length, 1);
         assert.strictEqual(scrollCalls[0].left, 320);
+
+        // Scrolled to middle -> both arrows visible
+        scrollEl.scrollLeft = 100;
+        scrollEl.dispatchEvent({ type: 'scroll' });
+        assert.strictEqual(leftArrow.classList.contains('is-hidden'), false);
+        assert.strictEqual(rightArrow.classList.contains('is-hidden'), false);
+
+        // Scrolled to end -> leftArrow visible, rightArrow hidden
+        scrollEl.scrollLeft = 400;
+        scrollEl.dispatchEvent({ type: 'scroll' });
+        assert.strictEqual(leftArrow.classList.contains('is-hidden'), false);
+        assert.strictEqual(rightArrow.classList.contains('is-hidden'), true);
     });
 
     test('updateLessonJoinWindows never re-injects Regular Lesson badge and preserves Package badge', () => {

@@ -2,17 +2,23 @@
 
 {% if upcoming_bookings %}
 <div class="lesson-cards-wrapper">
+    <button type="button" class="scroll-arrow scroll-arrow-left" aria-label="Scroll left">
+        <i class="bi bi-chevron-left"></i>
+    </button>
     <div class="lesson-cards-scroll" id="lessonCardsScroll" data-section="upcoming" data-ajax-url="{% if user.teacher_profile %}{% url 'booking:teacher_dashboard' %}{% else %}{% url 'booking:student_dashboard' %}{% endif %}">
         {% include 'partials/_lesson_card_items.html' %}
         {% if upcoming_has_next %}
         <div class="carousel-sentinel" data-section="upcoming" data-next-page="2"></div>
         {% endif %}
     </div>
+    <button type="button" class="scroll-arrow scroll-arrow-right" aria-label="Scroll right">
+        <i class="bi bi-chevron-right"></i>
+    </button>
 </div>
 {% elif not user.teacher_profile %}
     {% if pending_bookings %}
     <div class="empty-state empty-state-compact flex-grow-1" id="pendingOnlyEmptyState">
-        <p class="mb-0">No confirmed lessons yet. Your pending request above is awaiting teacher confirmation.</p>
+        <p class="mb-0">No confirmed lessons yet. Your pending request below is awaiting teacher confirmation.</p>
     </div>
     {% else %}
     <div class="welcome-lesson-card flex-grow-1">

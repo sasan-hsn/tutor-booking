@@ -124,13 +124,8 @@ function initLessonCardsScroll() {
         const wrapper = scrollEl.closest('.lesson-cards-wrapper');
         if (!wrapper) return;
 
-        const headerArrows = scrollEl.id
-            ? document.querySelector(`.section-scroll-arrows[data-scroll-target="${scrollEl.id}"]`)
-            : null;
-        const leftArrow = (headerArrows && headerArrows.querySelector('.scroll-arrow-left'))
-            || wrapper.querySelector('.scroll-arrow-left');
-        const rightArrow = (headerArrows && headerArrows.querySelector('.scroll-arrow-right'))
-            || wrapper.querySelector('.scroll-arrow-right');
+        const leftArrow = wrapper.querySelector('.scroll-arrow-left');
+        const rightArrow = wrapper.querySelector('.scroll-arrow-right');
         const scrollAmount = 320;
 
         let sentinel = scrollEl.querySelector('.carousel-sentinel');
@@ -145,22 +140,18 @@ function initLessonCardsScroll() {
 
         function updateArrows() {
             const noScrollNeeded = (scrollEl.scrollWidth <= scrollEl.clientWidth + 1) && !hasNext;
-            const isAtStart = scrollEl.scrollLeft <= 0;
+            const isAtStart = scrollEl.scrollLeft <= 1;
             const isAtEnd = scrollEl.scrollLeft + scrollEl.clientWidth >= scrollEl.scrollWidth - 1;
-            const isRightDisabled = noScrollNeeded || (isAtEnd && !hasNext);
-
-            if (headerArrows) {
-                headerArrows.classList.toggle('is-hidden', noScrollNeeded);
-            } else {
-                if (leftArrow) leftArrow.classList.toggle('is-hidden', noScrollNeeded);
-                if (rightArrow) rightArrow.classList.toggle('is-hidden', noScrollNeeded);
-            }
+            const isLeftHidden = noScrollNeeded || isAtStart;
+            const isRightHidden = noScrollNeeded || (isAtEnd && !hasNext);
 
             if (leftArrow) {
-                leftArrow.disabled = noScrollNeeded || isAtStart;
+                leftArrow.disabled = isLeftHidden;
+                leftArrow.classList.toggle('is-hidden', isLeftHidden);
             }
             if (rightArrow) {
-                rightArrow.disabled = isRightDisabled;
+                rightArrow.disabled = isRightHidden;
+                rightArrow.classList.toggle('is-hidden', isRightHidden);
             }
         }
 
