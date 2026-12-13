@@ -4,14 +4,14 @@ const assert = require('node:assert');
 const TeacherCalendar = require('./teacher_calendar.js');
 
 describe('TeacherCalendar Module', () => {
-    test('buildCalendarConfig uses timeGridWeek on desktop and listWeek on mobile with UTC wall-clock settings', () => {
+    test('buildCalendarConfig defaults to dayGridMonth on both desktop and mobile with UTC wall-clock settings', () => {
         const desktopCfg = TeacherCalendar.buildCalendarConfig({
             viewportWidth: 1280,
             nowIso: '2026-12-09T22:30:00',
             eventsUrl: '/dashboard/teacher/calendar/events/',
         });
-        assert.strictEqual(desktopCfg.initialView, 'timeGridWeek');
-        assert.strictEqual(desktopCfg.height, 600);
+        assert.strictEqual(desktopCfg.initialView, 'dayGridMonth');
+        assert.strictEqual(desktopCfg.height, 'auto');
         assert.strictEqual(desktopCfg.dayMaxEvents, 3);
         assert.strictEqual(desktopCfg.fixedWeekCount, false);
         assert.strictEqual(desktopCfg.timeZone, 'UTC');
@@ -28,7 +28,7 @@ describe('TeacherCalendar Module', () => {
             nowIso: '2026-12-09T22:30:00',
             eventsUrl: '/dashboard/teacher/calendar/events/',
         });
-        assert.strictEqual(mobileCfg.initialView, 'listWeek');
+        assert.strictEqual(mobileCfg.initialView, 'dayGridMonth');
         assert.strictEqual(mobileCfg.height, 'auto');
     });
 

@@ -192,10 +192,9 @@
             ? options.viewportWidth
             : (typeof window !== 'undefined' ? window.innerWidth : 1024);
         const isMobile = width < 768;
-        const timeGridHeight = getTimeGridHeight();
 
         const config = {
-            initialView: isMobile ? 'listWeek' : 'timeGridWeek',
+            initialView: 'dayGridMonth',
             timeZone: 'UTC',
             now: options.nowIso || undefined,
             nowIndicator: true,
@@ -204,7 +203,7 @@
             firstDay: 1,
             dayMaxEvents: 3,
             fixedWeekCount: false,
-            height: isMobile ? 'auto' : timeGridHeight,
+            height: 'auto',
             expandRows: true,
             slotEventOverlap: false,
             displayEventEnd: false,
