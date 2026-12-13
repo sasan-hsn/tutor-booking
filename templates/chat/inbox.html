@@ -1,11 +1,13 @@
 {% extends "dashboard_base.html" %}
 {% load static humanize avatar_tags %}
 
-{% block title %}Messages – {{ site_name }}{% endblock %}
+{% block title %}Messages{% if default_teacher %} – English with {{ default_teacher.display_name }}{% elif user.teacher_profile %} – English with {{ user.teacher_profile.display_name }}{% endif %}{% endblock %}
+
+{% block dashboard_content_class %} dashboard-content--flush{% endblock %}
 
 {% block page_content %}
-<div class="chat-split-container container-fluid px-0 px-md-3 py-2">
-    <div class="chat-split-layout shadow-sm">
+<div class="chat-split-container container-fluid p-0">
+    <div class="chat-split-layout">
         <!-- Left Pane: Scrollable Conversation List -->
         <aside class="chat-split-sidebar" aria-label="Conversations List">
             <div class="inbox-header d-flex align-items-center justify-content-between">
@@ -17,13 +19,13 @@
         </aside>
 
         <!-- Right Pane: Desktop Selection Placeholder (hidden on mobile) -->
-        <main class="chat-split-main d-none d-md-flex align-items-center justify-content-center" aria-label="Active Conversation">
+        <section class="chat-split-main d-none d-md-flex align-items-center justify-content-center" aria-label="Active Conversation">
             <div class="chat-placeholder-pane d-flex flex-column align-items-center justify-content-center">
                 <i class="bi bi-chat-square-text fs-1 text-secondary mb-3"></i>
                 <h5 class="fw-semibold text-secondary">Select a conversation to start messaging</h5>
                 <p class="text-muted small mb-0">Choose a student from the list to view your conversation history and send messages.</p>
             </div>
-        </main>
+        </section>
     </div>
 </div>
 {% endblock %}

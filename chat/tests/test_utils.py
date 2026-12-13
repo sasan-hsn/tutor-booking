@@ -1,4 +1,7 @@
 import time
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -8,6 +11,7 @@ from chat.utils import (
     CHAT_RATE_LIMIT,
     CHAT_RATE_WINDOW_SECONDS,
     check_chat_rate_limit,
+    format_compact_relative_time,
     linkify_message_text,
     record_chat_message,
 )
@@ -96,3 +100,44 @@ class ChatRateLimitingTests(TestCase):
             allowed, remaining = check_chat_rate_limit(user_id=1, ip="1.2.3.4")
             self.assertTrue(allowed)
             self.assertEqual(remaining, 0)
+
+
+class CompactRelativeTimeTests(TestCase):
+    def test_compact_relative_time_ranges_and_timezone_date_fallback(self):
+        now = datetime(2026, 12, 13, 15, 0, tzinfo=dt_timezone.utc)
+        user_ny = SimpleNamespace(timezone="America/New_York")
+        user_tehran = SimpleNamespace(timezone="Asia/Tehran")
+
+        self.assertEqual(format_compact_relative_time(None, now=now), "")
+        self.assertEqual(
+            format_compact_relative_time(now - timedelta(seconds=20), now=now),
+            "Just now",
+        )
+        self.assertEqual(
+            format_compact_relative_time(now - timedelta(minutes=12), now=now),
+            "12m ago",
+        )
+        self.assertEqual(
+            format_compact_relative_time(now - timedelta(hours=4), now=now),
+            "4h ago",
+        )
+        self.assertEqual(
+            format_compact_relative_time(now - timedelta(days=5), now=now),
+            "5d ago",
+        )
+
+        # 2026-12-05 22:00 UTC (>7 days before Dec 13) == Dec 5 in NY (-5h), Dec 6 in Tehran (+3:30h)
+        older = datetime(2026, 12, 5, 22, 0, tzinfo=dt_timezone.utc)
+        self.assertEqual(
+            format_compact_relative_time(older, user=user_ny, now=now), "Dec 5"
+        )
+        self.assertEqual(
+            format_compact_relative_time(older, user=user_tehran, now=now), "Dec 6"
+        )
+
+        # Previous year includes year
+        prev_year = datetime(2025, 11, 4, 12, 0, tzinfo=dt_timezone.utc)
+        self.assertEqual(
+            format_compact_relative_time(prev_year, user=user_ny, now=now),
+            "Nov 4, 2025",
+        )

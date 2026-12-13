@@ -1,8 +1,11 @@
 import logging
 import math
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from django.core.cache import cache
+from django.utils import timezone
 from django.utils.html import Urlizer, escape
 
 logger = logging.getLogger(__name__)
@@ -44,6 +47,46 @@ class SafeChatUrlizer(Urlizer):
 
 
 _chat_urlizer = SafeChatUrlizer()
+
+
+def format_compact_relative_time(dt, user=None, now=None) -> str:
+    """Format a datetime as a compact relative label ('Just now', '5m ago', '3d ago', 'Dec 6')."""
+    if dt is None:
+        return ""
+    if isinstance(dt, str):
+        try:
+            dt = datetime.fromisoformat(dt)
+        except Exception:
+            return ""
+    if not isinstance(dt, datetime):
+        return ""
+    if timezone.is_naive(dt):
+        dt = timezone.make_aware(dt, timezone.get_current_timezone())
+
+    ref_now = now or timezone.now()
+    if timezone.is_naive(ref_now):
+        ref_now = timezone.make_aware(ref_now, timezone.get_current_timezone())
+
+    elapsed = max(0, int((ref_now - dt).total_seconds()))
+    if elapsed < 60:
+        return "Just now"
+    if elapsed < 3600:
+        return f"{elapsed // 60}m ago"
+    if elapsed < 86400:
+        return f"{elapsed // 3600}h ago"
+    if elapsed < 7 * 86400:
+        return f"{elapsed // 86400}d ago"
+
+    tz_name = getattr(user, "timezone", None) or "UTC"
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = ZoneInfo("UTC")
+    local_dt = timezone.localtime(dt, tz)
+    local_now = timezone.localtime(ref_now, tz)
+    if local_dt.year == local_now.year:
+        return f"{local_dt.strftime('%b')} {local_dt.day}"
+    return f"{local_dt.strftime('%b')} {local_dt.day}, {local_dt.year}"
 
 
 def linkify_message_text(text: str) -> str:

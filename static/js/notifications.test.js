@@ -336,12 +336,14 @@ describe('Notifications Client Module', () => {
         assert.strictEqual(badge.classList.contains('d-none'), false);
         assert.strictEqual(dropdownCountBadge.textContent, '3 unread');
         assert.strictEqual(markAllBtn.disabled, false);
+        assert.strictEqual(markAllBtn.classList.contains('d-none'), false);
 
         notifications.updateUnreadCount(0, { badge, badgeCount, dropdownCountBadge, markAllBtn });
         assert.strictEqual(badgeCount.textContent, '0');
         assert.strictEqual(badge.classList.contains('d-none'), true);
         assert.strictEqual(dropdownCountBadge.textContent, '0 unread');
         assert.strictEqual(markAllBtn.disabled, true);
+        assert.strictEqual(markAllBtn.classList.contains('d-none'), true);
     });
 
     test('prependNotificationItem prepends new notification and maintains 20-item cap', () => {
@@ -659,6 +661,7 @@ describe('Notifications Client Module', () => {
         assert.strictEqual(badgeCount.textContent, '0');
         assert.strictEqual(badge.classList.contains('d-none'), true);
         assert.strictEqual(markAllBtn.disabled, true);
+        assert.strictEqual(markAllBtn.classList.contains('d-none'), true);
     });
 
     test('markNotificationItemReadInDom strips notification-unread class and removes notification dot', () => {
@@ -1266,6 +1269,108 @@ describe('Notifications Client Module', () => {
             client.disconnect();
         } finally {
             global.document.getElementById = origGetById;
+        }
+    });
+
+    test('renderChatPopover renders student recent messages without inline reply form', () => {
+        const bodyEl = global.document.createElement('div');
+        const footerLink = global.document.createElement('a');
+
+        notifications.renderChatPopover({
+            role: 'student',
+            inbox_url: '/messages/',
+            messages: [
+                { id: 1, sender_name: 'Mary Smith', is_own: false, text: 'See you tomorrow!', time_label: '2h ago' },
+                { id: 2, sender_name: 'You', is_own: true, text: 'Thanks <script>alert(1)</script>', time_label: '5m ago' },
+            ],
+        }, bodyEl, footerLink);
+
+        assert.strictEqual(footerLink.getAttribute('href'), '/messages/');
+        assert.strictEqual(footerLink.textContent, 'Open full chat →');
+        assert.strictEqual(bodyEl.querySelectorAll('.chat-popover-msg').length, 2);
+        assert.strictEqual(bodyEl.querySelectorAll('input').length, 0);
+        assert.strictEqual(bodyEl.querySelectorAll('textarea').length, 0);
+        assert.strictEqual(bodyEl.querySelectorAll('form').length, 0);
+        assert.strictEqual(bodyEl.querySelectorAll('script').length, 0);
+        const msgEls = bodyEl.querySelectorAll('.chat-popover-msg');
+        assert.strictEqual(msgEls[1].querySelector('p').textContent, 'Thanks <script>alert(1)</script>');
+    });
+
+    test('renderChatPopover renders teacher thread list with avatar, unread badge, timestamp, and Open Messages link', () => {
+        const bodyEl = global.document.createElement('div');
+        const footerLink = global.document.createElement('a');
+
+        notifications.renderChatPopover({
+            role: 'teacher',
+            inbox_url: '/messages/',
+            threads: [
+                {
+                    conversation_id: 'c-1',
+                    counterpart_name: 'Alice Johnson',
+                    avatar_url: '/media/alice.jpg',
+                    initial: 'A',
+                    color: '#4F7A62',
+                    unread_count: 3,
+                    time_label: '5d ago',
+                    snippet: 'Can we reschedule?',
+                    url: '/messages/c-1/',
+                },
+            ],
+        }, bodyEl, footerLink);
+
+        assert.strictEqual(footerLink.textContent, 'Open Messages →');
+        const rows = bodyEl.querySelectorAll('.chat-popover-thread');
+        assert.strictEqual(rows.length, 1);
+        assert.strictEqual(rows[0].getAttribute('href'), '/messages/c-1/');
+        assert.strictEqual(rows[0].innerHTML.includes('Alice Johnson'), true);
+        assert.strictEqual(rows[0].innerHTML.includes('5d ago'), true);
+        assert.strictEqual(rows[0].innerHTML.includes('Can we reschedule?'), true);
+        assert.strictEqual(rows[0].innerHTML.includes('3'), true);
+    });
+
+    test('initNotifications lazy-loads chat popover on show.bs.dropdown', async () => {
+        const chatPopoverContainer = global.document.createElement('div');
+        chatPopoverContainer.attributes.id = 'chatPopoverContainer';
+        const chatBtn = global.document.getElementById('chatInboxBtn');
+        chatBtn.dataset.popoverUrl = '/messages/recent-popover/';
+        const chatPopoverBody = global.document.createElement('div');
+        chatPopoverBody.attributes.id = 'chatPopoverBody';
+        const chatPopoverFooterLink = global.document.createElement('a');
+        chatPopoverFooterLink.attributes.id = 'chatPopoverFooterLink';
+        chatPopoverContainer.appendChild(chatBtn);
+        chatPopoverContainer.appendChild(chatPopoverBody);
+        chatPopoverContainer.appendChild(chatPopoverFooterLink);
+        global.document.appendChild(chatPopoverContainer);
+
+        const origFetch = global.fetch;
+        global.fetch = async (url, options) => {
+            capturedFetches.push({ url, options });
+            if (url === '/messages/recent-popover/') {
+                return {
+                    ok: true,
+                    json: async () => ({
+                        role: 'student',
+                        inbox_url: '/messages/',
+                        unread_count: 0,
+                        messages: [
+                            { id: 10, sender_name: 'Mary Smith', is_own: false, text: 'Hello!', time_label: '1h ago' },
+                        ],
+                    }),
+                };
+            }
+            return origFetch(url, options);
+        };
+
+        try {
+            const client = notifications.initNotifications({ autoConnectWs: false });
+            chatPopoverContainer.dispatchEvent('show.bs.dropdown');
+            await new Promise((r) => setTimeout(r, 10));
+
+            assert.strictEqual(capturedFetches.some((f) => f.url === '/messages/recent-popover/'), true);
+            assert.strictEqual(chatPopoverBody.querySelectorAll('.chat-popover-msg').length, 1);
+            client.disconnect();
+        } finally {
+            global.fetch = origFetch;
         }
     });
 });

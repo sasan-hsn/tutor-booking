@@ -1318,6 +1318,14 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
             status=Booking.Status.PENDING,
         )
 
+    def _expected_when(self, booking, recipient):
+        local_dt = timezone.localtime(booking.start_at, ZoneInfo(recipient.timezone))
+        hour_12 = local_dt.strftime("%I").lstrip("0") or "12"
+        return (
+            f"{local_dt.strftime('%a, %b')} {local_dt.day} at "
+            f"{hour_12}:{local_dt.strftime('%M')} {local_dt.strftime('%p')}"
+        )
+
     def test_notify_booking_requested_trial_copy(self):
         notif = notify_booking_requested(self.trial_booking)
         self.assertIsNotNone(notif)
@@ -1325,7 +1333,11 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(notif.actor, self.student_user)
         self.assertEqual(notif.event_type, Notification.EventType.BOOKING_REQUESTED)
         self.assertEqual(notif.title, "New Lesson Request")
-        self.assertEqual(notif.message, "John Doe requested a 25-minute Trial Lesson.")
+        expected_when = self._expected_when(self.trial_booking, self.teacher_user)
+        self.assertEqual(
+            notif.message,
+            f"John Doe requested a 25-minute Trial Lesson for {expected_when}.",
+        )
         self.assertEqual(notif.metadata["lesson_type"], "trial")
         self.assertEqual(notif.metadata["lesson_duration"], 25)
 
@@ -1336,8 +1348,10 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(notif.actor, self.student_user)
         self.assertEqual(notif.event_type, Notification.EventType.BOOKING_REQUESTED)
         self.assertEqual(notif.title, "New Lesson Request")
+        expected_when = self._expected_when(self.regular_booking, self.teacher_user)
         self.assertEqual(
-            notif.message, "John Doe requested a 50-minute Regular Lesson."
+            notif.message,
+            f"John Doe requested a 50-minute Regular Lesson for {expected_when}.",
         )
         self.assertEqual(notif.metadata["lesson_type"], "regular")
         self.assertEqual(notif.metadata["lesson_duration"], 50)
@@ -1348,8 +1362,10 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(trial_notif.recipient, self.student_user)
         self.assertEqual(trial_notif.actor, self.teacher_user)
         self.assertEqual(trial_notif.title, "Lesson Confirmed")
+        trial_when = self._expected_when(self.trial_booking, self.student_user)
         self.assertEqual(
-            trial_notif.message, "Your Trial Lesson with Mary Smith has been confirmed."
+            trial_notif.message,
+            f"Your Trial Lesson with Mary Smith on {trial_when} has been confirmed.",
         )
         self.assertEqual(trial_notif.metadata["lesson_type"], "trial")
 
@@ -1358,9 +1374,10 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(regular_notif.recipient, self.student_user)
         self.assertEqual(regular_notif.actor, self.teacher_user)
         self.assertEqual(regular_notif.title, "Lesson Confirmed")
+        regular_when = self._expected_when(self.regular_booking, self.student_user)
         self.assertEqual(
             regular_notif.message,
-            "Your Regular Lesson with Mary Smith has been confirmed.",
+            f"Your Regular Lesson with Mary Smith on {regular_when} has been confirmed.",
         )
         self.assertEqual(regular_notif.metadata["lesson_type"], "regular")
 
@@ -1370,9 +1387,10 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(trial_notif.recipient, self.student_user)
         self.assertEqual(trial_notif.actor, self.teacher_user)
         self.assertEqual(trial_notif.title, "Lesson Request Declined")
+        trial_when = self._expected_when(self.trial_booking, self.student_user)
         self.assertEqual(
             trial_notif.message,
-            "Mary Smith was unable to accept your Trial Lesson request.",
+            f"Mary Smith was unable to accept your Trial Lesson request for {trial_when}.",
         )
         self.assertEqual(trial_notif.metadata["lesson_type"], "trial")
 
@@ -1381,9 +1399,10 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(regular_notif.recipient, self.student_user)
         self.assertEqual(regular_notif.actor, self.teacher_user)
         self.assertEqual(regular_notif.title, "Lesson Request Declined")
+        regular_when = self._expected_when(self.regular_booking, self.student_user)
         self.assertEqual(
             regular_notif.message,
-            "Mary Smith was unable to accept your Regular Lesson request.",
+            f"Mary Smith was unable to accept your Regular Lesson request for {regular_when}.",
         )
         self.assertEqual(regular_notif.metadata["lesson_type"], "regular")
 
@@ -1393,9 +1412,10 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(trial_notif.recipient, self.teacher_user)
         self.assertEqual(trial_notif.actor, self.student_user)
         self.assertEqual(trial_notif.title, "Cancellation Requested")
+        trial_when = self._expected_when(self.trial_booking, self.teacher_user)
         self.assertEqual(
             trial_notif.message,
-            "John Doe requested to cancel their upcoming Trial Lesson.",
+            f"John Doe requested to cancel their Trial Lesson on {trial_when}.",
         )
         self.assertEqual(trial_notif.metadata["lesson_type"], "trial")
 
@@ -1404,9 +1424,10 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(regular_notif.recipient, self.teacher_user)
         self.assertEqual(regular_notif.actor, self.student_user)
         self.assertEqual(regular_notif.title, "Cancellation Requested")
+        regular_when = self._expected_when(self.regular_booking, self.teacher_user)
         self.assertEqual(
             regular_notif.message,
-            "John Doe requested to cancel their upcoming Regular Lesson.",
+            f"John Doe requested to cancel their Regular Lesson on {regular_when}.",
         )
         self.assertEqual(regular_notif.metadata["lesson_type"], "regular")
 
@@ -1416,8 +1437,10 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(trial_notif.recipient, self.student_user)
         self.assertEqual(trial_notif.actor, self.teacher_user)
         self.assertEqual(trial_notif.title, "Lesson Cancelled")
+        trial_when = self._expected_when(self.trial_booking, self.student_user)
         self.assertEqual(
-            trial_notif.message, "Your Trial Lesson with Mary Smith has been cancelled."
+            trial_notif.message,
+            f"Your Trial Lesson with Mary Smith on {trial_when} has been cancelled.",
         )
         self.assertEqual(trial_notif.metadata["lesson_type"], "trial")
 
@@ -1426,9 +1449,10 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(regular_notif.recipient, self.student_user)
         self.assertEqual(regular_notif.actor, self.teacher_user)
         self.assertEqual(regular_notif.title, "Lesson Cancelled")
+        regular_when = self._expected_when(self.regular_booking, self.student_user)
         self.assertEqual(
             regular_notif.message,
-            "Your Regular Lesson with Mary Smith has been cancelled.",
+            f"Your Regular Lesson with Mary Smith on {regular_when} has been cancelled.",
         )
         self.assertEqual(regular_notif.metadata["lesson_type"], "regular")
 
@@ -1437,15 +1461,17 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(len(trial_notifs), 2)
         trial_student_notif, trial_teacher_notif = trial_notifs
         self.assertEqual(trial_student_notif.title, "Lesson Request Expired")
+        trial_student_when = self._expected_when(self.trial_booking, self.student_user)
+        trial_teacher_when = self._expected_when(self.trial_booking, self.teacher_user)
         self.assertEqual(
             trial_student_notif.message,
-            "Your Trial Lesson request with Mary Smith has expired.",
+            f"Your Trial Lesson request with Mary Smith for {trial_student_when} has expired.",
         )
         self.assertEqual(trial_student_notif.metadata["lesson_type"], "trial")
         self.assertEqual(trial_teacher_notif.title, "Lesson Request Expired")
         self.assertEqual(
             trial_teacher_notif.message,
-            "The Trial Lesson request from John Doe has expired.",
+            f"The Trial Lesson request from John Doe for {trial_teacher_when} has expired.",
         )
         self.assertEqual(trial_teacher_notif.metadata["lesson_type"], "trial")
 
@@ -1453,15 +1479,21 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(len(regular_notifs), 2)
         regular_student_notif, regular_teacher_notif = regular_notifs
         self.assertEqual(regular_student_notif.title, "Lesson Request Expired")
+        regular_student_when = self._expected_when(
+            self.regular_booking, self.student_user
+        )
+        regular_teacher_when = self._expected_when(
+            self.regular_booking, self.teacher_user
+        )
         self.assertEqual(
             regular_student_notif.message,
-            "Your Regular Lesson request with Mary Smith has expired.",
+            f"Your Regular Lesson request with Mary Smith for {regular_student_when} has expired.",
         )
         self.assertEqual(regular_student_notif.metadata["lesson_type"], "regular")
         self.assertEqual(regular_teacher_notif.title, "Lesson Request Expired")
         self.assertEqual(
             regular_teacher_notif.message,
-            "The Regular Lesson request from John Doe has expired.",
+            f"The Regular Lesson request from John Doe for {regular_teacher_when} has expired.",
         )
         self.assertEqual(regular_teacher_notif.metadata["lesson_type"], "regular")
 
@@ -1510,9 +1542,10 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(notif.event_type, Notification.EventType.LESSON_REMINDER_24H)
         self.assertEqual(notif.level, Notification.Level.INFO)
         self.assertEqual(notif.title, "Upcoming Lesson Reminder")
+        expected_when = self._expected_when(self.trial_booking, self.student_user)
         self.assertEqual(
             notif.message,
-            "Your 25-minute Trial Lesson with Mary Smith is scheduled for tomorrow.",
+            f"Your 25-minute Trial Lesson with Mary Smith is scheduled for tomorrow ({expected_when}).",
         )
         expected_url = (
             f"{reverse('booking:student_dashboard')}#booking-{self.trial_booking.id}"
@@ -1522,6 +1555,34 @@ class BookingInPlatformNotificationCopyTests(RoleTestCase):
         self.assertEqual(notif.metadata["lesson_duration"], 25)
         self.assertEqual(notif.metadata["lesson_type"], "trial")
         self.assertEqual(notif.metadata["participant_name"], "Mary Smith")
+
+    def test_notifications_format_start_at_in_exact_recipient_timezone_literals(self):
+        """Fixed UTC instant renders in Asia/Tehran (+03:30) for teacher and America/New_York (-05:00) for student."""
+        fixed_start = timezone.datetime(2026, 12, 10, 16, 0, tzinfo=dt_timezone.utc)
+        fixed_booking = Booking.objects.create(
+            student=self.student_user,
+            teacher=self.teacher,
+            start_at=fixed_start,
+            end_at=fixed_start + timedelta(minutes=50),
+            duration_minutes=50,
+            lesson_type=Booking.LessonType.REGULAR,
+            price=self.teacher.lesson_price,
+            status=Booking.Status.PENDING,
+        )
+
+        # 16:00 UTC == 7:30 PM in Asia/Tehran (+03:30)
+        teacher_req = notify_booking_requested(fixed_booking)
+        self.assertEqual(
+            teacher_req.message,
+            "John Doe requested a 50-minute Regular Lesson for Thu, Dec 10 at 7:30 PM.",
+        )
+
+        # 16:00 UTC == 11:00 AM in America/New_York (EST, -05:00)
+        student_conf = notify_booking_confirmed(fixed_booking)
+        self.assertEqual(
+            student_conf.message,
+            "Your Regular Lesson with Mary Smith on Thu, Dec 10 at 11:00 AM has been confirmed.",
+        )
 
     def test_notify_lesson_reminder_1h_student_copy_and_attributes(self):
         notif = notify_lesson_reminder_1h_student(self.regular_booking)

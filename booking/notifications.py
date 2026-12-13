@@ -1,6 +1,8 @@
 import logging
+from zoneinfo import ZoneInfo
 
 from django.urls import reverse
+from django.utils import timezone
 
 from notifications.models import Notification
 from notifications.services import (
@@ -9,6 +11,21 @@ from notifications.services import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _format_booking_when(booking, recipient) -> str:
+    """Format booking.start_at in the recipient's profile timezone (e.g. 'Thu, Dec 10 at 11:00 AM')."""
+    tz_name = getattr(recipient, "timezone", None) or "UTC"
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = ZoneInfo("UTC")
+    local_start = timezone.localtime(booking.start_at, tz)
+    hour_12 = local_start.strftime("%I").lstrip("0") or "12"
+    return (
+        f"{local_start.strftime('%a, %b')} {local_start.day} at "
+        f"{hour_12}:{local_start.strftime('%M')} {local_start.strftime('%p')}"
+    )
 
 
 def _build_booking_metadata(booking, participant_name: str) -> dict:
@@ -29,13 +46,14 @@ def notify_booking_requested(booking):
         action_url = reverse("booking:teacher_dashboard")
         metadata = _build_booking_metadata(booking, booking.student_display_name)
         lesson_type = booking.get_lesson_type_display()
+        when = _format_booking_when(booking, teacher_user)
         return create_and_send_notification(
             recipient=teacher_user,
             actor=booking.student,
             event_type=Notification.EventType.BOOKING_REQUESTED,
             level=Notification.Level.INFO,
             title="New Lesson Request",
-            message=f"{booking.student_display_name} requested a {booking.duration_minutes}-minute {lesson_type}.",
+            message=f"{booking.student_display_name} requested a {booking.duration_minutes}-minute {lesson_type} for {when}.",
             action_url=action_url,
             metadata=metadata,
         )
@@ -52,13 +70,14 @@ def notify_booking_confirmed(booking):
         action_url = reverse("booking:student_dashboard")
         metadata = _build_booking_metadata(booking, booking.teacher_display_name)
         lesson_type = booking.get_lesson_type_display()
+        when = _format_booking_when(booking, booking.student)
         return create_and_send_notification(
             recipient=booking.student,
             actor=booking.teacher.user,
             event_type=Notification.EventType.BOOKING_CONFIRMED,
             level=Notification.Level.SUCCESS,
             title="Lesson Confirmed",
-            message=f"Your {lesson_type} with {booking.teacher_display_name} has been confirmed.",
+            message=f"Your {lesson_type} with {booking.teacher_display_name} on {when} has been confirmed.",
             action_url=action_url,
             metadata=metadata,
         )
@@ -75,13 +94,14 @@ def notify_booking_declined(booking):
         action_url = reverse("booking:student_dashboard")
         metadata = _build_booking_metadata(booking, booking.teacher_display_name)
         lesson_type = booking.get_lesson_type_display()
+        when = _format_booking_when(booking, booking.student)
         return create_and_send_notification(
             recipient=booking.student,
             actor=booking.teacher.user,
             event_type=Notification.EventType.BOOKING_DECLINED,
             level=Notification.Level.WARNING,
             title="Lesson Request Declined",
-            message=f"{booking.teacher_display_name} was unable to accept your {lesson_type} request.",
+            message=f"{booking.teacher_display_name} was unable to accept your {lesson_type} request for {when}.",
             action_url=action_url,
             metadata=metadata,
         )
@@ -99,13 +119,14 @@ def notify_cancellation_requested(booking):
         action_url = reverse("booking:teacher_dashboard")
         metadata = _build_booking_metadata(booking, booking.student_display_name)
         lesson_type = booking.get_lesson_type_display()
+        when = _format_booking_when(booking, teacher_user)
         return create_and_send_notification(
             recipient=teacher_user,
             actor=booking.student,
             event_type=Notification.EventType.CANCELLATION_REQUESTED,
             level=Notification.Level.WARNING,
             title="Cancellation Requested",
-            message=f"{booking.student_display_name} requested to cancel their upcoming {lesson_type}.",
+            message=f"{booking.student_display_name} requested to cancel their {lesson_type} on {when}.",
             action_url=action_url,
             metadata=metadata,
         )
@@ -125,13 +146,14 @@ def notify_booking_cancelled(booking, cancelled_by=None):
         metadata = _build_booking_metadata(booking, booking.teacher_display_name)
         actor = cancelled_by if cancelled_by is not None else booking.teacher.user
         lesson_type = booking.get_lesson_type_display()
+        when = _format_booking_when(booking, booking.student)
         return create_and_send_notification(
             recipient=booking.student,
             actor=actor,
             event_type=Notification.EventType.BOOKING_CANCELLED,
             level=Notification.Level.WARNING,
             title="Lesson Cancelled",
-            message=f"Your {lesson_type} with {booking.teacher_display_name} has been cancelled.",
+            message=f"Your {lesson_type} with {booking.teacher_display_name} on {when} has been cancelled.",
             action_url=action_url,
             metadata=metadata,
         )
@@ -152,13 +174,14 @@ def notify_booking_expired(booking):
         student_metadata = _build_booking_metadata(
             booking, booking.teacher_display_name
         )
+        student_when = _format_booking_when(booking, booking.student)
         notif_student = create_and_send_notification(
             recipient=booking.student,
             actor=None,
             event_type=Notification.EventType.BOOKING_EXPIRED,
             level=Notification.Level.WARNING,
             title="Lesson Request Expired",
-            message=f"Your {lesson_type} request with {booking.teacher_display_name} has expired.",
+            message=f"Your {lesson_type} request with {booking.teacher_display_name} for {student_when} has expired.",
             action_url=action_url_student,
             metadata=student_metadata,
         )
@@ -176,13 +199,14 @@ def notify_booking_expired(booking):
         teacher_metadata = _build_booking_metadata(
             booking, booking.student_display_name
         )
+        teacher_when = _format_booking_when(booking, teacher_user)
         notif_teacher = create_and_send_notification(
             recipient=teacher_user,
             actor=None,
             event_type=Notification.EventType.BOOKING_EXPIRED,
             level=Notification.Level.WARNING,
             title="Lesson Request Expired",
-            message=f"The {lesson_type} request from {booking.student_display_name} has expired.",
+            message=f"The {lesson_type} request from {booking.student_display_name} for {teacher_when} has expired.",
             action_url=action_url_teacher,
             metadata=teacher_metadata,
         )
@@ -224,13 +248,14 @@ def notify_lesson_reminder_24h_student(booking):
         action_url = f"{reverse('booking:student_dashboard')}#booking-{booking.id}"
         metadata = _build_booking_metadata(booking, booking.teacher_display_name)
         lesson_type = booking.get_lesson_type_display()
+        when = _format_booking_when(booking, booking.student)
         return create_and_send_notification(
             recipient=booking.student,
             actor=None,
             event_type=Notification.EventType.LESSON_REMINDER_24H,
             level=Notification.Level.INFO,
             title="Upcoming Lesson Reminder",
-            message=f"Your {booking.duration_minutes}-minute {lesson_type} with {booking.teacher_display_name} is scheduled for tomorrow.",
+            message=f"Your {booking.duration_minutes}-minute {lesson_type} with {booking.teacher_display_name} is scheduled for tomorrow ({when}).",
             action_url=action_url,
             metadata=metadata,
         )

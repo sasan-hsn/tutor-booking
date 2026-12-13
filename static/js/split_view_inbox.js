@@ -9,6 +9,24 @@
 }(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
 
+    function formatEventDateTime(isoString, timeZone) {
+        if (!isoString) return '';
+        const dt = new Date(isoString);
+        if (Number.isNaN(dt.getTime())) return '';
+        const opts = {
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+        };
+        try {
+            return dt.toLocaleString('en-US', { ...opts, timeZone: timeZone || 'UTC' });
+        } catch (err) {
+            return dt.toLocaleString('en-US', opts);
+        }
+    }
+
     function getActiveSearchQuery(options = {}) {
         if (typeof options.searchQuery === 'string') {
             return options.searchQuery.trim().toLowerCase();
@@ -312,6 +330,7 @@
     }
 
     return {
+        formatEventDateTime,
         handleIncomingChatNotification,
         syncActiveNavbarBadge,
         filterConversations,

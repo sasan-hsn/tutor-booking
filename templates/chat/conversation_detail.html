@@ -1,12 +1,14 @@
 {% extends "dashboard_base.html" %}
-{% load chat_tags static humanize %}
+{% load chat_tags static humanize avatar_tags %}
 
-{% block title %}Messages with {{ counterpart.get_full_name|default:counterpart.username }} – {{ site_name }}{% endblock %}
+{% block title %}Messages with {{ counterpart.get_full_name|default:counterpart.username }}{% if default_teacher %} – English with {{ default_teacher.display_name }}{% elif user.teacher_profile %} – English with {{ user.teacher_profile.display_name }}{% endif %}{% endblock %}
+
+{% block dashboard_content_class %} dashboard-content--flush{% endblock %}
 
 {% block page_content %}
-<div class="chat-split-container container-fluid px-0 px-md-3 py-2">
+<div class="chat-split-container container-fluid p-0">
     {% if not is_student %}
-    <div class="chat-split-layout shadow-sm">
+    <div class="chat-split-layout">
         <!-- Left Pane: Conversation List (hidden on mobile when conversation is active) -->
         <aside class="chat-split-sidebar d-none d-md-flex" aria-label="Conversations List">
             <div class="inbox-header d-flex align-items-center justify-content-between">
@@ -18,10 +20,10 @@
         </aside>
 
         <!-- Right Pane: Active Conversation Detail -->
-        <main class="chat-split-main w-100" aria-label="Active Conversation">
+        <section class="chat-split-main w-100" aria-label="Active Conversation">
     {% endif %}
 
-    <div class="chat-container {% if is_student %}chat-single-pane shadow-sm{% else %}border-0 rounded-0 h-100{% endif %}" id="chatContainer"
+    <div class="chat-container {% if is_student %}chat-single-pane{% else %}border-0 rounded-0 h-100{% endif %}" id="chatContainer"
          data-conversation-id="{{ conversation.id }}"
          data-current-user-id="{{ user.id }}"
          data-counterpart-id="{{ counterpart.id }}"
@@ -30,33 +32,28 @@
          data-has-more-history="{% if has_more_history %}true{% else %}false{% endif %}"
          data-history-url="{% url 'chat:conversation_history' conversation_id=conversation.id %}"
          data-is-student="{% if is_student %}true{% else %}false{% endif %}"
+         data-user-timezone="{{ user.timezone|default:'UTC' }}"
          data-teacher-dashboard-url="{% url 'booking:teacher_dashboard' %}">
         <div class="chat-header">
-            <div class="d-flex align-items-center gap-3">
+            <div class="d-flex align-items-center gap-3 min-w-0">
                 {% if not is_student %}
                 <a href="{% url 'chat:inbox' %}" class="btn btn-sm btn-outline-secondary d-md-none chat-mobile-back-btn" aria-label="Back to Messages">
                     <i class="bi bi-arrow-left"></i>
                 </a>
                 {% endif %}
-                <div class="d-flex align-items-center gap-2">
-                    <div class="avatar-wrapper">
-                        {% if counterpart.profile_picture %}
-                            <img src="{{ counterpart.profile_picture.url }}" alt="{{ counterpart.username }}" class="rounded-circle" width="40" height="40" style="object-fit: cover;">
-                        {% else %}
-                            <div class="rounded-circle bg-secondary text-white d-flex align-items-center justify-content-center fw-semibold" style="width: 40px; height: 40px;">
-                                {{ counterpart.first_name|default:counterpart.username|slice:":1"|upper }}
-                            </div>
-                        {% endif %}
+                <div class="d-flex align-items-center gap-2 min-w-0">
+                    <div class="avatar-wrapper flex-shrink-0">
+                        {% user_avatar counterpart 40 %}
                     </div>
-                    <div>
-                        <h6 class="mb-0 fw-bold">{{ counterpart.get_full_name|default:counterpart.username }}</h6>
+                    <div class="min-w-0">
+                        <h6 class="mb-0 fw-bold text-truncate">{{ counterpart.get_full_name|default:counterpart.username }}</h6>
                         {% if is_student %}
                         <small class="text-muted text-capitalize">{{ counterpart.role }}</small>
                         {% endif %}
                     </div>
                 </div>
             </div>
-            <div>
+            <div class="flex-shrink-0">
                 {% if is_student and counterpart.teacher_profile %}
                 <a href="{% url 'booking:student_booking' %}" class="btn btn-sm btn-outline-primary">
                     <i class="bi bi-calendar-plus me-1"></i> Book Lesson
@@ -67,44 +64,33 @@
 
         {% if upcoming_booking %}
         <div class="chat-lesson-drawer" id="chatLessonDrawer">
-            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
-                <div class="d-flex align-items-center gap-2">
-                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle p-2 rounded-circle">
-                        <i class="bi bi-calendar-event fs-6"></i>
-                    </span>
-                    <div>
-                        <div class="d-flex align-items-center gap-2">
-                            <span class="fw-bold small text-dark">Next Lesson:</span>
-                            <span class="badge {% if upcoming_booking.status == 'confirmed' %}bg-success{% else %}bg-warning text-dark{% endif %} text-capitalize small">
-                                {{ upcoming_booking.get_status_display }}
-                            </span>
-                            <span class="small text-muted">
-                                {{ upcoming_booking.duration_minutes }}m {{ upcoming_booking.get_lesson_type_display }}
-                            </span>
-                        </div>
-                        <div class="small text-secondary" id="drawerTimeDetails">
-                            {% if is_student %}
-                                {{ upcoming_booking.student_local_start|date:"l, M d, Y" }} · {{ upcoming_booking.student_local_start|date:"g:i A" }} – {{ upcoming_booking.student_local_end|date:"g:i A" }}
-                            {% else %}
-                                {{ upcoming_booking.teacher_local_start|date:"l, M d, Y" }} · {{ upcoming_booking.teacher_local_start|date:"g:i A" }} – {{ upcoming_booking.teacher_local_end|date:"g:i A" }}
-                            {% endif %}
-                        </div>
-                    </div>
-                </div>
-                <div class="d-flex align-items-center gap-2">
-                    {% if upcoming_booking.is_joinable and upcoming_booking.meeting_link %}
-                    <a href="{{ upcoming_booking.meeting_link }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-success fw-semibold">
-                        <i class="bi bi-camera-video-fill me-1"></i> Join Lesson
-                    </a>
+            <button type="button"
+                    class="chat-lesson-summary-btn"
+                    data-booking-id="{{ upcoming_booking.id }}"
+                    aria-label="View next lesson details">
+                <i class="bi bi-calendar-event text-primary flex-shrink-0" aria-hidden="true"></i>
+                <span class="fw-semibold small text-dark text-nowrap">Next Lesson:</span>
+                <span class="badge {% if upcoming_booking.status == 'confirmed' %}bg-success{% else %}bg-warning text-dark{% endif %} text-capitalize small flex-shrink-0">
+                    {{ upcoming_booking.get_status_display }}
+                </span>
+                <span class="small text-muted text-nowrap">
+                    {{ upcoming_booking.duration_minutes }}m {{ upcoming_booking.get_lesson_type_display }}
+                </span>
+                <span class="text-muted small d-none d-sm-inline" aria-hidden="true">·</span>
+                <span class="small text-secondary tabular-nums">
+                    {% if is_student %}
+                        {{ upcoming_booking.student_local_start|date:"D, M j" }} · <span class="text-nowrap">{{ upcoming_booking.student_local_start|date:"g:i" }}&nbsp;{{ upcoming_booking.student_local_start|date:"A" }} – {{ upcoming_booking.student_local_end|date:"g:i" }}&nbsp;{{ upcoming_booking.student_local_end|date:"A" }}</span>
+                    {% else %}
+                        {{ upcoming_booking.teacher_local_start|date:"D, M j" }} · <span class="text-nowrap">{{ upcoming_booking.teacher_local_start|date:"g:i" }}&nbsp;{{ upcoming_booking.teacher_local_start|date:"A" }} – {{ upcoming_booking.teacher_local_end|date:"g:i" }}&nbsp;{{ upcoming_booking.teacher_local_end|date:"A" }}</span>
                     {% endif %}
-                    <a href="{% if is_student %}{% url 'booking:student_dashboard' %}{% else %}{% url 'booking:teacher_dashboard' %}{% endif %}" class="btn btn-sm btn-outline-secondary">
-                        View in Dashboard
-                    </a>
-                    <button type="button" class="btn btn-sm btn-link text-muted p-0 ms-1 text-decoration-none" id="toggleDrawerBtn" aria-expanded="true" aria-label="Toggle lesson context">
-                        <i class="bi bi-chevron-up" id="toggleDrawerIcon"></i>
-                    </button>
-                </div>
-            </div>
+                </span>
+                <i class="bi bi-chevron-right small text-muted d-none d-md-inline" aria-hidden="true"></i>
+            </button>
+            {% if upcoming_booking.is_joinable and upcoming_booking.meeting_link %}
+            <a href="{{ upcoming_booking.meeting_link }}" target="_blank" rel="noopener noreferrer" class="btn-accent btn-sm btn-join-lesson text-decoration-none flex-shrink-0">
+                <i class="bi bi-camera-video-fill me-1"></i> Join Lesson
+            </a>
+            {% endif %}
         </div>
         {% endif %}
 
@@ -126,45 +112,50 @@
             {% else %}
                 {% for message in messages %}
                     {% if message.message_type == 'system_event' %}
-                    <div class="chat-system-event-pill" data-message-id="{{ message.id }}">
+                    <div class="chat-system-divider" data-message-id="{{ message.id }}">
+                        <span class="chat-system-divider-label">
                         {% with start_dt=message.metadata.start_at|local_date_time:user %}
                         {% if message.metadata.event_type == 'booking_requested' %}
                             <i class="bi bi-calendar-plus text-primary"></i>
                             {% if is_student %}
-                                <span>Lesson request submitted for <strong>{{ start_dt|date:"D, M d" }}</strong> ({{ message.metadata.duration_minutes }}m)</span>
+                                <span>Lesson requested · <strong>{{ start_dt|date:"D, M j, g:i A" }}</strong> ({{ message.metadata.duration_minutes }}m)</span>
+                                {% if message.is_actionable_event %}
                                 <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill small">Waiting for confirmation</span>
+                                {% endif %}
                             {% else %}
-                                <span>Lesson request from <strong>{{ message.metadata.student_name|default:conversation.student.username }}</strong> for <strong>{{ start_dt|date:"D, M d" }}</strong> ({{ message.metadata.duration_minutes }}m)</span>
-                                <a href="{% url 'booking:teacher_dashboard' %}" class="pill-action-link">Review Request <i class="bi bi-arrow-right"></i></a>
+                                <span>Lesson request from <strong>{{ message.metadata.student_name|default:conversation.student.username }}</strong> · <strong>{{ start_dt|date:"D, M j, g:i A" }}</strong> ({{ message.metadata.duration_minutes }}m)</span>
+                                {% if message.is_actionable_event %}
+                                <a href="{% url 'booking:teacher_dashboard' %}" class="divider-action-link">Review Request <i class="bi bi-arrow-right"></i></a>
+                                {% endif %}
                             {% endif %}
                         {% elif message.metadata.event_type == 'booking_confirmed' %}
                             <i class="bi bi-check2-circle text-success"></i>
-                            <span>Lesson confirmed for <strong>{{ start_dt|date:"D, M d" }} · {{ start_dt|date:"g:i A" }}</strong> ({{ message.metadata.duration_minutes }}m)</span>
-                            <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill small">Confirmed</span>
+                            <span>Lesson confirmed · <strong>{{ start_dt|date:"D, M j, g:i A" }}</strong> ({{ message.metadata.duration_minutes }}m)</span>
                         {% elif message.metadata.event_type == 'cancellation_requested' %}
                             <i class="bi bi-exclamation-triangle text-warning"></i>
                             {% if is_student %}
-                                <span>Cancellation requested for <strong>{{ start_dt|date:"D, M d" }}</strong></span>
-                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill small">Pending</span>
+                                <span>Cancellation requested · <strong>{{ start_dt|date:"D, M j, g:i A" }}</strong></span>
                             {% else %}
-                                <span>Cancellation requested by <strong>{{ message.metadata.student_name|default:conversation.student.username }}</strong> for <strong>{{ start_dt|date:"D, M d" }}</strong></span>
-                                <a href="{% url 'booking:teacher_dashboard' %}" class="pill-action-link">Review <i class="bi bi-arrow-right"></i></a>
+                                <span>Cancellation requested by <strong>{{ message.metadata.student_name|default:conversation.student.username }}</strong> · <strong>{{ start_dt|date:"D, M j, g:i A" }}</strong></span>
+                                {% if message.is_actionable_event %}
+                                <a href="{% url 'booking:teacher_dashboard' %}" class="divider-action-link">Review <i class="bi bi-arrow-right"></i></a>
+                                {% endif %}
                             {% endif %}
                         {% elif message.metadata.event_type == 'booking_cancelled' %}
                             <i class="bi bi-x-circle text-danger"></i>
-                            <span>Lesson cancelled for <strong>{{ start_dt|date:"D, M d" }}</strong></span>
-                            <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle rounded-pill small">Cancelled</span>
+                            <span>Lesson cancelled · <strong>{{ start_dt|date:"D, M j, g:i A" }}</strong></span>
                         {% else %}
                             <i class="bi bi-info-circle text-secondary"></i>
-                            <span>Booking update for <strong>{{ start_dt|date:"D, M d" }}</strong></span>
+                            <span>Booking update · <strong>{{ start_dt|date:"D, M j, g:i A" }}</strong></span>
                         {% endif %}
                         {% endwith %}
+                        </span>
                     </div>
                     {% else %}
                     <div class="chat-bubble {% if message.sender_id == user.id %}chat-bubble-out{% else %}chat-bubble-in{% endif %}" data-message-id="{{ message.id }}">
                         <div class="chat-text">{{ message.text|chat_linkify|safe }}</div>
                         <div class="chat-meta">
-                            <span>{{ message.created_at|date:"g:i A" }}</span>
+                            <span>{{ message.created_at|local_date_time:user|date:"g:i A" }}</span>
                             {% if message.sender_id == user.id %}
                             <span class="chat-receipt ms-1" data-read="{% if message.id <= counterpart_watermark %}true{% else %}false{% endif %}">
                                 {% if message.id <= counterpart_watermark %}
@@ -214,9 +205,23 @@
         </div>
     </div>
     {% if not is_student %}
-        </main>
+        </section>
     </div>
     {% endif %}
+</div>
+
+<div class="modal fade" id="lessonDetailModal"
+     data-url="{% if is_student %}{% url 'booking:lesson_detail_student' booking_id=0 %}{% else %}{% url 'booking:lesson_detail' booking_id=0 %}{% endif %}"
+     tabindex="-1" aria-labelledby="lessonDetailModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="lessonDetailModalLabel">Lesson Details</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="lessonDetailModalBody"></div>
+        </div>
+    </div>
 </div>
 {% endblock %}
 
@@ -243,6 +248,7 @@ document.addEventListener('DOMContentLoaded', function () {
     let counterpartWatermark = parseInt(container.dataset.counterpartWatermark, 10) || 0;
     const historyBaseUrl = container.dataset.historyUrl;
     const isStudentViewer = container.dataset.isStudent === 'true';
+    const userTimezone = container.dataset.userTimezone || 'UTC';
     const teacherDashboardUrl = container.dataset.teacherDashboardUrl || '/booking/teacher/';
 
     function scrollToBottom() {
@@ -253,18 +259,6 @@ document.addEventListener('DOMContentLoaded', function () {
     scrollToBottom();
     if (input) {
         input.focus();
-    }
-
-    // Drawer Collapse/Expand Toggle
-    const toggleDrawerBtn = document.getElementById('toggleDrawerBtn');
-    const drawerDetails = document.getElementById('drawerTimeDetails');
-    const toggleDrawerIcon = document.getElementById('toggleDrawerIcon');
-    if (toggleDrawerBtn && drawerDetails && toggleDrawerIcon) {
-        toggleDrawerBtn.addEventListener('click', function () {
-            const isHidden = drawerDetails.classList.toggle('d-none');
-            toggleDrawerIcon.className = isHidden ? 'bi bi-chevron-down' : 'bi bi-chevron-up';
-            toggleDrawerBtn.setAttribute('aria-expanded', !isHidden);
-        });
     }
 
     // --- WebSocket Real-Time Connection ---
@@ -340,72 +334,84 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    function formatEventTimeInUserTz(isoString) {
+        if (window.SplitViewInbox && typeof window.SplitViewInbox.formatEventDateTime === 'function') {
+            return window.SplitViewInbox.formatEventDateTime(isoString, userTimezone);
+        }
+        if (!isoString) return '';
+        const dt = new Date(isoString);
+        return Number.isNaN(dt.getTime()) ? '' : dt.toLocaleString('en-US', {
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+            timeZone: userTimezone,
+        });
+    }
+
     function createSystemEventElement(message) {
-        const pill = document.createElement('div');
-        pill.className = 'chat-system-event-pill';
-        pill.dataset.messageId = message.id;
+        const divider = document.createElement('div');
+        divider.className = 'chat-system-divider';
+        divider.dataset.messageId = message.id;
+
+        const label = document.createElement('span');
+        label.className = 'chat-system-divider-label';
 
         const meta = message.metadata || {};
         const eventType = meta.event_type || '';
-        let datePart = '';
-        let timePart = '';
-        if (meta.start_at) {
-            const startDate = new Date(meta.start_at);
-            datePart = startDate.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
-            timePart = startDate.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-        }
+        const dateTimePart = formatEventTimeInUserTz(meta.start_at);
         const durationPart = meta.duration_minutes ? `(${meta.duration_minutes}m)` : '';
+        const isActionable = message.is_actionable !== undefined ? Boolean(message.is_actionable) : true;
 
         if (eventType === 'booking_requested') {
             if (isStudentViewer) {
-                pill.innerHTML = `
+                label.innerHTML = `
                     <i class="bi bi-calendar-plus text-primary"></i>
-                    <span>Lesson request submitted for <strong>${datePart}</strong> ${durationPart}</span>
-                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill small">Waiting for confirmation</span>
+                    <span>Lesson requested · <strong>${dateTimePart}</strong> ${durationPart}</span>
+                    ${isActionable ? '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill small">Waiting for confirmation</span>' : ''}
                 `;
             } else {
                 const studentName = meta.student_name || 'Student';
-                pill.innerHTML = `
+                label.innerHTML = `
                     <i class="bi bi-calendar-plus text-primary"></i>
-                    <span>Lesson request from <strong>${studentName}</strong> for <strong>${datePart}</strong> ${durationPart}</span>
-                    <a href="${teacherDashboardUrl}" class="pill-action-link">Review Request <i class="bi bi-arrow-right"></i></a>
+                    <span>Lesson request from <strong>${studentName}</strong> · <strong>${dateTimePart}</strong> ${durationPart}</span>
+                    ${isActionable ? `<a href="${teacherDashboardUrl}" class="divider-action-link">Review Request <i class="bi bi-arrow-right"></i></a>` : ''}
                 `;
             }
         } else if (eventType === 'booking_confirmed') {
-            pill.innerHTML = `
+            label.innerHTML = `
                 <i class="bi bi-check2-circle text-success"></i>
-                <span>Lesson confirmed for <strong>${datePart} · ${timePart}</strong> ${durationPart}</span>
-                <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill small">Confirmed</span>
+                <span>Lesson confirmed · <strong>${dateTimePart}</strong> ${durationPart}</span>
             `;
         } else if (eventType === 'cancellation_requested') {
             if (isStudentViewer) {
-                pill.innerHTML = `
+                label.innerHTML = `
                     <i class="bi bi-exclamation-triangle text-warning"></i>
-                    <span>Cancellation requested for <strong>${datePart}</strong></span>
-                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill small">Pending</span>
+                    <span>Cancellation requested · <strong>${dateTimePart}</strong></span>
                 `;
             } else {
                 const studentName = meta.student_name || 'Student';
-                pill.innerHTML = `
+                label.innerHTML = `
                     <i class="bi bi-exclamation-triangle text-warning"></i>
-                    <span>Cancellation requested by <strong>${studentName}</strong> for <strong>${datePart}</strong></span>
-                    <a href="${teacherDashboardUrl}" class="pill-action-link">Review <i class="bi bi-arrow-right"></i></a>
+                    <span>Cancellation requested by <strong>${studentName}</strong> · <strong>${dateTimePart}</strong></span>
+                    ${isActionable ? `<a href="${teacherDashboardUrl}" class="divider-action-link">Review <i class="bi bi-arrow-right"></i></a>` : ''}
                 `;
             }
         } else if (eventType === 'booking_cancelled') {
-            pill.innerHTML = `
+            label.innerHTML = `
                 <i class="bi bi-x-circle text-danger"></i>
-                <span>Lesson cancelled for <strong>${datePart}</strong></span>
-                <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle rounded-pill small">Cancelled</span>
+                <span>Lesson cancelled · <strong>${dateTimePart}</strong></span>
             `;
         } else {
-            pill.innerHTML = `
+            label.innerHTML = `
                 <i class="bi bi-info-circle text-secondary"></i>
-                <span>Booking update for <strong>${datePart}</strong></span>
+                <span>Booking update · <strong>${dateTimePart}</strong></span>
             `;
         }
 
-        return pill;
+        divider.appendChild(label);
+        return divider;
     }
 
     function createBubbleElement(message) {
@@ -426,7 +432,11 @@ document.addEventListener('DOMContentLoaded', function () {
         metaDiv.className = 'chat-meta';
         const timeSpan = document.createElement('span');
         const msgDate = new Date(message.created_at);
-        timeSpan.textContent = msgDate.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        try {
+            timeSpan.textContent = msgDate.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: userTimezone });
+        } catch (_) {
+            timeSpan.textContent = msgDate.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        }
         metaDiv.appendChild(timeSpan);
 
         if (isOwn) {

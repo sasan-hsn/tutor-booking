@@ -1413,10 +1413,10 @@ function initLessonDetailModalManager() {
     const modalInstance = bootstrap.Modal.getOrCreateInstance(modalEl);
     let hasChanges = false;
 
-    // Open detail from lesson card (Dashboard)
+    // Open detail from lesson card (Dashboard) or chat Next Lesson summary
     document.addEventListener('click', (e) => {
         if (e.target.closest('.btn-join-lesson, .btn-set-meeting-link')) return;
-        const card = e.target.closest('.lesson-card');
+        const card = e.target.closest('.lesson-card, .chat-lesson-summary-btn');
         if (!card) return;
 
         const bookingId = card.dataset.bookingId;

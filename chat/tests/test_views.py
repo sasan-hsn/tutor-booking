@@ -677,14 +677,15 @@ class ChatViewsIntegrationTests(TestCase):
 
         conv = Conversation.objects.get(student=self.student, teacher=self.teacher)
 
-        # 1. Student view: purely informational notice, waiting for confirmation, NO action button
+        # 1. Student view: purely informational divider, waiting for confirmation, NO action button
         self.client.force_login(self.student)
         url = reverse("chat:conversation_detail", kwargs={"conversation_id": conv.id})
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "chat-system-event-pill")
-        self.assertContains(response, "Lesson request submitted for")
+        self.assertContains(response, "chat-system-divider")
+        self.assertNotContains(response, "chat-system-event-pill")
+        self.assertContains(response, "Lesson requested")
         self.assertContains(response, "Waiting for confirmation")
         self.assertNotContains(
             response, f'<a href="{reverse("booking:teacher_dashboard")}"'
@@ -694,12 +695,247 @@ class ChatViewsIntegrationTests(TestCase):
         self.client.force_login(self.teacher)
         response_teacher = self.client.get(url)
         self.assertEqual(response_teacher.status_code, 200)
-        self.assertContains(response_teacher, "chat-system-event-pill")
+        self.assertContains(response_teacher, "chat-system-divider")
+        self.assertNotContains(response_teacher, "chat-system-event-pill")
         self.assertContains(response_teacher, "Lesson request from")
         self.assertContains(
             response_teacher, f'<a href="{reverse("booking:teacher_dashboard")}"'
         )
         self.assertContains(response_teacher, "Review Request")
+
+        # 3. Once booking is confirmed (resolved), stale "Review Request" link is suppressed
+        booking.status = Booking.Status.CONFIRMED
+        booking.save(update_fields=["status"])
+        response_resolved = self.client.get(url)
+        self.assertEqual(response_resolved.status_code, 200)
+        timeline_html = response_resolved.content.decode("utf-8").split(
+            '<div class="chat-input-area">'
+        )[0]
+        self.assertNotIn("Review Request", timeline_html)
+        self.assertNotIn("divider-action-link", timeline_html)
+
+    def test_conversation_detail_suppresses_review_link_on_past_pending_and_resolved_cancellation(
+        self,
+    ):
+        teacher_profile, _ = TeacherProfile.objects.get_or_create(
+            user=self.teacher,
+            defaults={"hourly_rate": Decimal("30.00")},
+        )
+        past_start = timezone.now() - timedelta(hours=3)
+        past_booking = Booking.objects.create(
+            student=self.student,
+            teacher=teacher_profile,
+            start_at=past_start,
+            end_at=past_start + timedelta(minutes=50),
+            duration_minutes=50,
+            lesson_type=Booking.LessonType.REGULAR,
+            status=Booking.Status.PENDING,
+            price=Decimal("30.00"),
+        )
+        record_booking_event(past_booking, "booking_requested")
+
+        future_start = timezone.now() + timedelta(days=2)
+        cancelled_booking = Booking.objects.create(
+            student=self.student,
+            teacher=teacher_profile,
+            start_at=future_start,
+            end_at=future_start + timedelta(minutes=50),
+            duration_minutes=50,
+            lesson_type=Booking.LessonType.REGULAR,
+            status=Booking.Status.CANCELLED,
+            cancellation_requested=False,
+            price=Decimal("30.00"),
+        )
+        record_booking_event(cancelled_booking, "cancellation_requested")
+
+        conv = Conversation.objects.get(student=self.student, teacher=self.teacher)
+        self.client.force_login(self.teacher)
+        url = reverse("chat:conversation_detail", kwargs={"conversation_id": conv.id})
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        timeline_html = response.content.decode("utf-8").split(
+            '<div class="chat-input-area">'
+        )[0]
+        self.assertNotIn("Review Request", timeline_html)
+        self.assertNotIn("divider-action-link", timeline_html)
+
+    def test_chat_full_viewport_framing_landmarks_title_and_counterpart_avatar(self):
+        self.teacher.first_name = "Mary"
+        self.teacher.last_name = "Smith"
+        self.teacher.save()
+        teacher_profile, _ = TeacherProfile.objects.get_or_create(
+            user=self.teacher,
+            defaults={"hourly_rate": Decimal("30.00")},
+        )
+        teacher_profile.profile_picture = "profile_pictures/mary_avatar.jpg"
+        teacher_profile.save()
+
+        student_profile = self.student.student_profile
+        student_profile.profile_picture = "profile_pictures/alice_avatar.jpg"
+        student_profile.save()
+
+        conv = Conversation.objects.create(student=self.student, teacher=self.teacher)
+        send_message(conv, sender=self.student, text="Hello teacher!")
+
+        # Teacher inbox (/messages/)
+        self.client.force_login(self.teacher)
+        inbox_res = self.client.get(reverse("chat:inbox"))
+        inbox_html = inbox_res.content.decode("utf-8")
+        self.assertEqual(inbox_res.status_code, 200)
+        self.assertIn("dashboard-content--flush", inbox_html)
+        self.assertEqual(inbox_html.count("<main"), 1)
+        self.assertIn('<section class="chat-split-main', inbox_html)
+        self.assertIn("<title>Messages – English with Teacher_user</title>", inbox_html)
+
+        # Student detail (/messages/<id>/) renders teacher avatar & flush framing
+        self.client.force_login(self.student)
+        detail_url = reverse(
+            "chat:conversation_detail", kwargs={"conversation_id": conv.id}
+        )
+        student_res = self.client.get(detail_url)
+        student_html = student_res.content.decode("utf-8")
+        self.assertEqual(student_res.status_code, 200)
+        self.assertIn("dashboard-content--flush", student_html)
+        self.assertEqual(student_html.count("<main"), 1)
+        self.assertNotIn("– </title>", student_html)
+        self.assertIn("mary_avatar.jpg", student_html)
+        self.assertIn('data-user-timezone="', student_html)
+
+        # Teacher detail renders student avatar & non-nested <section>
+        self.client.force_login(self.teacher)
+        teacher_res = self.client.get(detail_url)
+        teacher_html = teacher_res.content.decode("utf-8")
+        self.assertEqual(teacher_res.status_code, 200)
+        self.assertIn("dashboard-content--flush", teacher_html)
+        self.assertEqual(teacher_html.count("<main"), 1)
+        self.assertIn('<section class="chat-split-main', teacher_html)
+        self.assertIn("alice_avatar.jpg", teacher_html)
+
+    def test_next_lesson_bar_uses_btn_accent_drops_dashboard_link_and_wires_modal(self):
+        teacher_profile, _ = TeacherProfile.objects.get_or_create(
+            user=self.teacher,
+            defaults={"hourly_rate": Decimal("30.00")},
+        )
+        teacher_profile.meeting_link = "https://meet.example.com/room-1"
+        teacher_profile.save()
+
+        # Joinable window (starts in 5 minutes)
+        now = timezone.now() + timedelta(minutes=5)
+        booking = Booking.objects.create(
+            student=self.student,
+            teacher=teacher_profile,
+            start_at=now,
+            end_at=now + timedelta(minutes=50),
+            duration_minutes=50,
+            lesson_type=Booking.LessonType.REGULAR,
+            status=Booking.Status.CONFIRMED,
+            price=Decimal("30.00"),
+        )
+        conv = Conversation.objects.create(student=self.student, teacher=self.teacher)
+
+        self.client.force_login(self.student)
+        url = reverse("chat:conversation_detail", kwargs={"conversation_id": conv.id})
+        response = self.client.get(url)
+        html = response.content.decode("utf-8")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Join Lesson", html)
+        self.assertIn("btn-accent", html)
+        self.assertNotIn("btn-success", html)
+        self.assertNotIn("View in Dashboard", html)
+        self.assertIn('id="lessonDetailModal"', html)
+        self.assertIn(f'data-booking-id="{booking.id}"', html)
+        self.assertIn("chat-lesson-summary-btn", html)
+
+    def test_recent_popover_requires_authentication(self):
+        response = self.client.get(reverse("chat:recent_popover"))
+        self.assertEqual(response.status_code, 302)
+
+    def test_recent_popover_student_returns_last_4_messages_without_advancing_watermark(
+        self,
+    ):
+        TeacherProfile.objects.get_or_create(
+            user=self.teacher,
+            defaults={"hourly_rate": Decimal("30.00")},
+        )
+        conv = Conversation.objects.create(student=self.student, teacher=self.teacher)
+        for i in range(1, 7):
+            sender = self.teacher if i % 2 == 0 else self.student
+            send_message(conv, sender=sender, text=f"Msg {i}")
+
+        conv.refresh_from_db()
+        # Last message was sent by teacher (i=6), so student has unread messages
+        initial_watermark = conv.student_last_read_message_id
+
+        self.client.force_login(self.student)
+        response = self.client.get(reverse("chat:recent_popover"))
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+
+        self.assertEqual(data["role"], "student")
+        self.assertEqual(data["inbox_url"], reverse("chat:inbox"))
+        self.assertEqual(len(data["messages"]), 4)
+        self.assertEqual(
+            [m["text"] for m in data["messages"]], ["Msg 3", "Msg 4", "Msg 5", "Msg 6"]
+        )
+        self.assertGreater(data["unread_count"], 0)
+        for msg in data["messages"]:
+            self.assertIn("time_label", msg)
+            self.assertIn("sender_name", msg)
+
+        # Must NOT advance student's read watermark
+        conv.refresh_from_db()
+        self.assertEqual(conv.student_last_read_message_id, initial_watermark)
+
+    def test_recent_popover_teacher_returns_top_5_threads_without_advancing_watermark(
+        self,
+    ):
+        students = []
+        convs = []
+        for idx in range(6):
+            st = User.objects.create_user(
+                username=f"popover_student_{idx}",
+                email=f"pop{idx}@example.com",
+                password="testpassword123",
+                role=User.Role.STUDENT,
+                first_name=f"Student{idx}",
+                last_name="Test",
+                is_email_verified=True,
+            )
+            students.append(st)
+            c = Conversation.objects.create(student=st, teacher=self.teacher)
+            send_message(c, sender=st, text=f"Hello from student {idx}")
+            convs.append(c)
+
+        # Give student 5 a custom profile picture
+        students[5].student_profile.profile_picture = "profile_pictures/s5.jpg"
+        students[5].student_profile.save()
+
+        self.client.force_login(self.teacher)
+        response = self.client.get(reverse("chat:recent_popover"))
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+
+        self.assertEqual(data["role"], "teacher")
+        self.assertEqual(data["inbox_url"], reverse("chat:inbox"))
+        self.assertEqual(len(data["threads"]), 5)
+        # Most recent first (student 5 down to student 1)
+        self.assertEqual(data["threads"][0]["counterpart_name"], "Student5 Test")
+        self.assertIn("s5.jpg", data["threads"][0]["avatar_url"])
+        self.assertEqual(data["threads"][0]["unread_count"], 1)
+        self.assertEqual(data["threads"][0]["snippet"], "Hello from student 5")
+        self.assertIn("time_label", data["threads"][0])
+        self.assertEqual(
+            data["threads"][0]["url"],
+            reverse(
+                "chat:conversation_detail", kwargs={"conversation_id": convs[5].id}
+            ),
+        )
+
+        # Teacher watermark remains 0
+        convs[5].refresh_from_db()
+        self.assertEqual(convs[5].teacher_last_read_message_id, 0)
 
     def test_conversation_history_includes_message_type_and_metadata(self):
         teacher_profile, _ = TeacherProfile.objects.get_or_create(
@@ -740,3 +976,5 @@ class ChatViewsIntegrationTests(TestCase):
         self.assertIn("metadata", item)
         self.assertEqual(item["metadata"]["event_type"], "booking_confirmed")
         self.assertEqual(item["metadata"]["booking_id"], booking.id)
+        self.assertIn("is_actionable", item)
+        self.assertFalse(item["is_actionable"])

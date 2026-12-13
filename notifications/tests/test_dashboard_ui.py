@@ -1,5 +1,9 @@
+import re
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.tests.base import RoleTestCase
 from notifications.models import Notification
@@ -36,6 +40,9 @@ class DashboardNotificationUITests(RoleTestCase):
         self.assertIn("0 unread", content)
         self.assertIn('id="markAllReadBtn"', content)
         self.assertIn("disabled", content)
+        mark_all_match = re.search(r'<button[^>]*id="markAllReadBtn"[^>]*>', content)
+        self.assertIsNotNone(mark_all_match)
+        self.assertIn("d-none", mark_all_match.group(0))
 
         # Empty state
         self.assertIn('id="noNotificationsMessage"', content)
@@ -55,7 +62,7 @@ class DashboardNotificationUITests(RoleTestCase):
             is_read=False,
             level=Notification.Level.SUCCESS,
         )
-        Notification.objects.create(
+        notif2 = Notification.objects.create(
             recipient=self.student_user,
             event_type=Notification.EventType.BOOKING_CANCELLED,
             title="Lesson Cancelled",
@@ -63,6 +70,9 @@ class DashboardNotificationUITests(RoleTestCase):
             action_url="/dashboard/student/calendar/",
             is_read=True,
             level=Notification.Level.WARNING,
+        )
+        Notification.objects.filter(pk=notif2.pk).update(
+            created_at=timezone.now() - timedelta(days=3)
         )
 
         url = reverse("booking:student_dashboard")
@@ -75,6 +85,13 @@ class DashboardNotificationUITests(RoleTestCase):
         self.assertIn('id="notificationBadge"', content)
         self.assertIn(">1</span>", content)
         self.assertIn("1 unread", content)
+
+        mark_all_match = re.search(r'<button[^>]*id="markAllReadBtn"[^>]*>', content)
+        self.assertIsNotNone(mark_all_match)
+        self.assertNotIn("d-none", mark_all_match.group(0))
+
+        # Compact relative timestamp rendered ("3d ago")
+        self.assertIn("3d ago", content)
 
         # Items rendered
         self.assertIn(f'data-id="{notif1.id}"', content)
@@ -145,3 +162,24 @@ class DashboardNotificationUITests(RoleTestCase):
             'class="topbar-icon-badge badge rounded-pill bg-danger "',
             content,
         )
+
+    def test_topbar_renders_quick_message_popover_dropdown_for_student_and_teacher(
+        self,
+    ):
+        student_res = self.student_client.get(reverse("booking:student_dashboard"))
+        student_html = student_res.content.decode("utf-8")
+        self.assertIn('id="chatPopoverContainer"', student_html)
+        self.assertIn('id="chatPopoverMenu"', student_html)
+        self.assertIn('data-popover-url="/messages/recent-popover/"', student_html)
+        self.assertIn("Open full chat", student_html)
+        popover_chunk = student_html.split('id="chatPopoverMenu"')[1].split(
+            'id="notificationDropdownContainer"'
+        )[0]
+        self.assertNotIn("<input", popover_chunk)
+        self.assertNotIn("<textarea", popover_chunk)
+        self.assertNotIn("<form", popover_chunk)
+
+        teacher_res = self.teacher_client.get(reverse("booking:teacher_dashboard"))
+        teacher_html = teacher_res.content.decode("utf-8")
+        self.assertIn('id="chatPopoverMenu"', teacher_html)
+        self.assertIn("Open Messages", teacher_html)

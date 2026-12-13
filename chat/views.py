@@ -8,9 +8,11 @@ from django.core.exceptions import ValidationError
 from django.db.models import F, Q
 from django.http import Http404, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
+from accounts.avatar_utils import get_avatar_color
 from accounts.rate_limiting import get_client_ip
 from booking.models import Booking
 from portfolio.models import TeacherProfile
@@ -20,9 +22,15 @@ from .services import (
     advance_watermark,
     clear_digest_debounce_flag,
     get_or_create_conversation,
+    get_total_unread_chat_count,
     send_message,
 )
-from .utils import check_chat_rate_limit, linkify_message_text, record_chat_message
+from .utils import (
+    check_chat_rate_limit,
+    format_compact_relative_time,
+    linkify_message_text,
+    record_chat_message,
+)
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -38,11 +46,49 @@ def serialize_message(message: Message) -> dict:
         "rendered_text": linkify_message_text(message.text),
         "message_type": message.message_type,
         "metadata": message.metadata,
+        "is_actionable": getattr(message, "is_actionable_event", False),
         "created_at": message.created_at.isoformat(),
     }
 
 
-def _get_teacher_inbox_items(teacher_user, active_conversation=None):
+def _annotate_system_event_actionability(messages, now=None):
+    """
+    Annotates system_event Message instances with `is_actionable_event` so
+    stale "Review Request" links are suppressed once bookings are resolved or past.
+    """
+    ref_now = now or timezone.now()
+    booking_ids = {
+        msg.metadata.get("booking_id")
+        for msg in messages
+        if msg.message_type == Message.MessageType.SYSTEM_EVENT
+        and isinstance(msg.metadata, dict)
+        and msg.metadata.get("booking_id")
+    }
+    bookings_by_id = Booking.objects.in_bulk(booking_ids) if booking_ids else {}
+
+    for msg in messages:
+        msg.is_actionable_event = False
+        if msg.message_type != Message.MessageType.SYSTEM_EVENT or not isinstance(
+            msg.metadata, dict
+        ):
+            continue
+        booking = bookings_by_id.get(msg.metadata.get("booking_id"))
+        if not booking:
+            continue
+        event_type = msg.metadata.get("event_type")
+        if event_type == "booking_requested":
+            msg.is_actionable_event = (
+                booking.status == Booking.Status.PENDING and booking.start_at > ref_now
+            )
+        elif event_type == "cancellation_requested":
+            msg.is_actionable_event = (
+                booking.status == Booking.Status.CONFIRMED
+                and booking.cancellation_requested
+                and booking.end_at >= ref_now
+            )
+
+
+def _get_teacher_inbox_items(teacher_user, active_conversation=None, limit=None):
     """
     Helper to fetch and format active conversations for a teacher's split-view inbox list,
     ordered by last_message_at DESC. If an active conversation is open (even if uninitiated),
@@ -57,9 +103,16 @@ def _get_teacher_inbox_items(teacher_user, active_conversation=None):
 
     conversations = (
         Conversation.objects.filter(query)
-        .select_related("student", "teacher")
+        .select_related(
+            "student",
+            "student__student_profile",
+            "teacher",
+            "teacher__teacher_profile",
+        )
         .order_by(F("last_message_at").desc(nulls_first=True), "-updated_at")
     )
+    if limit is not None:
+        conversations = conversations[:limit]
 
     user_tz_name = getattr(teacher_user, "timezone", "UTC") or "UTC"
     try:
@@ -117,6 +170,8 @@ def _render_conversation_detail(request, conversation):
     )
 
     now = timezone.now()
+    _annotate_system_event_actionability(messages, now=now)
+
     upcoming_booking = (
         Booking.objects.filter(
             student=conversation.student,
@@ -285,7 +340,12 @@ def conversation_detail(request, conversation_id):
     - If teacher: renders 2-pane split-view with active thread in right pane and highlighted in left list.
     """
     conversation = get_object_or_404(
-        Conversation.objects.select_related("student", "teacher"),
+        Conversation.objects.select_related(
+            "student",
+            "student__student_profile",
+            "teacher",
+            "teacher__teacher_profile",
+        ),
         id=conversation_id,
     )
 
@@ -299,7 +359,12 @@ def conversation_detail(request, conversation_id):
 @require_POST
 def send_message_view(request, conversation_id):
     conversation = get_object_or_404(
-        Conversation.objects.select_related("student", "teacher"),
+        Conversation.objects.select_related(
+            "student",
+            "student__student_profile",
+            "teacher",
+            "teacher__teacher_profile",
+        ),
         id=conversation_id,
     )
 
@@ -383,7 +448,12 @@ def conversation_history(request, conversation_id):
     Returns up to 30 older messages ordered chronologically (oldest to newest within the chunk).
     """
     conversation = get_object_or_404(
-        Conversation.objects.select_related("student", "teacher"),
+        Conversation.objects.select_related(
+            "student",
+            "student__student_profile",
+            "teacher",
+            "teacher__teacher_profile",
+        ),
         id=conversation_id,
     )
 
@@ -424,6 +494,7 @@ def conversation_history(request, conversation_id):
     has_more = len(raw_list) > PAGE_SIZE
     messages_chunk = raw_list[:PAGE_SIZE]
     messages_chunk.reverse()  # Chronological order for prepending
+    _annotate_system_event_actionability(messages_chunk)
 
     serialized = [serialize_message(msg) for msg in messages_chunk]
 
@@ -431,5 +502,132 @@ def conversation_history(request, conversation_id):
         {
             "messages": serialized,
             "has_more": has_more,
+        }
+    )
+
+
+def _format_popover_message_preview(msg: Message) -> str:
+    if msg.message_type != Message.MessageType.SYSTEM_EVENT:
+        return msg.text
+    meta = msg.metadata if isinstance(msg.metadata, dict) else {}
+    event_labels = {
+        "booking_requested": "Lesson request submitted",
+        "booking_confirmed": "Lesson confirmed",
+        "cancellation_requested": "Cancellation requested",
+        "booking_cancelled": "Lesson cancelled",
+    }
+    return event_labels.get(meta.get("event_type"), "Booking update")
+
+
+def _get_user_avatar_payload(target_user) -> dict:
+    display_name = target_user.get_full_name() or getattr(target_user, "username", "")
+    initial = display_name[0].upper() if display_name else "?"
+    profile = getattr(target_user, "teacher_profile", None) or getattr(
+        target_user, "student_profile", None
+    )
+    avatar_url = ""
+    if profile and getattr(profile, "profile_picture", None):
+        try:
+            avatar_url = profile.profile_picture.url
+        except (ValueError, AttributeError):
+            avatar_url = ""
+    return {
+        "name": display_name,
+        "initial": initial,
+        "color": get_avatar_color(getattr(target_user, "id", 0)),
+        "avatar_url": avatar_url,
+    }
+
+
+@login_required
+@require_GET
+def recent_popover_view(request):
+    """
+    Lightweight JSON endpoint for the topbar Quick Message Popover.
+    Read-only: never advances read watermarks or creates conversations.
+    """
+    inbox_url = reverse("chat:inbox")
+    unread_count = get_total_unread_chat_count(request.user)
+
+    if request.user.role == User.Role.STUDENT:
+        conv = (
+            Conversation.objects.filter(student=request.user)
+            .select_related("teacher", "teacher__teacher_profile")
+            .order_by(F("last_message_at").desc(nulls_first=True), "-updated_at")
+            .first()
+        )
+        messages_payload = []
+        counterpart_name = ""
+        if conv:
+            counterpart_name = conv.teacher.get_full_name() or conv.teacher.username
+            recent_msgs = list(
+                conv.messages.select_related("sender").order_by("-id")[:4]
+            )
+            recent_msgs.reverse()
+            for msg in recent_msgs:
+                is_own = msg.sender_id == request.user.id
+                messages_payload.append(
+                    {
+                        "id": msg.id,
+                        "sender_name": "You" if is_own else counterpart_name,
+                        "is_own": is_own,
+                        "is_system_event": msg.message_type
+                        == Message.MessageType.SYSTEM_EVENT,
+                        "text": _format_popover_message_preview(msg),
+                        "time_label": format_compact_relative_time(
+                            msg.created_at, user=request.user
+                        ),
+                    }
+                )
+        return JsonResponse(
+            {
+                "role": "student",
+                "unread_count": unread_count,
+                "inbox_url": inbox_url,
+                "counterpart_name": counterpart_name,
+                "messages": messages_payload,
+            }
+        )
+
+    if request.user.role == User.Role.TEACHER:
+        items = _get_teacher_inbox_items(request.user, limit=5)
+        threads_payload = []
+        for item in items:
+            conv = item["conversation"]
+            avatar = _get_user_avatar_payload(item["counterpart"])
+            threads_payload.append(
+                {
+                    "conversation_id": str(conv.id),
+                    "counterpart_name": avatar["name"],
+                    "avatar_url": avatar["avatar_url"],
+                    "initial": avatar["initial"],
+                    "color": avatar["color"],
+                    "unread_count": item["unread_count"],
+                    "time_label": format_compact_relative_time(
+                        conv.last_message_at, user=request.user
+                    ),
+                    "snippet": conv.last_message_snippet or "No message text",
+                    "url": reverse(
+                        "chat:conversation_detail",
+                        kwargs={"conversation_id": conv.id},
+                    ),
+                }
+            )
+        return JsonResponse(
+            {
+                "role": "teacher",
+                "unread_count": unread_count,
+                "inbox_url": inbox_url,
+                "threads": threads_payload,
+            }
+        )
+
+    return JsonResponse(
+        {
+            "role": "other",
+            "unread_count": 0,
+            "inbox_url": inbox_url,
+            "messages": [],
+            "threads": [],
         }
     )

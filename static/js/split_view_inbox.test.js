@@ -461,4 +461,16 @@ describe('SplitViewInbox Module', () => {
         assert.strictEqual(inboxList.children[0].querySelector('[data-conversation-id="c-3"]').querySelector('.inbox-counterpart-name').textContent, 'Charlie Brown');
         assert.strictEqual(inboxList.children[0].style.display, 'none');
     });
+
+    test('formatEventDateTime formats WebSocket system-event timestamps in user profile timezone', () => {
+        const iso = '2026-12-10T16:00:00Z';
+        const nyFormatted = SplitViewInbox.formatEventDateTime(iso, 'America/New_York');
+        const tehranFormatted = SplitViewInbox.formatEventDateTime(iso, 'Asia/Tehran');
+
+        assert.strictEqual(nyFormatted.includes('11:00 AM'), true);
+        assert.strictEqual(nyFormatted.includes('Dec 10'), true);
+        assert.strictEqual(tehranFormatted.includes('7:30 PM'), true);
+        assert.strictEqual(tehranFormatted.includes('Dec 10'), true);
+        assert.strictEqual(SplitViewInbox.formatEventDateTime('', 'UTC'), '');
+    });
 });
