@@ -114,6 +114,33 @@ class MockElement {
         }
     }
 
+    insertAdjacentElement(position, element) {
+        if (!this.parentElement && (position === 'beforebegin' || position === 'afterend')) return;
+        if (position === 'afterend') {
+            const idx = this.parentElement.children.indexOf(this);
+            element.parentElement = this.parentElement;
+            this.parentElement.children.splice(idx + 1, 0, element);
+        } else if (position === 'beforebegin') {
+            this.parentElement.insertBefore(element, this);
+        } else if (position === 'beforeend') {
+            this.appendChild(element);
+        }
+    }
+
+    closest(selector) {
+        let cur = this;
+        const selectors = selector.split(',').map(s => s.trim());
+        while (cur) {
+            for (const sel of selectors) {
+                if (sel.startsWith('#') && cur.id === sel.slice(1)) return cur;
+                if (sel.startsWith('.') && cur.classList && cur.classList.contains(sel.slice(1))) return cur;
+                if (cur.tagName === sel.toUpperCase()) return cur;
+            }
+            cur = cur.parentElement;
+        }
+        return null;
+    }
+
     querySelector(selector) {
         return this.querySelectorAll(selector)[0] || null;
     }
@@ -124,9 +151,13 @@ class MockElement {
 
         function match(el) {
             for (const sel of selectors) {
-                if (sel.startsWith('.')) {
+                if (sel.startsWith('#')) {
+                    if (el.id === sel.slice(1)) return true;
+                } else if (sel.startsWith('.')) {
                     const cls = sel.slice(1);
                     if (el.classList.contains(cls)) return true;
+                } else if (sel === 'input[type="radio"]') {
+                    if (el.tagName === 'INPUT' && el.type === 'radio') return true;
                 } else if (sel.startsWith('a.') || sel.startsWith('span.')) {
                     const [tag, cls] = sel.split('.');
                     if (el.tagName === tag.toUpperCase() && el.classList.contains(cls)) return true;
@@ -169,9 +200,13 @@ class MockDocument extends MockElement {
         return new MockElement(tag);
     }
 
+    getElementById(id) {
+        return this.querySelector(`#${id}`);
+    }
+
     querySelectorAll(selector) {
         // Handle attribute selectors like .lesson-card[data-start-at]
-        if (selector.includes('.lesson-card')) {
+        if (selector === '.lesson-card' || selector.startsWith('.lesson-card[')) {
             const cards = [];
             function walk(node) {
                 for (const child of node.children) {
@@ -869,6 +904,536 @@ describe('Student Settings Toasts & Password Toggles', () => {
         assert.strictEqual(input.type, 'password');
         assert.strictEqual(toggleBtn.getAttribute('aria-pressed'), 'false');
         assert.strictEqual(toggleBtn.getAttribute('aria-label'), 'Show password');
+    });
+});
+
+describe('PR-R2-03 Dashboard Scroll Arrows, Join Window Badges & Modal UX', () => {
+    let originalDocument;
+    let originalWindow;
+    let originalFetch;
+
+    beforeEach(() => {
+        originalDocument = global.document;
+        originalWindow = global.window;
+        originalFetch = global.fetch;
+    });
+
+    afterEach(() => {
+        global.document = originalDocument;
+        global.window = originalWindow;
+        global.fetch = originalFetch;
+    });
+
+    test('initLessonCardsScroll smart-hides side edge arrows at scroll bounds and when no scroll needed', () => {
+        const { initLessonCardsScroll } = require('./main.js');
+
+        const doc = new MockDocument();
+        const wrapper = doc.createElement('div');
+        wrapper.classList.add('lesson-cards-wrapper');
+        const leftArrow = doc.createElement('button');
+        leftArrow.classList.add('scroll-arrow', 'scroll-arrow-left');
+        const rightArrow = doc.createElement('button');
+        rightArrow.classList.add('scroll-arrow', 'scroll-arrow-right');
+
+        const scrollEl = doc.createElement('div');
+        scrollEl.id = 'lessonCardsScroll';
+        scrollEl.classList.add('lesson-cards-scroll');
+        scrollEl.dataset.section = 'upcoming';
+        scrollEl.scrollLeft = 0;
+        scrollEl.clientWidth = 600;
+        scrollEl.scrollWidth = 600;
+        const scrollCalls = [];
+        scrollEl.scrollBy = (opts) => scrollCalls.push(opts);
+
+        wrapper.appendChild(leftArrow);
+        wrapper.appendChild(scrollEl);
+        wrapper.appendChild(rightArrow);
+        doc.appendChild(wrapper);
+
+        global.document = doc;
+        global.window = {
+            location: { pathname: '/dashboard/student/', hash: '' },
+            addEventListener: () => {},
+        };
+
+        initLessonCardsScroll();
+        // Fits without scrolling and hasNext=false -> both arrows completely hidden
+        assert.strictEqual(leftArrow.classList.contains('is-hidden'), true);
+        assert.strictEqual(rightArrow.classList.contains('is-hidden'), true);
+        assert.strictEqual(wrapper.classList.contains('has-scroll-right'), false);
+        assert.strictEqual(leftArrow.disabled, true);
+        assert.strictEqual(rightArrow.disabled, true);
+
+        // Overflowing at scrollLeft = 0 -> leftArrow hidden, rightArrow visible + overflow cue
+        scrollEl.scrollWidth = 1000;
+        scrollEl.dispatchEvent({ type: 'scroll' });
+        assert.strictEqual(leftArrow.classList.contains('is-hidden'), true);
+        assert.strictEqual(rightArrow.classList.contains('is-hidden'), false);
+        assert.strictEqual(wrapper.classList.contains('has-scroll-right'), true);
+        assert.strictEqual(leftArrow.disabled, true);
+        assert.strictEqual(rightArrow.disabled, false);
+
+        rightArrow.dispatchEvent({ type: 'click' });
+        assert.strictEqual(scrollCalls.length, 1);
+        assert.strictEqual(scrollCalls[0].left, 320);
+
+        // Scrolled to middle -> both arrows visible
+        scrollEl.scrollLeft = 100;
+        scrollEl.dispatchEvent({ type: 'scroll' });
+        assert.strictEqual(leftArrow.classList.contains('is-hidden'), false);
+        assert.strictEqual(rightArrow.classList.contains('is-hidden'), false);
+        assert.strictEqual(wrapper.classList.contains('has-scroll-left'), true);
+        assert.strictEqual(wrapper.classList.contains('has-scroll-right'), true);
+
+        // Scrolled to end -> leftArrow visible, rightArrow hidden
+        scrollEl.scrollLeft = 400;
+        scrollEl.dispatchEvent({ type: 'scroll' });
+        assert.strictEqual(leftArrow.classList.contains('is-hidden'), false);
+        assert.strictEqual(rightArrow.classList.contains('is-hidden'), true);
+        assert.strictEqual(wrapper.classList.contains('has-scroll-right'), false);
+    });
+
+    test('updateLessonJoinWindows never re-injects Regular Lesson badge and preserves Package badge', () => {
+        const doc = new MockDocument();
+        global.document = doc;
+
+        const startAt = new Date('2026-10-06T14:00:00Z');
+        const endAt = new Date('2026-10-06T14:50:00Z');
+
+        const card = doc.createElement('div');
+        card.classList.add('lesson-card');
+        card.dataset.startAt = startAt.toISOString();
+        card.dataset.endAt = endAt.toISOString();
+        card.dataset.status = 'confirmed';
+        card.dataset.isTeacher = 'false';
+        card.dataset.meetingLink = 'https://meet.google.com/pkg-room';
+        card.dataset.lessonType = 'Regular Lesson';
+
+        const cardBody = doc.createElement('div');
+        cardBody.classList.add('lesson-card-body');
+        const teacherEl = doc.createElement('span');
+        teacherEl.classList.add('lesson-card-teacher');
+        teacherEl.textContent = 'Mary Smith';
+        const badgesEl = doc.createElement('div');
+        badgesEl.classList.add('lesson-card-badges');
+        const pkgBadge = doc.createElement('span');
+        pkgBadge.classList.add('badge-package-credit');
+        pkgBadge.textContent = 'Package';
+        badgesEl.appendChild(pkgBadge);
+        cardBody.appendChild(teacherEl);
+        cardBody.appendChild(badgesEl);
+        card.appendChild(cardBody);
+        doc.appendChild(card);
+
+        // Enter Live Now
+        updateLessonJoinWindows(new Date('2026-10-06T14:15:00Z'));
+        assert.notStrictEqual(cardBody.querySelector('.badge-live'), null);
+        assert.notStrictEqual(cardBody.querySelector('.badge-package-credit'), null);
+        assert.strictEqual(cardBody.querySelector('.badge-lesson-type'), null);
+
+        // Exit Live Now (after end_at for student) -> must NOT inject Regular Lesson badge, must preserve Package
+        updateLessonJoinWindows(new Date('2026-10-06T14:55:00Z'));
+        assert.strictEqual(cardBody.querySelector('.badge-live'), null);
+        assert.strictEqual(cardBody.querySelector('.badge-lesson-type'), null);
+        assert.notStrictEqual(cardBody.querySelector('.badge-package-credit'), null);
+    });
+
+    test('updateLessonJoinWindows restores Trial Lesson badge and preserves Package badge', () => {
+        const doc = new MockDocument();
+        global.document = doc;
+
+        const startAt = new Date('2026-10-06T14:00:00Z');
+        const endAt = new Date('2026-10-06T14:25:00Z');
+
+        const card = doc.createElement('div');
+        card.classList.add('lesson-card');
+        card.dataset.startAt = startAt.toISOString();
+        card.dataset.endAt = endAt.toISOString();
+        card.dataset.status = 'confirmed';
+        card.dataset.isTeacher = 'false';
+        card.dataset.meetingLink = '';
+        card.dataset.lessonType = 'Trial Lesson';
+
+        const cardBody = doc.createElement('div');
+        cardBody.classList.add('lesson-card-body');
+        const teacherEl = doc.createElement('span');
+        teacherEl.classList.add('lesson-card-teacher');
+        const badgesEl = doc.createElement('div');
+        badgesEl.classList.add('lesson-card-badges');
+        const trialBadge = doc.createElement('span');
+        trialBadge.classList.add('badge-lesson-type');
+        trialBadge.textContent = 'Trial Lesson';
+        const pkgBadge = doc.createElement('span');
+        pkgBadge.classList.add('badge-package-credit');
+        pkgBadge.textContent = 'Package';
+        badgesEl.appendChild(trialBadge);
+        badgesEl.appendChild(pkgBadge);
+        cardBody.appendChild(teacherEl);
+        cardBody.appendChild(badgesEl);
+        card.appendChild(cardBody);
+        doc.appendChild(card);
+
+        updateLessonJoinWindows(new Date('2026-10-06T14:10:00Z'));
+        assert.notStrictEqual(cardBody.querySelector('.badge-live'), null);
+        assert.notStrictEqual(cardBody.querySelector('.badge-package-credit'), null);
+
+        updateLessonJoinWindows(new Date('2026-10-06T13:45:00Z'));
+        assert.strictEqual(cardBody.querySelector('.badge-live'), null);
+        const restored = cardBody.querySelector('.badge-lesson-type');
+        assert.notStrictEqual(restored, null);
+        assert.strictEqual(restored.textContent, 'Trial Lesson');
+        assert.notStrictEqual(cardBody.querySelector('.badge-package-credit'), null);
+    });
+
+    test('syncReviewStarPicker updates filled/hovered star classes and live label', () => {
+        const { initReviewStarPicker } = require('./main.js');
+        const doc = new MockDocument();
+        const picker = doc.createElement('div');
+        picker.id = 'reviewRatingPicker';
+        const feedback = doc.createElement('span');
+        feedback.id = 'reviewRatingFeedback';
+        feedback.textContent = 'Select a rating';
+
+        const radios = [];
+        const labels = [];
+        for (let r = 1; r <= 5; r++) {
+            const radio = doc.createElement('input');
+            radio.type = 'radio';
+            radio.name = 'rating';
+            radio.value = String(r);
+            radio.id = `id_rating_${r - 1}`;
+            radio.checked = false;
+            radios.push(radio);
+            picker.appendChild(radio);
+
+            const label = doc.createElement('label');
+            label.classList.add('review-star-label');
+            label.dataset.rating = String(r);
+            labels.push(label);
+            picker.appendChild(label);
+        }
+        picker.appendChild(feedback);
+        doc.appendChild(picker);
+        global.document = doc;
+
+        initReviewStarPicker(picker);
+
+        // Hover star 3
+        labels[2].dispatchEvent({ type: 'mouseenter', target: labels[2] });
+        assert.strictEqual(labels[0].classList.contains('is-hovered'), true);
+        assert.strictEqual(labels[2].classList.contains('is-hovered'), true);
+        assert.strictEqual(labels[3].classList.contains('is-hovered'), false);
+        assert.strictEqual(feedback.textContent, '3/5 · Good');
+
+        // Mouseleave with no selection resets
+        picker.dispatchEvent({ type: 'mouseleave', target: picker });
+        assert.strictEqual(feedback.textContent, 'Select a rating');
+
+        // Select star 5
+        radios[4].checked = true;
+        radios[4].dispatchEvent({ type: 'change', target: radios[4] });
+        assert.strictEqual(labels[4].classList.contains('is-filled'), true);
+        assert.strictEqual(feedback.textContent, '5/5 · Excellent!');
+    });
+
+    test('Pending Requests strip cancel uses inline confirm and toast without window.confirm/alert', async () => {
+        const { initPendingRequestsStrip } = require('./main.js');
+        const doc = new MockDocument();
+        const strip = doc.createElement('section');
+        strip.id = 'pendingRequestsStrip';
+        const countEl = doc.createElement('span');
+        countEl.id = 'pendingRequestsCount';
+        countEl.textContent = '1';
+        const card = doc.createElement('div');
+        card.classList.add('pending-request-card');
+        card.dataset.bookingId = '55';
+
+        const cancelBtn = doc.createElement('button');
+        cancelBtn.classList.add('btn-cancel-pending-request');
+        const confirmPanel = doc.createElement('div');
+        confirmPanel.classList.add('pending-request-confirm', 'd-none');
+        const abortBtn = doc.createElement('button');
+        abortBtn.classList.add('btn-abort-pending-cancel');
+        const confirmBtn = doc.createElement('button');
+        confirmBtn.classList.add('btn-confirm-pending-cancel');
+        confirmBtn.dataset.bookingId = '55';
+        confirmBtn.dataset.cancelUrl = '/dashboard/student/lesson/55/cancel/';
+
+        confirmPanel.appendChild(abortBtn);
+        confirmPanel.appendChild(confirmBtn);
+        card.appendChild(cancelBtn);
+        card.appendChild(confirmPanel);
+        strip.appendChild(countEl);
+        strip.appendChild(card);
+
+        const toastContainer = doc.createElement('div');
+        toastContainer.id = 'notificationToastContainer';
+
+        doc.appendChild(strip);
+        doc.appendChild(toastContainer);
+
+        let confirmCalled = false;
+        let alertCalled = false;
+        global.document = doc;
+        global.window = {
+            confirm: () => { confirmCalled = true; return true; },
+            alert: () => { alertCalled = true; },
+            bootstrap: {
+                Toast: class {
+                    show() {}
+                },
+            },
+        };
+        global.fetch = async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({ success: true }),
+        });
+
+        initPendingRequestsStrip(doc);
+
+        cancelBtn.dispatchEvent({ type: 'click', target: cancelBtn });
+        strip.dispatchEvent({ type: 'click', target: cancelBtn });
+        assert.strictEqual(confirmCalled, false);
+        assert.strictEqual(cancelBtn.classList.contains('d-none'), true);
+        assert.strictEqual(confirmPanel.classList.contains('d-none'), false);
+
+        strip.dispatchEvent({ type: 'click', target: confirmBtn });
+        await new Promise(r => setTimeout(r, 10));
+
+        assert.strictEqual(confirmCalled, false);
+        assert.strictEqual(alertCalled, false);
+        assert.strictEqual(strip.classList.contains('d-none'), true);
+        assert.strictEqual(toastContainer.children.length, 1);
+    });
+
+    test('initLessonDetailModalManager uses inline confirm and toast errors instead of window.confirm/alert', async () => {
+        const { initLessonDetailModalManager } = require('./main.js');
+        const doc = new MockDocument();
+
+        const modalEl = doc.createElement('div');
+        modalEl.id = 'lessonDetailModal';
+        modalEl.dataset.url = '/dashboard/student/lesson/0/';
+        const modalBody = doc.createElement('div');
+        modalBody.id = 'lessonDetailModalBody';
+
+        const cancelBtn = doc.createElement('button');
+        cancelBtn.id = 'cancelLessonBtn';
+        cancelBtn.dataset.cancelUrl = '/dashboard/student/lesson/77/cancel/';
+        const cancelConfirm = doc.createElement('div');
+        cancelConfirm.id = 'cancelLessonConfirm';
+        cancelConfirm.classList.add('d-none');
+        const confirmCancelBtn = doc.createElement('button');
+        confirmCancelBtn.id = 'confirmCancelLessonBtn';
+        confirmCancelBtn.dataset.cancelUrl = '/dashboard/student/lesson/77/cancel/';
+
+        cancelConfirm.appendChild(confirmCancelBtn);
+        modalBody.appendChild(cancelBtn);
+        modalBody.appendChild(cancelConfirm);
+        modalEl.appendChild(modalBody);
+
+        const toastContainer = doc.createElement('div');
+        toastContainer.id = 'notificationToastContainer';
+
+        doc.appendChild(modalEl);
+        doc.appendChild(toastContainer);
+
+        let confirmCalled = false;
+        let alertCalled = false;
+        global.document = doc;
+        global.confirm = () => { confirmCalled = true; return true; };
+        global.alert = () => { alertCalled = true; };
+        global.bootstrap = {
+            Modal: {
+                getOrCreateInstance: () => ({ show() {}, hide() {} }),
+            },
+            Toast: class {
+                show() {}
+            },
+        };
+        global.window = {
+            confirm: global.confirm,
+            alert: global.alert,
+            bootstrap: global.bootstrap,
+            location: { reload: () => {} },
+        };
+        global.fetch = async () => ({
+            ok: false,
+            status: 400,
+            json: async () => ({ error: 'Cannot cancel within window.' }),
+        });
+
+        initLessonDetailModalManager();
+
+        modalBody.dispatchEvent({ type: 'click', target: cancelBtn });
+        assert.strictEqual(confirmCalled, false);
+        assert.strictEqual(cancelConfirm.classList.contains('d-none'), false);
+
+        modalBody.dispatchEvent({ type: 'click', target: confirmCancelBtn });
+        await new Promise(r => setTimeout(r, 10));
+
+        assert.strictEqual(confirmCalled, false);
+        assert.strictEqual(alertCalled, false);
+        assert.strictEqual(toastContainer.children.length, 1);
+        assert.ok(toastContainer.children[0].children[0].children[0].textContent.includes('Cannot cancel within window.'));
+    });
+
+    test('initLessonRequestsManager uses inline decline confirmation and toast error without window.confirm/alert', async () => {
+        const { initLessonRequestsManager } = require('./main.js');
+        const doc = new MockDocument();
+
+        const modalEl = doc.createElement('div');
+        modalEl.id = 'lessonRequestsModal';
+        modalEl.dataset.url = '/dashboard/teacher/requests/';
+        modalEl.dataset.respondUrl = '/dashboard/requests/0/respond/';
+        const modalBody = doc.createElement('div');
+        modalBody.id = 'lessonRequestsModalBody';
+
+        const item = doc.createElement('div');
+        item.classList.add('request-item');
+        item.dataset.bookingId = '88';
+
+        const actions = doc.createElement('div');
+        actions.classList.add('request-actions');
+        const declineBtn = doc.createElement('button');
+        declineBtn.classList.add('btn-decline');
+        declineBtn.dataset.bookingId = '88';
+        actions.appendChild(declineBtn);
+
+        const confirmPanel = doc.createElement('div');
+        confirmPanel.classList.add('request-decline-confirm', 'd-none');
+        const abortBtn = doc.createElement('button');
+        abortBtn.classList.add('btn-abort-decline');
+        const confirmBtn = doc.createElement('button');
+        confirmBtn.classList.add('btn-confirm-decline');
+        confirmBtn.dataset.bookingId = '88';
+        confirmPanel.appendChild(abortBtn);
+        confirmPanel.appendChild(confirmBtn);
+
+        item.appendChild(actions);
+        item.appendChild(confirmPanel);
+        modalBody.appendChild(item);
+        modalEl.appendChild(modalBody);
+
+        const toastContainer = doc.createElement('div');
+        toastContainer.id = 'notificationToastContainer';
+
+        doc.appendChild(modalEl);
+        doc.appendChild(toastContainer);
+
+        let confirmCalled = false;
+        let alertCalled = false;
+        global.document = doc;
+        global.window = {
+            confirm: () => { confirmCalled = true; return true; },
+            alert: () => { alertCalled = true; },
+            bootstrap: { Toast: class { show() {} } },
+        };
+        global.fetch = async () => ({ ok: false, status: 500 });
+
+        initLessonRequestsManager(doc);
+
+        modalBody.dispatchEvent({ type: 'click', target: declineBtn });
+        assert.strictEqual(confirmCalled, false);
+        assert.strictEqual(actions.classList.contains('d-none'), true);
+        assert.strictEqual(confirmPanel.classList.contains('d-none'), false);
+
+        modalBody.dispatchEvent({ type: 'click', target: confirmBtn });
+        await new Promise(r => setTimeout(r, 10));
+
+        assert.strictEqual(confirmCalled, false);
+        assert.strictEqual(alertCalled, false);
+        assert.strictEqual(toastContainer.children.length, 1);
+    });
+
+    test('Pending Requests strip triggers reload when cancelling last request on pending-only dashboard', async () => {
+        const { initPendingRequestsStrip } = require('./main.js');
+        const doc = new MockDocument();
+        const strip = doc.createElement('section');
+        strip.id = 'pendingRequestsStrip';
+        const countEl = doc.createElement('span');
+        countEl.id = 'pendingRequestsCount';
+        countEl.textContent = '1';
+        const card = doc.createElement('div');
+        card.classList.add('pending-request-card');
+        card.dataset.bookingId = '56';
+        const confirmBtn = doc.createElement('button');
+        confirmBtn.classList.add('btn-confirm-pending-cancel');
+        confirmBtn.dataset.cancelUrl = '/dashboard/student/lesson/56/cancel/';
+        card.appendChild(confirmBtn);
+        strip.appendChild(countEl);
+        strip.appendChild(card);
+
+        const pendingOnlyEmpty = doc.createElement('div');
+        pendingOnlyEmpty.id = 'pendingOnlyEmptyState';
+
+        doc.appendChild(strip);
+        doc.appendChild(pendingOnlyEmpty);
+
+        let reloaded = false;
+        global.document = doc;
+        global.window = {
+            location: { reload: () => { reloaded = true; } },
+        };
+        global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ success: true }) });
+
+        initPendingRequestsStrip(doc);
+        strip.dispatchEvent({ type: 'click', target: confirmBtn });
+        await new Promise(r => setTimeout(r, 10));
+
+        assert.strictEqual(reloaded, true);
+    });
+
+    test('initCalendarView initializes 5-star review picker when opening #lessonDetailModal', async () => {
+        const { initCalendarView } = require('./main.js');
+        const doc = new MockDocument();
+        const calPage = doc.createElement('div');
+        calPage.classList.add('calendar-page');
+
+        const row = doc.createElement('div');
+        row.classList.add('calendar-booking-row');
+        row.dataset.bookingId = '91';
+        calPage.appendChild(row);
+
+        const modalEl = doc.createElement('div');
+        modalEl.id = 'lessonDetailModal';
+        modalEl.dataset.url = '/dashboard/student/lesson/0/';
+        const modalBody = doc.createElement('div');
+        modalBody.id = 'lessonDetailModalBody';
+        modalEl.appendChild(modalBody);
+
+        doc.appendChild(calPage);
+        doc.appendChild(modalEl);
+
+        const picker = doc.createElement('div');
+        picker.id = 'reviewRatingPicker';
+        const feedback = doc.createElement('span');
+        feedback.id = 'reviewRatingFeedback';
+        feedback.textContent = 'Select a rating';
+        const label = doc.createElement('label');
+        label.classList.add('review-star-label');
+        label.dataset.rating = '4';
+        picker.appendChild(label);
+        picker.appendChild(feedback);
+
+        // Attach picker inside modalBody once fetch resolves
+        modalBody.querySelector = (sel) => (sel === '#reviewRatingPicker' ? picker : null);
+
+        global.document = doc;
+        global.bootstrap = {
+            Modal: { getOrCreateInstance: () => ({ show() {}, hide() {} }) },
+        };
+        global.fetch = async () => ({
+            text: async () => '<div id="reviewRatingPicker"></div>',
+        });
+
+        initCalendarView();
+        doc.dispatchEvent({ type: 'click', target: row });
+        await new Promise(r => setTimeout(r, 10));
+
+        assert.strictEqual(picker.dataset.starPickerInit, 'true');
+        label.dispatchEvent({ type: 'mouseenter', target: label });
+        assert.strictEqual(feedback.textContent, '4/5 · Very Good');
     });
 });
 

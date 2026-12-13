@@ -612,6 +612,10 @@ select.form-select::-ms-expand {
     border-color: var(--primary-blue);
 }
 
+.btn-book-lesson-header i {
+    color: var(--brand-primary);
+}
+
 .btn-icon {
     background: transparent;
     border: none;
@@ -670,7 +674,7 @@ select.form-select::-ms-expand {
 }
 
 .scroll-arrow.is-hidden {
-    display: none;
+    display: none !important;
 }
 
 .scroll-arrow:disabled {
@@ -1395,6 +1399,7 @@ select.form-select::-ms-expand {
 .dashboard-content {
     padding: 1rem;
     flex-grow: 1;
+    min-width: 0;
 }
 
 .dashboard-content h1,
@@ -1407,9 +1412,10 @@ select.form-select::-ms-expand {
 
 .dashboard-content h2,
 .dashboard-content .section-heading {
-    font-size: clamp(1.15rem, 1.5vw, 1.35rem);
-    line-height: 1.3;
-    letter-spacing: -0.015em;
+    font-size: clamp(1.3rem, 1.8vw, 1.45rem);
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
     color: var(--text-main);
 }
 
@@ -1425,48 +1431,95 @@ select.form-select::-ms-expand {
 .lessons-header {
     display: flex;
     align-items: center;
-    justify-content: flex-start;
+    justify-content: space-between;
     flex-wrap: wrap;
-    gap: 1.5rem;
-    margin-bottom: 1rem;
+    gap: 0.75rem 1.25rem;
+    margin-bottom: 0.85rem;
+}
+
+.lessons-header-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
 }
 
 .lessons-actions-inline {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    overflow: visible;
+    padding-top: 6px;
+    padding-right: 6px;
+}
+
+.lessons-actions-inline .btn-minimal {
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .lessons-row {
     display: flex;
     gap: 1.25rem;
     align-items: stretch;
-}
-
-.lessons-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
-    flex-shrink: 0;
-    width: 150px;
-    justify-content: center;
+    min-width: 0;
+    width: 100%;
 }
 
 .lesson-cards-wrapper {
     position: relative;
     flex: 1 1 auto;
     min-width: 0;
+    width: 100%;
+    max-width: 100%;
     display: flex;
-    align-items: center;
+    align-items: stretch;
+    overflow: visible;
+}
+
+.lesson-cards-wrapper:not(.testimonials-cards-wrapper).has-scroll-right::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0.15rem;
+    width: 32px;
+    background: linear-gradient(to right, color-mix(in srgb, var(--bg-canvas) 0%, transparent), var(--bg-canvas) 92%);
+    pointer-events: none;
+    z-index: 2;
+}
+
+@media (min-width: 768px) {
+    .lesson-cards-wrapper:not(.testimonials-cards-wrapper) .scroll-arrow {
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.18s ease, background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .lesson-cards-wrapper:not(.testimonials-cards-wrapper):hover .scroll-arrow,
+    .lesson-cards-wrapper:not(.testimonials-cards-wrapper):focus-within .scroll-arrow {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .lesson-cards-wrapper:not(.testimonials-cards-wrapper) .scroll-arrow-left {
+        left: -16px;
+    }
+
+    .lesson-cards-wrapper:not(.testimonials-cards-wrapper) .scroll-arrow-right {
+        right: -16px;
+    }
 }
 
 .lesson-cards-scroll {
     display: flex;
     flex-wrap: nowrap;
+    align-items: stretch;
     gap: 1rem;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
-    padding-bottom: 0.25rem;
+    padding-bottom: 0.15rem;
     scroll-snap-type: x proximity;
     scroll-behavior: smooth;
     min-width: 0;
@@ -1499,56 +1552,77 @@ select.form-select::-ms-expand {
 }
 
 .lesson-card {
-    flex: 0 0 300px;
+    flex: 0 0 328px;
+    min-height: 112px;
     scroll-snap-align: start;
     background-color: var(--bg-card);
     border: 1px solid var(--border-soft);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-sm);
-    padding: 1rem;
+    padding: 0.9rem 1.125rem;
     display: flex;
     align-items: center;
-    gap: 1rem;
+    gap: 0.85rem;
     transition: box-shadow 0.2s ease;
     cursor: pointer;
+}
+
+.lesson-card.lesson-card-past {
+    background-color: var(--bg-subtle);
+    border-color: var(--border-default);
+    box-shadow: none;
+    padding: 0.85rem 1.125rem;
+}
+
+.lesson-card.lesson-card-past:hover {
+    box-shadow: var(--shadow-sm);
 }
 
 .lesson-card:hover {
     box-shadow: var(--shadow-md);
 }
 
+@media (max-width: 575.98px) {
+    .lesson-card {
+        flex: 0 0 min(320px, 100%);
+    }
+}
+
 .lesson-card-date {
     display: flex;
     flex-direction: column;
     align-items: center;
-    line-height: 1.1;
+    line-height: 1.05;
     border-right: 1px solid var(--border-soft);
-    padding-right: 1rem;
+    padding-right: 0.85rem;
     flex-shrink: 0;
 }
 
 .lesson-card-month {
-    font-size: 0.75rem;
+    font-size: 0.72rem;
     color: var(--text-muted);
     text-transform: uppercase;
     font-weight: 600;
 }
 
 .lesson-card-day {
-    font-size: 1.75rem;
+    font-size: 1.6rem;
+    line-height: 1.05;
     font-weight: 800;
     font-family: 'Outfit', sans-serif;
     color: var(--text-main);
 }
 
 .lesson-card-weekday {
-    font-size: 0.75rem;
+    font-size: 0.72rem;
     color: var(--text-muted);
 }
 
 .lesson-card-body {
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
     gap: 0.25rem;
     flex-grow: 1;
     min-width: 0;
@@ -1556,14 +1630,35 @@ select.form-select::-ms-expand {
 
 .lesson-card-time-row {
     display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.3rem;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    max-width: 100%;
 }
 
 .lesson-card-time {
     font-weight: 700;
-    font-size: 0.95rem;
+    font-size: 0.9rem;
+}
+
+.lesson-card-time-sep {
+    color: var(--text-muted);
+    font-size: 0.82rem;
+}
+
+.lesson-card-time-row .badge-duration {
+    background-color: transparent;
+    border: none;
+    padding: 0;
+    border-radius: 0;
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+.lesson-card-badges:empty {
+    display: none;
 }
 
 .lesson-card-teacher {
@@ -1572,6 +1667,7 @@ select.form-select::-ms-expand {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    max-width: 100%;
 }
 
 .lesson-card-avatar {
@@ -1759,13 +1855,199 @@ select.form-select::-ms-expand {
 }
 
 .badge-leave-review {
-    display: inline-block;
-    padding: 0.2rem 0.6rem;
-    border-radius: var(--radius-md);
-    background-color: var(--brand-accent);
-    color: #ffffff;
-    font-size: 0.75rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.1rem 0 0;
+    border: none;
+    border-radius: 0;
+    background-color: transparent;
+    color: var(--text-muted);
+    font-size: 0.78rem;
     font-weight: 600;
+    margin-top: 0.1rem;
+    transition: color 0.15s ease;
+}
+
+.lesson-card-past:hover .badge-leave-review {
+    background-color: transparent;
+    color: var(--brand-accent);
+}
+
+.badge-lesson-note {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.15rem 0.55rem;
+    border-radius: var(--radius-full);
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    font-weight: 600;
+}
+
+.badge-rating-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: var(--radius-full);
+    background-color: var(--status-warning-soft);
+    color: var(--status-warning-text);
+    font-size: 0.72rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.badge-rating-chip i {
+    color: var(--accent-amber);
+    font-size: 0.7rem;
+}
+
+/* Pending Requests Strip & Welcome Card */
+.pending-requests-section {
+    margin-top: 1.75rem;
+    margin-bottom: 0;
+}
+
+.pending-requests-count {
+    background-color: var(--status-warning-soft);
+    color: var(--status-warning-text);
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.pending-requests-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+
+.pending-request-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.85rem;
+    padding: 0.9rem 1.1rem;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-left: 3px solid var(--status-warning);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+    cursor: pointer;
+    transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.pending-request-card:hover {
+    box-shadow: var(--shadow-md);
+}
+
+.pending-request-main {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    min-width: 0;
+    flex: 1 1 260px;
+}
+
+.pending-request-info {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+}
+
+.pending-request-top {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+
+.pending-request-teacher {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--text-main);
+}
+
+.badge-awaiting-confirmation {
+    display: inline-block;
+    background-color: var(--status-warning-soft);
+    color: var(--status-warning-text);
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.15rem 0.6rem;
+    border-radius: var(--radius-full);
+}
+
+.pending-request-datetime {
+    font-size: 0.85rem;
+    color: var(--text-main);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+}
+
+.pending-request-hold-note {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.pending-request-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+}
+
+.pending-request-confirm {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+
+.welcome-lesson-card {
+    background: linear-gradient(135deg, var(--bg-surface) 0%, var(--brand-primary-soft) 100%);
+    border: 1px solid var(--brand-primary-border);
+    border-radius: var(--radius-md);
+    padding: 1.75rem;
+    box-shadow: var(--shadow-sm);
+}
+
+.welcome-lesson-eyebrow {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--brand-primary);
+    margin-bottom: 0.35rem;
+}
+
+.welcome-lesson-title {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: var(--text-main);
+    margin-bottom: 0.35rem;
+}
+
+.welcome-lesson-subtitle {
+    font-size: 0.92rem;
+    color: var(--text-muted);
+    max-width: 48ch;
+    margin-bottom: 1.1rem;
+}
+
+.welcome-lesson-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.empty-state-compact {
+    padding: 1rem 1.25rem;
 }
 
 /* Empty State */
@@ -1784,9 +2066,7 @@ select.form-select::-ms-expand {
 
 /* Past Lessons Section */
 .past-lessons-section {
-    margin-top: 2rem;
-    padding-top: 1.5rem;
-    border-top: 1px solid var(--border-soft);
+    margin-top: 1.75rem;
 }
 
 .past-lessons-section h2 i {
@@ -2483,14 +2763,54 @@ select.form-select::-ms-expand {
     color: var(--text-main);
 }
 
+.btn-message-counterpart-circle {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 1rem;
+}
+
 .lesson-detail-notice {
-    padding: 0.6rem 0.8rem;
-    background-color: var(--brand-accent-soft);
-    border: 1px solid var(--brand-accent);
+    padding: 0.65rem 0.85rem;
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
-    color: var(--brand-accent-hover);
+    color: var(--text-muted);
     font-size: 0.85rem;
     text-align: center;
+}
+
+.lesson-detail-notice.notice-neutral {
+    background-color: var(--bg-subtle);
+    border-color: var(--border-default);
+    color: var(--text-muted);
+}
+
+.lesson-detail-notice.notice-warning {
+    background-color: var(--status-warning-soft);
+    border-color: #FCD34D;
+    color: var(--status-warning-text);
+}
+
+.lesson-detail-notice.notice-success {
+    background-color: var(--status-success-soft);
+    border-color: #86EFAC;
+    color: var(--status-success-text);
+}
+
+.lesson-detail-footer.modal-footer {
+    margin: 1.25rem -1rem -1rem;
+    padding: 0.85rem 1rem;
+    border-top: 1px solid var(--border-default);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
 }
 
 .lesson-detail-join .btn-join-lesson {
@@ -2664,42 +2984,68 @@ select.form-select::-ms-expand {
     font-style: italic;
 }
 
-.review-rating-input {
+.review-rating-picker {
     display: flex;
-    gap: 0.5rem;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
     margin-bottom: 1rem;
+}
+
+.review-rating-input {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-bottom: 0;
 }
 
 .review-rating-input input[type="radio"] {
     position: absolute;
     opacity: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
     pointer-events: none;
 }
 
-.review-rating-input label {
+.review-rating-input label.review-star-label {
     cursor: pointer;
-    flex: 1;
-    text-align: center;
-    padding: 0.5rem 0;
-    border: 1.5px solid var(--border-soft);
-    border-radius: 8px;
+    flex: 0 0 auto;
+    width: 40px;
+    height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
     font-weight: 600;
-    font-size: 0.95rem;
-    color: var(--text-main);
-    background-color: #ffffff;
-    transition: all 0.2s ease-in-out;
+    font-size: 1.45rem;
+    line-height: 1;
+    color: var(--border-default);
+    background-color: var(--bg-surface);
+    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
 }
 
-.review-rating-input label:hover {
+.review-rating-input label.review-star-label.is-hovered,
+.review-rating-input label.review-star-label.is-filled,
+.review-rating-input label.review-star-label:hover {
+    color: var(--accent-amber);
     border-color: var(--accent-amber);
-    background-color: rgba(219, 138, 82, 0.06);
+    background-color: var(--brand-accent-soft);
 }
 
-.review-rating-input input[type="radio"]:checked + label {
-    background-color: var(--brand-accent);
-    color: #ffffff;
-    border-color: var(--brand-accent);
-    box-shadow: 0 2px 6px rgba(var(--brand-accent-rgb), 0.22);
+.review-rating-input input[type="radio"]:focus-visible + label.review-star-label {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
+}
+
+.review-rating-feedback {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
 }
 
 #reviewForm textarea,
@@ -2732,11 +3078,14 @@ select.form-select::-ms-expand {
     border: none;
     background-color: var(--brand-accent);
     color: #ffffff;
-    transition: filter 0.2s;
+    box-shadow: none;
+    transition: background-color 0.15s ease;
 }
 
 #reviewForm button[type="submit"]:hover {
-    filter: brightness(0.95);
+    background-color: var(--brand-accent-hover);
+    box-shadow: none;
+    transform: none;
 }
 
 /* --------------------------------------------------------------------------

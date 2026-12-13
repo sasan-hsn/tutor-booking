@@ -1,0 +1,61 @@
+{% load avatar_tags %}
+
+{% if pending_bookings %}
+<section class="pending-requests-section" id="pendingRequestsStrip" aria-label="Pending lesson requests">
+    <div class="lessons-header">
+        <div class="d-flex align-items-center gap-2">
+            <h2 class="section-heading mb-0">Pending Requests</h2>
+            <span class="pending-requests-count badge rounded-pill" id="pendingRequestsCount">{{ pending_bookings|length }}</span>
+        </div>
+    </div>
+
+    <div class="pending-requests-list">
+        {% for booking in pending_bookings %}
+        <div class="pending-request-card" id="pending-booking-{{ booking.id }}" data-booking-id="{{ booking.id }}">
+            <div class="pending-request-main">
+                <div class="pending-request-avatar">
+                    {% user_avatar booking.teacher_display_user 40 %}
+                </div>
+                <div class="pending-request-info">
+                    <div class="pending-request-top">
+                        <span class="pending-request-teacher">{{ booking.teacher_display_name }}</span>
+                        <span class="badge-awaiting-confirmation">Awaiting Confirmation</span>
+                    </div>
+                    <div class="pending-request-datetime">
+                        {{ booking.student_local_start|date:"D, M j" }} · {{ booking.student_local_start|time:"H:i" }} – {{ booking.student_local_end|time:"H:i" }} ({{ viewer_timezone }}) · {{ booking.duration_display }}
+                    </div>
+                    <div class="pending-request-hold-note">
+                        <i class="bi bi-lock me-1" aria-hidden="true"></i>
+                        {% if booking.student_package %}
+                            1 credit reserved · {{ booking.student_package.title }}
+                        {% elif booking.held_amount %}
+                            ${{ booking.held_amount|floatformat:2 }} reserved in your wallet
+                        {% elif booking.price %}
+                            ${{ booking.price|floatformat:2 }} reserved in your wallet
+                        {% else %}
+                            No payment held
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <div class="pending-request-actions">
+                <button type="button" class="btn btn-sm btn-outline-danger btn-cancel-pending-request"
+                    data-booking-id="{{ booking.id }}">
+                    Cancel Request
+                </button>
+                <div class="pending-request-confirm d-none" role="group" aria-label="Confirm request cancellation">
+                    <span class="small text-muted">Release hold &amp; cancel?</span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary btn-abort-pending-cancel">Keep</button>
+                    <button type="button" class="btn btn-sm btn-danger btn-confirm-pending-cancel"
+                        data-booking-id="{{ booking.id }}"
+                        data-cancel-url="{% url 'booking:cancel_lesson_student' booking_id=booking.id %}">
+                        Confirm Cancel
+                    </button>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}

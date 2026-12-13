@@ -34,14 +34,16 @@ class StudentDashboardPaginationTests(RoleTestCase):
         )
 
     def test_student_dashboard_empty_states(self):
-        """When student has 0 bookings, empty states are rendered with no sentinels or arrows."""
+        """When student has 0 bookings, welcome card renders, Past Lessons is hidden, and no sentinels or arrows appear."""
         response = self.student_client.get(reverse("booking:student_dashboard"))
         self.assertEqual(response.status_code, 200)
 
-        self.assertContains(response, "You don't have any upcoming lessons.")
-        self.assertContains(response, "You don't have any past lessons yet.")
+        self.assertContains(response, "Book Your First Lesson")
+        self.assertContains(response, reverse("portfolio:visual_guide"))
+        self.assertNotContains(response, "Past Lessons")
+        self.assertNotContains(response, "You don't have any past lessons yet.")
         self.assertNotContains(response, 'class="carousel-sentinel"')
-        self.assertNotContains(response, 'class="scroll-arrow')
+        self.assertNotContains(response, "scroll-arrow")
 
     def test_student_dashboard_ssr_initial_batching_upcoming(self):
         """SSR renders only the first 6 upcoming lessons chronologically, with a sentinel if has_next."""

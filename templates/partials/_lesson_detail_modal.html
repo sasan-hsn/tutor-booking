@@ -19,21 +19,19 @@
         {% if user.teacher_profile %}
             {% if booking.student %}
             <a href="{% url 'chat:start_conversation' booking.student.username %}"
-                class="btn btn-sm btn-outline-primary btn-message-counterpart d-inline-flex align-items-center gap-1 text-decoration-none"
-                title="Message"
-                aria-label="Message">
-                <i class="bi bi-chat-dots"></i>
-                <span>Message</span>
+                class="btn btn-outline-primary btn-message-counterpart btn-message-counterpart-circle text-decoration-none"
+                title="Message student"
+                aria-label="Message student">
+                <i class="bi bi-chat-dots" aria-hidden="true"></i>
             </a>
             {% endif %}
         {% else %}
             {% if booking.teacher and booking.teacher.user %}
             <a href="{% url 'chat:start_conversation' booking.teacher.user.username %}"
-                class="btn btn-sm btn-outline-primary btn-message-counterpart d-inline-flex align-items-center gap-1 text-decoration-none"
-                title="Message"
-                aria-label="Message">
-                <i class="bi bi-chat-dots"></i>
-                <span>Message</span>
+                class="btn btn-outline-primary btn-message-counterpart btn-message-counterpart-circle text-decoration-none"
+                title="Message teacher"
+                aria-label="Message teacher">
+                <i class="bi bi-chat-dots" aria-hidden="true"></i>
             </a>
             {% endif %}
         {% endif %}
@@ -51,12 +49,12 @@
             </span>
         </div>
         <div class="lesson-detail-row">
-            <span class="lesson-detail-label">Date & Time</span>
+            <span class="lesson-detail-label">Date &amp; Time</span>
             <span class="lesson-detail-value">{{ date_time_label }}</span>
         </div>
         <div class="lesson-detail-row">
             <span class="lesson-detail-label">Price</span>
-            <span class="lesson-detail-value">{% if booking.student_package %}Package Credit · {{ booking.student_package.title }} (${{ booking.held_amount|floatformat:2 }} value){% elif booking.price %}${{ booking.price }}{% else %}Free{% endif %}</span>
+            <span class="lesson-detail-value">{% if booking.student_package %}{{ booking.student_package.title }} · {{ booking.duration_display }} · ${{ booking.held_amount|floatformat:2 }} value{% elif booking.price %}${{ booking.price }}{% else %}Free{% endif %}</span>
         </div>
         <div class="lesson-detail-row">
             <span class="lesson-detail-label">Status</span>
@@ -122,13 +120,13 @@
                 ⚠️ Set Meeting Link
             </a>
             {% else %}
-            <div class="lesson-detail-notice">
+            <div class="lesson-detail-notice notice-warning">
                 Teacher hasn't added a meeting link yet. It will appear here once configured.
             </div>
             {% endif %}
         </div>
         {% elif not booking.is_awaiting_resolution %}
-        <div class="lesson-detail-notice my-3">
+        <div class="lesson-detail-notice notice-neutral my-3">
             <i class="bi bi-clock me-1"></i>Meeting link accessible 10 minutes before lesson
         </div>
         {% endif %}
@@ -156,11 +154,17 @@
             <p class="review-form-label">How was this lesson?</p>
             <form method="post" action="{% url 'booking:submit_review' booking_id=booking.id %}" id="reviewForm">
                 {% csrf_token %}
-                <div class="review-rating-input">
-                    {% for radio in review_form.rating %}
-                    {{ radio.tag }}
-                    <label for="{{ radio.id_for_label }}">{{ radio.choice_label }}</label>
-                    {% endfor %}
+                <div class="review-rating-picker" id="reviewRatingPicker">
+                    <div class="review-rating-input" role="radiogroup" aria-label="Lesson rating">
+                        {% for radio in review_form.rating %}
+                        {{ radio.tag }}
+                        <label for="{{ radio.id_for_label }}" class="review-star-label"
+                            data-rating="{{ radio.choice_label }}"
+                            title="{{ radio.choice_label }} out of 5 stars"
+                            aria-label="{{ radio.choice_label }} out of 5 stars">★</label>
+                        {% endfor %}
+                    </div>
+                    <span class="review-rating-feedback" id="reviewRatingFeedback" aria-live="polite">Select a rating</span>
                 </div>
                 {{ review_form.comment }}
                 <button type="submit" class="btn-accent w-100 mt-2">Submit Review</button>
@@ -170,103 +174,152 @@
     </div>
     {% endif %}
 
-
     {% if booking.is_awaiting_resolution %}
-    {% if user.teacher_profile %}
-    <div class="lesson-detail-resolution">
-        {% if booking.cancellation_requested %}
-        <div class="alert alert-warning small mb-2" role="alert">
-            A student cancellation request is pending. Resolve it in Lesson Requests before completing, or mark this lesson as Not Held.
-        </div>
-        <div class="lesson-resolution-actions">
-            <button type="button" class="btn-resolution btn-resolution-not-held" id="markNotHeldBtn"
-                data-not-held-url="{% url 'booking:mark_lesson_not_held' booking_id=booking.id %}"
-                data-fault-party="teacher">
-                Not Held
-            </button>
-        </div>
-        {% else %}
-        <p class="text-muted small mb-2">This lesson has ended. Did it take place?</p>
-        <textarea class="form-control mb-2" id="completionNoteInput" rows="2" placeholder="Optional note..."></textarea>
-        <div class="lesson-resolution-actions">
-            <button type="button" class="btn-resolution btn-resolution-not-held" id="markNotHeldBtn"
-                data-not-held-url="{% url 'booking:mark_lesson_not_held' booking_id=booking.id %}">
-                Not Held
-            </button>
-            <button type="button" class="btn-resolution btn-resolution-complete" id="completeLessonBtn"
-                data-complete-url="{% url 'booking:complete_lesson' booking_id=booking.id %}">
-                Mark Completed
-            </button>
-        </div>
-        {% endif %}
-    </div>
-    {% else %}
-    <div class="lesson-detail-notice">
-        {% if booking.cancellation_requested %}
-        Your cancellation request was not answered before the lesson started and is awaiting your teacher's resolution.
-        {% else %}
-        This lesson has ended and is awaiting your teacher's confirmation.
-        {% endif %}
-    </div>
-    {% endif %}
-    {% elif booking.status in cancellable_statuses %}
-    <div class="lesson-detail-actions">
-        <button type="button" class="btn-danger-outline" id="cancelLessonBtn"
-            data-cancel-url="{{ cancel_url }}">
-            Cancel Lesson
-        </button>
-    </div>
-    {% elif can_request_cancellation %}
-    <div class="lesson-detail-actions">
-        <button type="button" class="btn-danger-outline" id="requestCancellationBtn">
-            Request Cancellation
-        </button>
-        <div class="alert alert-warning mt-2 d-none" id="requestCancellationConfirm" role="alert">
-            <p class="small mb-2">Cancelling less than {{ cancellation_window_hours|default:24 }} hours in advance forfeits the lesson fee unless waived by your teacher.</p>
-            <div class="d-flex justify-content-end gap-2">
-                <button type="button" class="btn btn-sm btn-outline-secondary" id="abortRequestCancellationBtn">Keep Lesson</button>
-                <button type="button" class="btn btn-sm btn-danger" id="confirmRequestCancellationBtn"
-                    data-request-url="{% url 'booking:request_cancellation' booking_id=booking.id %}">
-                    Confirm Cancellation Request
+        {% if user.teacher_profile %}
+        <div class="lesson-detail-resolution">
+            {% if booking.cancellation_requested %}
+            <div class="lesson-detail-notice notice-warning mb-2" role="alert">
+                A student cancellation request is pending. Resolve it in Lesson Requests before completing, or mark this lesson as Not Held.
+            </div>
+            <div class="lesson-resolution-actions">
+                <button type="button" class="btn-resolution btn-resolution-not-held" id="markNotHeldBtn"
+                    data-not-held-url="{% url 'booking:mark_lesson_not_held' booking_id=booking.id %}"
+                    data-fault-party="teacher">
+                    Not Held
                 </button>
             </div>
+            {% else %}
+            <p class="text-muted small mb-2">This lesson has ended. Did it take place?</p>
+            <textarea class="form-control mb-2" id="completionNoteInput" rows="2" placeholder="Optional note..."></textarea>
+            <div class="lesson-resolution-actions">
+                <button type="button" class="btn-resolution btn-resolution-not-held" id="markNotHeldBtn"
+                    data-not-held-url="{% url 'booking:mark_lesson_not_held' booking_id=booking.id %}">
+                    Not Held
+                </button>
+                <button type="button" class="btn-resolution btn-resolution-complete" id="completeLessonBtn"
+                    data-complete-url="{% url 'booking:complete_lesson' booking_id=booking.id %}">
+                    Mark Completed
+                </button>
+            </div>
+            <div class="alert alert-success mt-2 d-none" id="completeLessonConfirm" role="alert">
+                <p class="small mb-2">Mark this lesson as completed?</p>
+                <div class="d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="abortCompleteLessonBtn">Back</button>
+                    <button type="button" class="btn btn-sm btn-success" id="confirmCompleteLessonBtn"
+                        data-complete-url="{% url 'booking:complete_lesson' booking_id=booking.id %}">
+                        Confirm Completed
+                    </button>
+                </div>
+            </div>
+            {% endif %}
+            <div class="alert alert-warning mt-2 d-none" id="markNotHeldConfirm" role="alert">
+                <p class="small mb-2">Mark this lesson as not held? This will cancel the booking.</p>
+                <div class="d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="abortMarkNotHeldBtn">Back</button>
+                    <button type="button" class="btn btn-sm btn-danger" id="confirmMarkNotHeldBtn"
+                        data-not-held-url="{% url 'booking:mark_lesson_not_held' booking_id=booking.id %}"
+                        {% if booking.cancellation_requested %}data-fault-party="teacher"{% endif %}>
+                        Confirm Not Held
+                    </button>
+                </div>
+            </div>
         </div>
-    </div>
+        {% else %}
+        <div class="lesson-detail-notice notice-warning">
+            {% if booking.cancellation_requested %}
+            Your cancellation request was not answered before the lesson started and is awaiting your teacher's resolution.
+            {% else %}
+            This lesson has ended and is awaiting your teacher's confirmation.
+            {% endif %}
+        </div>
+        {% endif %}
     {% elif booking.status == 'disputing' %}
-    <div class="lesson-detail-notice">
+    <div class="lesson-detail-notice notice-warning">
         <div>A dispute has been opened for this lesson and is pending teacher review.</div>
         {% if booking.dispute_reason %}
         <div class="small mt-1"><strong>Reason:</strong> {{ booking.dispute_reason }}</div>
         {% endif %}
     </div>
     {% elif booking.status == 'resolved' %}
-    <div class="lesson-detail-notice">
-        This dispute was resolved in the student's favor and held funds were released back to the student's wallet.
+    <div class="lesson-detail-notice notice-success">
+        {% if user.teacher_profile %}
+            {% if booking.student_package %}
+            This dispute was resolved in the student's favor — 1 credit was returned to their package.
+            {% else %}
+            This dispute was resolved in the student's favor — ${{ booking.price|floatformat:2 }} was returned to the student's Available Balance.
+            {% endif %}
+        {% else %}
+            {% if booking.student_package %}
+            Resolved in your favor — 1 credit has been returned to your package.
+            {% else %}
+            Resolved in your favor — ${{ booking.price|floatformat:2 }} has been returned to your Available Balance.
+            {% endif %}
+        {% endif %}
     </div>
     {% elif booking.cancellation_requested %}
-    <div class="lesson-detail-notice">
+    <div class="lesson-detail-notice notice-neutral">
         Cancellation request pending teacher approval.
     </div>
     {% endif %}
-    {% if can_open_dispute and not user.teacher_profile %}
-    <div class="lesson-detail-actions mt-2">
-        <button type="button" class="btn-danger-outline" id="openDisputeBtn"
-            data-dispute-url="{% url 'booking:open_dispute' booking_id=booking.id %}">
-            Open Dispute
-        </button>
-        <div class="alert alert-warning mt-2 d-none" id="openDisputeConfirm" role="alert">
-            <p class="small mb-2">Opening a dispute freezes lesson settlement for up to 7 days while your teacher reviews the issue.</p>
-            <label for="disputeReasonInput" class="form-label small fw-semibold mb-1">Dispute Reason</label>
-            <textarea class="form-control form-control-sm mb-2" id="disputeReasonInput" rows="2" maxlength="1000" placeholder="Briefly describe the issue with this lesson..." required></textarea>
-            <div id="openDisputeError" class="text-danger small mb-2 d-none"></div>
-            <div class="d-flex justify-content-end gap-2">
-                <button type="button" class="btn btn-sm btn-outline-secondary" id="abortOpenDisputeBtn">Cancel</button>
-                <button type="button" class="btn btn-sm btn-danger" id="confirmOpenDisputeBtn"
-                    data-dispute-url="{% url 'booking:open_dispute' booking_id=booking.id %}">
-                    Confirm Dispute
-                </button>
+
+    {% if not booking.is_awaiting_resolution and booking.status in cancellable_statuses or not booking.is_awaiting_resolution and can_request_cancellation or can_open_dispute and not user.teacher_profile %}
+    <div class="modal-footer lesson-detail-footer">
+        {% if not booking.is_awaiting_resolution and booking.status in cancellable_statuses %}
+        <div class="lesson-detail-actions w-100">
+            <button type="button" class="btn-danger-outline" id="cancelLessonBtn"
+                data-cancel-url="{{ cancel_url }}">
+                Cancel Lesson
+            </button>
+            <div class="alert alert-warning mt-2 mb-0 w-100 d-none" id="cancelLessonConfirm" role="alert">
+                <p class="small mb-2">Are you sure you want to cancel this lesson?</p>
+                <div class="d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="abortCancelLessonBtn">Keep Lesson</button>
+                    <button type="button" class="btn btn-sm btn-danger" id="confirmCancelLessonBtn"
+                        data-cancel-url="{{ cancel_url }}">
+                        Confirm Cancellation
+                    </button>
+                </div>
             </div>
         </div>
+        {% elif not booking.is_awaiting_resolution and can_request_cancellation %}
+        <div class="lesson-detail-actions w-100">
+            <button type="button" class="btn-danger-outline" id="requestCancellationBtn">
+                Request Cancellation
+            </button>
+            <div class="alert alert-warning mt-2 mb-0 w-100 d-none" id="requestCancellationConfirm" role="alert">
+                <p class="small mb-2">Cancelling less than {{ cancellation_window_hours|default:24 }} hours in advance forfeits the lesson fee unless waived by your teacher.</p>
+                <div class="d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="abortRequestCancellationBtn">Keep Lesson</button>
+                    <button type="button" class="btn btn-sm btn-danger" id="confirmRequestCancellationBtn"
+                        data-request-url="{% url 'booking:request_cancellation' booking_id=booking.id %}">
+                        Confirm Cancellation Request
+                    </button>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
+        {% if can_open_dispute and not user.teacher_profile %}
+        <div class="lesson-detail-actions w-100">
+            <button type="button" class="btn-danger-outline" id="openDisputeBtn"
+                data-dispute-url="{% url 'booking:open_dispute' booking_id=booking.id %}">
+                Open Dispute
+            </button>
+            <div class="alert alert-warning mt-2 mb-0 w-100 d-none" id="openDisputeConfirm" role="alert">
+                <p class="small mb-2">Opening a dispute freezes lesson settlement for up to 7 days while your teacher reviews the issue.</p>
+                <label for="disputeReasonInput" class="form-label small fw-semibold mb-1">Dispute Reason</label>
+                <textarea class="form-control form-control-sm mb-2" id="disputeReasonInput" rows="2" maxlength="1000" placeholder="Briefly describe the issue with this lesson..." required></textarea>
+                <div id="openDisputeError" class="text-danger small mb-2 d-none"></div>
+                <div class="d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="abortOpenDisputeBtn">Cancel</button>
+                    <button type="button" class="btn btn-sm btn-danger" id="confirmOpenDisputeBtn"
+                        data-dispute-url="{% url 'booking:open_dispute' booking_id=booking.id %}">
+                        Confirm Dispute
+                    </button>
+                </div>
+            </div>
+        </div>
+        {% endif %}
     </div>
     {% endif %}
 </div>

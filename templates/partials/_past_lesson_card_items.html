@@ -1,7 +1,7 @@
 {% load avatar_tags %}
 
 {% for booking in past_bookings %}
-<div class="lesson-card" data-booking-id="{{ booking.id }}">
+<div class="lesson-card lesson-card-past" data-booking-id="{{ booking.id }}" data-lesson-type="{{ booking.get_lesson_type_display }}">
     <div class="lesson-card-date">
         {% if user.teacher_profile %}
         <span class="lesson-card-month">{{ booking.teacher_local_start|date:"M" }}</span>
@@ -24,41 +24,47 @@
                 {{ booking.student_local_start|time:"H:i" }} – {{ booking.student_local_end|time:"H:i" }}
             </span>
             {% endif %}
+            <span class="lesson-card-time-sep" aria-hidden="true">·</span>
             <span class="badge-duration">{{ booking.duration_display }}</span>
         </div>
         {% if user.teacher_profile %}
         <span class="lesson-card-teacher">{{ booking.student_display_name }}</span>
-        <div class="d-flex align-items-center flex-wrap gap-1">
+        <div class="lesson-card-badges d-flex align-items-center flex-wrap gap-1">
+            {% if booking.lesson_type != 'regular' %}
             <span class="badge-lesson-type">{{ booking.get_lesson_type_display }}</span>
-            {% if booking.student_package %}
-            <span class="badge-package-credit">Package</span>
+            {% endif %}
+            {% if booking.completion_note %}
+            <span class="badge-lesson-note" title="Has lesson note"><i class="bi bi-journal-text me-1" aria-hidden="true"></i>Lesson Note</span>
+            {% endif %}
+            {% if booking.review %}
+            <span class="badge-rating-chip" aria-label="Rated {{ booking.review.rating }} out of 5">
+                <i class="bi bi-star-fill" aria-hidden="true"></i> {{ booking.review.rating }}
+            </span>
             {% endif %}
         </div>
-        {% if booking.review %}
-        <span class="review-stars">
-            {% for i in "12345" %}
-            <i
-                class="bi {% if forloop.counter <= booking.review.rating %}bi-star-fill{% else %}bi-star{% endif %}"></i>
-            {% endfor %}
-        </span>
-        {% endif %}
         {% else %}
         <span class="lesson-card-teacher">{{ booking.teacher_display_name }}</span>
-        {% if booking.is_awaiting_resolution %}
-        <span class="badge-awaiting-resolution">Awaiting Resolution</span>
-        {% elif booking.status == 'disputing' %}
-        <span class="badge-dispute-open">Dispute Open</span>
-        {% elif booking.status == 'resolved' %}
-        <span class="badge-dispute-resolved">Dispute Resolved</span>
-        {% elif booking.review %}
-        <span class="review-stars">
-            {% for i in "12345" %}
-            <i
-                class="bi {% if forloop.counter <= booking.review.rating %}bi-star-fill{% else %}bi-star{% endif %}"></i>
-            {% endfor %}
-        </span>
-        {% else %}
-        <span class="badge-leave-review">Leave Review</span>
+        <div class="lesson-card-badges d-flex align-items-center flex-wrap gap-1">
+            {% if booking.lesson_type != 'regular' %}
+            <span class="badge-lesson-type">{{ booking.get_lesson_type_display }}</span>
+            {% endif %}
+            {% if booking.completion_note %}
+            <span class="badge-lesson-note" title="Has lesson note"><i class="bi bi-journal-text me-1" aria-hidden="true"></i>Lesson Note</span>
+            {% endif %}
+            {% if booking.is_awaiting_resolution %}
+            <span class="badge-awaiting-resolution">Awaiting Resolution</span>
+            {% elif booking.status == 'disputing' %}
+            <span class="badge-dispute-open">Dispute Open</span>
+            {% elif booking.status == 'resolved' %}
+            <span class="badge-dispute-resolved">Dispute Resolved</span>
+            {% elif booking.review %}
+            <span class="badge-rating-chip" aria-label="Rated {{ booking.review.rating }} out of 5">
+                <i class="bi bi-star-fill" aria-hidden="true"></i> {{ booking.review.rating }}
+            </span>
+            {% endif %}
+        </div>
+        {% if not booking.is_awaiting_resolution and booking.status != 'disputing' and booking.status != 'resolved' and not booking.review %}
+        <span class="badge-leave-review"><i class="bi bi-star" aria-hidden="true"></i> Leave review</span>
         {% endif %}
         {% endif %}
     </div>

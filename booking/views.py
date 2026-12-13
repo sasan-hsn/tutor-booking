@@ -111,6 +111,17 @@ def _settle_booking_for_teacher(
     )
 
 
+def _get_student_pending_queryset(student):
+    return (
+        Booking.objects.filter(
+            student=student,
+            status=Booking.Status.PENDING,
+        )
+        .select_related("teacher", "teacher__user", "student_package")
+        .order_by("start_at")
+    )
+
+
 def _get_student_upcoming_queryset(student, now):
     grace_cutoff = now - timedelta(minutes=Booking.JOIN_WINDOW_POST_END_MINUTES)
     return (
@@ -212,6 +223,8 @@ def student_dashboard(request):
 
         return HttpResponseBadRequest("Invalid or missing section parameter.")
 
+    pending_qs = _get_student_pending_queryset(request.user)
+
     upcoming_qs = _get_student_upcoming_queryset(request.user, now)
     upcoming_paginator = Paginator(upcoming_qs, DASHBOARD_PAGE_SIZE)
     upcoming_page = upcoming_paginator.get_page(1)
@@ -224,10 +237,12 @@ def student_dashboard(request):
         request,
         "booking/student_dashboard.html",
         {
+            "pending_bookings": pending_qs,
             "upcoming_bookings": upcoming_page,
             "upcoming_has_next": upcoming_page.has_next(),
             "past_bookings": past_page,
             "past_has_next": past_page.has_next(),
+            "viewer_timezone": request.user.timezone,
         },
     )
 
@@ -1197,6 +1212,16 @@ def teacher_calendar_ajax(request):
     return render(request, "partials/_calendar_grid.html", context)
 
 
+def _format_lesson_detail_datetime(booking: Booking, viewer_timezone: str) -> str:
+    viewer_tz = ZoneInfo(viewer_timezone)
+    local_start = timezone.localtime(booking.start_at, viewer_tz)
+    local_end = timezone.localtime(booking.end_at, viewer_tz)
+    return (
+        f"{local_start.strftime('%a, %b')} {local_start.day}, {local_start.year}"
+        f" · {local_start.strftime('%H:%M')}–{local_end.strftime('%H:%M')} ({viewer_timezone})"
+    )
+
+
 @teacher_required
 def lesson_detail(request, booking_id):
     teacher = get_object_or_404(TeacherProfile, user=request.user)
@@ -1206,17 +1231,16 @@ def lesson_detail(request, booking_id):
         teacher=teacher,
     )
 
-    viewer_tz = ZoneInfo(request.user.timezone)
-    local_start = timezone.localtime(booking.start_at, viewer_tz)
-    local_end = timezone.localtime(booking.end_at, viewer_tz)
-
     context = {
         "booking": booking,
         "cancellable_statuses": [Booking.Status.CONFIRMED],
         "cancel_url": reverse(
             "booking:cancel_lesson", kwargs={"booking_id": booking.id}
         ),
-        "date_time_label": f"{local_start.strftime('%a, %b')} {local_start.day}, {local_start.year} · {local_start.strftime('%H:%M')}–{local_end.strftime('%H:%M')}",
+        "viewer_timezone": request.user.timezone,
+        "date_time_label": _format_lesson_detail_datetime(
+            booking, request.user.timezone
+        ),
     }
     return render(request, "partials/_lesson_detail_modal.html", context)
 
@@ -1476,9 +1500,6 @@ def lesson_detail_student(request, booking_id):
         student=request.user,
     )
 
-    viewer_tz = ZoneInfo(request.user.timezone)
-    local_start = timezone.localtime(booking.start_at, viewer_tz)
-    local_end = timezone.localtime(booking.end_at, viewer_tz)
     now = timezone.now()
 
     can_cancel_directly = _can_student_cancel_directly(booking, now=now)
@@ -1502,7 +1523,10 @@ def lesson_detail_student(request, booking_id):
         "can_request_cancellation": can_request_cancellation,
         "can_open_dispute": can_dispute,
         "cancellation_window_hours": _get_cancellation_window_hours(),
-        "date_time_label": f"{local_start.strftime('%a, %b')} {local_start.day}, {local_start.year} · {local_start.strftime('%H:%M')}–{local_end.strftime('%H:%M')}",
+        "viewer_timezone": request.user.timezone,
+        "date_time_label": _format_lesson_detail_datetime(
+            booking, request.user.timezone
+        ),
         "review_form": review_form,
     }
     return render(request, "partials/_lesson_detail_modal.html", context)

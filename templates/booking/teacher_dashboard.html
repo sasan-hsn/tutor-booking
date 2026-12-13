@@ -22,19 +22,25 @@
 
 <div class="lessons-header">
     <h2 class="section-heading mb-0">Upcoming Lessons</h2>
-    <div class="lessons-actions-inline">
-        <button type="button" class="btn-minimal position-relative" data-bs-toggle="modal"
-            data-bs-target="#lessonRequestsModal" id="openLessonRequestsBtn">
-            <i class="bi bi-calendar-check"></i> Lesson Requests
-            <span class="badge-count{% if lesson_requests_count == 0 %} d-none{% endif %}" id="lessonRequestsBadge" aria-live="polite">{{ lesson_requests_count }}</span>
-        </button>
-        <button class="btn-minimal position-relative" type="button" data-bs-toggle="modal"
-            data-bs-target="#pendingReviewsModal">
-            <i class="bi bi-star"></i> Pending Reviews
-            {% if pending_reviews_count %}
-            <span class="badge-count">{{ pending_reviews_count }}</span>
-            {% endif %}
-        </button>
+    <div class="lessons-header-controls">
+        <div class="lessons-actions-inline">
+            <button type="button" class="btn-minimal position-relative" data-bs-toggle="modal"
+                data-bs-target="#lessonRequestsModal" id="openLessonRequestsBtn">
+                <i class="bi bi-calendar-check"></i> Lesson Requests
+                <span class="badge-count{% if lesson_requests_count == 0 %} d-none{% endif %}" id="lessonRequestsBadge" aria-live="polite">{{ lesson_requests_count }}</span>
+            </button>
+            <button class="btn-minimal position-relative" type="button" data-bs-toggle="modal"
+                data-bs-target="#pendingReviewsModal">
+                <i class="bi bi-star"></i> Pending Reviews
+                {% if pending_reviews_count %}
+                <span class="badge-count">{{ pending_reviews_count }}</span>
+                {% endif %}
+            </button>
+            <button type="button" class="btn-minimal" data-bs-toggle="modal"
+                data-bs-target="#scheduleModal" id="openAvailabilityBtn">
+                <i class="bi bi-calendar-week"></i> Availability
+            </button>
+        </div>
     </div>
 </div>
 
@@ -43,22 +49,11 @@
 </div>
 
 <div class="past-lessons-section">
-    <h2 class="section-heading mb-3">Past Lessons <i class="bi bi-clock-history text-muted"></i></h2>
+    <div class="lessons-header">
+        <h2 class="section-heading mb-0">Past Lessons <i class="bi bi-clock-history text-muted"></i></h2>
+    </div>
     <div class="lessons-row">
         {% include 'partials/_past_lesson_cards.html' %}
-    </div>
-</div>
-
-<div class="teacher-tools-section">
-    <h2 class="section-heading mb-3 mt-4">Teacher Tools</h2>
-    <div class="teacher-tool-card" data-bs-toggle="modal" data-bs-target="#scheduleModal">
-        <div class="tool-icon">
-            <i class="bi bi-calendar-week"></i>
-        </div>
-        <div class="tool-info">
-            <span class="tool-title">Scheduling & Availability</span>
-            <span class="tool-desc">Set or modify your teaching availability</span>
-        </div>
     </div>
 </div>
 

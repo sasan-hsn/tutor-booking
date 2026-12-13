@@ -2,27 +2,34 @@
 
 {% block page_content %}
 <h1 class="visually-hidden">Student Dashboard</h1>
-<h2 class="section-heading mb-3">Upcoming Lessons</h2>
 
-<div class="lessons-row">
-    <div class="lessons-actions">
-        <a href="{% url 'booking:student_booking' %}" class="btn-minimal">
-            <i class="bi bi-plus-lg"></i> Book Now
-        </a>
-        <a href="{% url 'booking:student_calendar' %}" class="btn-minimal">
-            <i class="bi bi-calendar3"></i> Calendar
-        </a>
+<section class="upcoming-lessons-section">
+    <div class="lessons-header">
+        <h2 class="section-heading mb-0">Upcoming Lessons</h2>
+        <div class="lessons-header-controls">
+            <a href="{% url 'booking:student_booking' %}" class="btn-minimal btn-book-lesson-header">
+                <i class="bi bi-calendar-plus" aria-hidden="true"></i> Book a Lesson
+            </a>
+        </div>
     </div>
 
-    {% include 'partials/_lesson_cards.html' %}
-</div>
+    <div class="lessons-row">
+        {% include 'partials/_lesson_cards.html' %}
+    </div>
+</section>
 
-<div class="past-lessons-section">
-    <h2 class="section-heading mb-3">Past Lessons <i class="bi bi-clock-history text-muted"></i></h2>
+{% include 'partials/_pending_requests_strip.html' %}
+
+{% if past_bookings %}
+<section class="past-lessons-section">
+    <div class="lessons-header">
+        <h2 class="section-heading mb-0">Past Lessons <i class="bi bi-clock-history text-muted"></i></h2>
+    </div>
     <div class="lessons-row">
         {% include 'partials/_past_lesson_cards.html' %}
     </div>
-</div>
+</section>
+{% endif %}
 
 <div class="modal fade" id="lessonDetailModal" data-url="{% url 'booking:lesson_detail_student' booking_id=0 %}"
     tabindex="-1" aria-labelledby="lessonDetailModalLabel" aria-hidden="true">
