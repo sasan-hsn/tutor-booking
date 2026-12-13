@@ -17,6 +17,9 @@
         const students = doc
             ? Array.from(doc.querySelectorAll('.student-checkbox:checked')).map(cb => cb.value)
             : [];
+        const availCheckboxes = doc
+            ? Array.from(doc.querySelectorAll('.availability-checkbox'))
+            : [];
 
         const params = new URLSearchParams();
         if (fetchInfo && fetchInfo.startStr) {
@@ -29,9 +32,40 @@
         if (students.length > 0) {
             params.set('students', students.join(','));
         }
+        if (availCheckboxes.length > 0 && !availCheckboxes.some(cb => cb.checked)) {
+            params.set('show_availability', '0');
+        }
 
         const sep = baseUrl.includes('?') ? '&' : '?';
         return `${baseUrl}${sep}${params.toString()}`;
+    }
+
+    function computeSmartScrollTime(events, defaultScrollTime = '08:00:00') {
+        if (!Array.isArray(events) || events.length === 0) {
+            return defaultScrollTime;
+        }
+        let minMinutes = null;
+        events.forEach((evt) => {
+            if (!evt || typeof evt.start !== 'string') return;
+            const timePart = evt.start.split('T')[1];
+            if (!timePart) return;
+            const parts = timePart.split(':');
+            const hh = Number(parts[0]);
+            const mm = Number(parts[1] || 0);
+            if (!Number.isFinite(hh) || !Number.isFinite(mm)) return;
+            const totalMinutes = hh * 60 + mm;
+            if (minMinutes === null || totalMinutes < minMinutes) {
+                minMinutes = totalMinutes;
+            }
+        });
+        if (minMinutes === null) {
+            return defaultScrollTime;
+        }
+        const shifted = Math.max(0, minMinutes - 60);
+        const snapped = Math.floor(shifted / 30) * 30;
+        const hours = String(Math.floor(snapped / 60)).padStart(2, '0');
+        const mins = String(snapped % 60).padStart(2, '0');
+        return `${hours}:${mins}:00`;
     }
 
     async function openLessonDetailForEvent(clickInfo, deps = {}) {
@@ -71,10 +105,15 @@
         return true;
     }
 
-    function getDesktopCalendarHeight() {
-        return typeof window !== 'undefined' && typeof window.innerHeight === 'number'
-            ? Math.max(460, Math.min(640, window.innerHeight - 240))
-            : 600;
+    function getTimeGridHeight() {
+        if (typeof window === 'undefined' || typeof window.innerHeight !== 'number') {
+            return 600;
+        }
+        const isMobile = typeof window.innerWidth === 'number' && window.innerWidth < 768;
+        if (isMobile) {
+            return Math.max(460, Math.min(620, window.innerHeight - 240));
+        }
+        return Math.max(560, Math.min(760, window.innerHeight - 230));
     }
 
     function buildCalendarConfig(options = {}) {
@@ -82,7 +121,7 @@
             ? options.viewportWidth
             : (typeof window !== 'undefined' ? window.innerWidth : 1024);
         const isMobile = width < 768;
-        const desktopHeight = getDesktopCalendarHeight();
+        const timeGridHeight = getTimeGridHeight();
 
         const config = {
             initialView: isMobile ? 'listWeek' : 'timeGridWeek',
@@ -94,7 +133,7 @@
             firstDay: 1,
             dayMaxEvents: 3,
             fixedWeekCount: false,
-            height: isMobile ? 'auto' : desktopHeight,
+            height: isMobile ? 'auto' : timeGridHeight,
             expandRows: true,
             slotEventOverlap: false,
             displayEventEnd: false,
@@ -136,7 +175,12 @@
                         if (!res.ok) throw new Error('Failed to load calendar events');
                         return res.json();
                     })
-                    .then((data) => successCallback(data))
+                    .then((data) => {
+                        if (typeof options.onEventsLoaded === 'function') {
+                            options.onEventsLoaded(data, fetchInfo);
+                        }
+                        successCallback(data);
+                    })
                     .catch((err) => {
                         if (typeof failureCallback === 'function') {
                             failureCallback(err);
@@ -167,26 +211,58 @@
 
         const eventsUrl = calendarEl.dataset.eventsUrl;
         const nowIso = calendarEl.dataset.nowIso;
+        let calendar = null;
+        let lastScrolledRangeKey = null;
 
         const config = buildCalendarConfig({
             eventsUrl,
             nowIso,
             filterRoot: document,
+            onEventsLoaded(data, fetchInfo) {
+                if (!calendar || !calendar.view || !calendar.view.type.startsWith('timeGrid')) {
+                    return;
+                }
+                const rangeKey = `${calendar.view.type}|${fetchInfo.startStr || ''}|${fetchInfo.endStr || ''}`;
+                if (rangeKey === lastScrolledRangeKey) {
+                    return;
+                }
+                lastScrolledRangeKey = rangeKey;
+                const smartScroll = computeSmartScrollTime(data);
+                setTimeout(function () {
+                    calendar.setOption('scrollTime', smartScroll);
+                    if (typeof calendar.scrollToTime === 'function') {
+                        calendar.scrollToTime(smartScroll);
+                    }
+                }, 0);
+            },
+            onEventClick(info) {
+                const mobile = (typeof window !== 'undefined' ? window.innerWidth : 1024) < 768;
+                if (mobile && info && info.view && info.view.type === 'dayGridMonth' && info.event && info.event.startStr) {
+                    calendar.changeView('timeGridDay', info.event.startStr.slice(0, 10));
+                    return;
+                }
+                openLessonDetailForEvent(info);
+            },
         });
 
-        const calendar = new FullCalendar.Calendar(calendarEl, config);
+        calendar = new FullCalendar.Calendar(calendarEl, config);
         let currentHeight = config.height;
 
         calendar.setOption('datesSet', function (info) {
-            const mobile = (typeof window !== 'undefined' ? window.innerWidth : 1024) < 768;
             const viewType = info && info.view ? info.view.type : '';
-            const useAutoHeight = mobile || viewType === 'dayGridMonth' || viewType === 'listWeek';
-            const targetHeight = useAutoHeight ? 'auto' : getDesktopCalendarHeight();
+            const useAutoHeight = viewType === 'dayGridMonth' || viewType === 'listWeek';
+            const targetHeight = useAutoHeight ? 'auto' : getTimeGridHeight();
             if (targetHeight !== currentHeight) {
                 currentHeight = targetHeight;
                 setTimeout(function () {
                     calendar.setOption('height', targetHeight);
                 }, 0);
+            }
+        });
+        calendar.setOption('dateClick', function (info) {
+            const mobile = (typeof window !== 'undefined' ? window.innerWidth : 1024) < 768;
+            if (mobile && info && info.view && info.view.type === 'dayGridMonth' && info.dateStr) {
+                calendar.changeView('timeGridDay', info.dateStr);
             }
         });
         calendar.setOption('windowResize', function (arg) {
@@ -201,7 +277,11 @@
         calendar.render();
 
         document.addEventListener('change', (e) => {
-            if (e.target.matches('.status-checkbox') || e.target.matches('.student-checkbox')) {
+            if (
+                e.target.matches('.status-checkbox')
+                || e.target.matches('.student-checkbox')
+                || e.target.matches('.availability-checkbox')
+            ) {
                 calendar.refetchEvents();
             }
         });
@@ -216,6 +296,7 @@
     return {
         buildCalendarConfig,
         buildEventsUrl,
+        computeSmartScrollTime,
         openLessonDetailForEvent,
         initTeacherCalendar,
     };

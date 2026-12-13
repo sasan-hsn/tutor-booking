@@ -1170,24 +1170,30 @@ def teacher_calendar_events(request):
             }
         )
 
-    last_day = (end_local - timedelta(microseconds=1)).date()
-    cursor_day = start_local.date()
-    while cursor_day <= last_day:
-        for w_start, w_end in get_availability_windows(teacher, cursor_day):
-            slot_start = datetime.combine(cursor_day, w_start)
-            end_day = cursor_day + timedelta(days=1) if w_end <= w_start else cursor_day
-            slot_end = datetime.combine(end_day, w_end)
-            events.append(
-                {
-                    "id": f"avail-{cursor_day.isoformat()}-{w_start.strftime('%H%M')}",
-                    "start": slot_start.isoformat(timespec="seconds"),
-                    "end": slot_end.isoformat(timespec="seconds"),
-                    "display": "background",
-                    "classNames": ["fc-availability-bg"],
-                    "extendedProps": {"kind": "availability"},
-                }
-            )
-        cursor_day += timedelta(days=1)
+    show_availability = request.GET.get(
+        "show_availability", "1"
+    ).strip().lower() not in ("0", "false", "no")
+    if show_availability:
+        last_day = (end_local - timedelta(microseconds=1)).date()
+        cursor_day = start_local.date()
+        while cursor_day <= last_day:
+            for w_start, w_end in get_availability_windows(teacher, cursor_day):
+                slot_start = datetime.combine(cursor_day, w_start)
+                end_day = (
+                    cursor_day + timedelta(days=1) if w_end <= w_start else cursor_day
+                )
+                slot_end = datetime.combine(end_day, w_end)
+                events.append(
+                    {
+                        "id": f"avail-{cursor_day.isoformat()}-{w_start.strftime('%H%M')}",
+                        "start": slot_start.isoformat(timespec="seconds"),
+                        "end": slot_end.isoformat(timespec="seconds"),
+                        "display": "background",
+                        "classNames": ["fc-availability-bg"],
+                        "extendedProps": {"kind": "availability"},
+                    }
+                )
+            cursor_day += timedelta(days=1)
 
     return JsonResponse(events, safe=False)
 

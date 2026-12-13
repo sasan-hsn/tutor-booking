@@ -67,6 +67,49 @@ describe('TeacherCalendar Module', () => {
         assert.strictEqual(parsed.searchParams.get('end'), '2026-12-14T00:00:00Z');
         assert.strictEqual(parsed.searchParams.get('statuses'), 'pending,confirmed');
         assert.strictEqual(parsed.searchParams.get('students'), '42,99');
+        assert.strictEqual(parsed.searchParams.get('show_availability'), null);
+    });
+
+    test('buildEventsUrl serializes show_availability=0 when availability checkbox is unchecked', () => {
+        const mockRoot = {
+            querySelectorAll(selector) {
+                if (selector === '.availability-checkbox') {
+                    return [{ checked: false }];
+                }
+                return [];
+            },
+        };
+
+        const url = TeacherCalendar.buildEventsUrl('/dashboard/teacher/calendar/events/', {
+            startStr: '2026-12-07T00:00:00Z',
+            endStr: '2026-12-14T00:00:00Z',
+        }, mockRoot);
+
+        const parsed = new URL(url, 'http://localhost');
+        assert.strictEqual(parsed.searchParams.get('show_availability'), '0');
+    });
+
+    test('computeSmartScrollTime centers on 1h before earliest event or availability, defaulting to 08:00:00', () => {
+        assert.strictEqual(TeacherCalendar.computeSmartScrollTime([]), '08:00:00');
+        assert.strictEqual(
+            TeacherCalendar.computeSmartScrollTime([
+                { start: '2026-12-07T16:30:00', display: 'background' },
+                { start: '2026-12-07T18:00:00' },
+            ]),
+            '15:30:00'
+        );
+        assert.strictEqual(
+            TeacherCalendar.computeSmartScrollTime([
+                { start: '2026-12-07T06:45:00' },
+            ]),
+            '05:30:00'
+        );
+        assert.strictEqual(
+            TeacherCalendar.computeSmartScrollTime([
+                { start: '2026-12-07T00:20:00' },
+            ]),
+            '00:00:00'
+        );
     });
 
     test('openLessonDetailForEvent ignores background events and loads booking detail modal on click', async () => {
@@ -187,6 +230,88 @@ describe('TeacherCalendar Module', () => {
                 },
             });
             assert.strictEqual(refetched, true);
+
+            // Trigger availability checkbox change
+            refetched = false;
+            listeners.change({
+                target: {
+                    matches(sel) {
+                        return sel === '.availability-checkbox';
+                    },
+                },
+            });
+            assert.strictEqual(refetched, true);
+        } finally {
+            global.document = prevDocument;
+            global.window = prevWindow;
+            global.FullCalendar = prevFullCalendar;
+        }
+    });
+
+    test('initTeacherCalendar switches mobile dayGridMonth day tap to timeGridDay and bounds timeGrid height', async () => {
+        const optionsSet = [];
+        const viewChanges = [];
+
+        const calendarEl = {
+            dataset: {
+                eventsUrl: '/dashboard/teacher/calendar/events/',
+                nowIso: '2026-12-10T12:00:00',
+            },
+        };
+
+        const prevDocument = global.document;
+        const prevWindow = global.window;
+        const prevFullCalendar = global.FullCalendar;
+
+        try {
+            global.window = { innerWidth: 390, innerHeight: 844 };
+            global.document = {
+                getElementById(id) {
+                    return id === 'teacherFullCalendar' ? calendarEl : null;
+                },
+                addEventListener() {},
+                querySelectorAll() {
+                    return [];
+                },
+            };
+            global.FullCalendar = {
+                Calendar: function (_el, _cfg) {
+                    const callbacks = {};
+                    return {
+                        view: { type: 'timeGridDay' },
+                        setOption(k, v) {
+                            callbacks[k] = v;
+                            optionsSet.push([k, v]);
+                        },
+                        changeView(viewName, dateStr) {
+                            viewChanges.push([viewName, dateStr]);
+                        },
+                        scrollToTime() {},
+                        refetchEvents() {},
+                        render() {
+                            if (callbacks.datesSet) {
+                                callbacks.datesSet({ view: { type: 'timeGridDay' } });
+                            }
+                            if (callbacks.dateClick) {
+                                callbacks.dateClick({
+                                    dateStr: '2026-12-14',
+                                    view: { type: 'dayGridMonth' },
+                                });
+                            }
+                        },
+                    };
+                },
+            };
+
+            TeacherCalendar.initTeacherCalendar();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+
+            // Even on mobile, timeGridDay uses a bounded scrollable height (not 'auto')
+            assert.strictEqual(
+                optionsSet.some(([k, v]) => k === 'height' && typeof v === 'number' && v >= 460),
+                true
+            );
+            assert.deepStrictEqual(viewChanges, [['timeGridDay', '2026-12-14']]);
         } finally {
             global.document = prevDocument;
             global.window = prevWindow;

@@ -356,10 +356,46 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
         response = self.teacher_client.get(reverse("booking:teacher_calendar"))
         self.assertEqual(response.status_code, 200)
         html = response.content.decode("utf-8")
+        self.assertIn('class="teacher-calendar-header"', html)
+        self.assertIn('id="showAvailabilityCheckbox"', html)
+        self.assertIn("Show availability", html)
+        self.assertIn('class="availability-swatch"', html)
         self.assertIn("In Dispute", html)
         self.assertNotIn("Disputing", html)
         self.assertIn('placeholder="Search students..."', html)
         self.assertNotIn("Search name, username, or email...", html)
+
+    def test_events_respect_show_availability_parameter(self):
+        self.teacher_user.timezone = "UTC"
+        self.teacher_user.save(update_fields=["timezone"])
+        # 2026-12-07 is Monday (weekday=0)
+        RegularAvailability.objects.create(
+            teacher=self.teacher,
+            day_of_week=0,
+            start_time=time(9, 0),
+            end_time=time(12, 0),
+        )
+        url = reverse("booking:teacher_calendar_events")
+
+        default_resp = self.teacher_client.get(
+            url, {"start": "2026-12-07T00:00:00Z", "end": "2026-12-08T00:00:00Z"}
+        )
+        self.assertEqual(default_resp.status_code, 200)
+        self.assertEqual(
+            len([e for e in default_resp.json() if e.get("display") == "background"]),
+            1,
+        )
+
+        hidden_resp = self.teacher_client.get(
+            url,
+            {
+                "start": "2026-12-07T00:00:00Z",
+                "end": "2026-12-08T00:00:00Z",
+                "show_availability": "0",
+            },
+        )
+        self.assertEqual(hidden_resp.status_code, 200)
+        self.assertEqual(hidden_resp.json(), [])
 
     def test_calendar_css_removes_hacks_separates_pending_expired_and_polishes_teacher_events(
         self,
@@ -373,12 +409,15 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
 
         # Student calendar single toolbar, live highlight, and mobile agenda styles
         self.assertIn(".student-calendar-header", css)
+        self.assertIn(".teacher-calendar-header", css)
+        self.assertIn(".availability-swatch", css)
         self.assertIn('.calendar-booking-row[data-is-live="true"]', css)
         self.assertIn(".calendar-mobile-dots", css)
         self.assertIn(".calendar-mobile-agenda", css)
 
         # Checkbox brand accent-color
         self.assertIn("accent-color: var(--brand-primary)", css)
+        self.assertIn(".availability-checkbox", css)
 
         # Distinct Pending (#D97706 / --status-warning) vs Expired (muted gray --status-expired)
         self.assertIn("--status-warning: #D97706", css)
@@ -386,7 +425,10 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
         self.assertIn('.status-dot[data-status="expired"]', css)
         self.assertIn("background-color: var(--status-expired);", css)
 
-        # Teacher FullCalendar contrast and non-clipped event time
+        # Teacher FullCalendar contrast, uniform month heights, mobile dots, and non-clipped event time
         self.assertIn(".teacher-fullcalendar.fc .fc-availability-bg", css)
         self.assertIn("opacity: 1 !important;", css)
         self.assertIn("text-overflow: ellipsis;", css)
+        self.assertIn(".fc-daygrid-day-frame", css)
+        self.assertIn("min-height: 112px;", css)
+        self.assertIn(".fc-dayGridMonth-view .fc-daygrid-event", css)

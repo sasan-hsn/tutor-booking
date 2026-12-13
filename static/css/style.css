@@ -3461,7 +3461,8 @@ select.form-select::-ms-expand {
     position: relative;
 }
 
-.student-calendar-header {
+.student-calendar-header,
+.teacher-calendar-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -3470,7 +3471,8 @@ select.form-select::-ms-expand {
     margin-bottom: 1rem;
 }
 
-.student-calendar-header-left {
+.student-calendar-header-left,
+.teacher-calendar-header-left {
     display: flex;
     align-items: center;
     gap: 0.75rem;
@@ -3483,7 +3485,8 @@ select.form-select::-ms-expand {
     justify-content: center;
 }
 
-.student-calendar-header-right {
+.student-calendar-header-right,
+.teacher-calendar-header-right {
     display: flex;
     align-items: center;
     justify-content: flex-end;
@@ -3751,8 +3754,26 @@ select.form-select::-ms-expand {
 }
 
 .status-checkbox,
-.student-checkbox {
+.student-checkbox,
+.availability-checkbox {
     accent-color: var(--brand-primary);
+}
+
+.calendar-filter-divider {
+    margin: 0.35rem 0;
+    border: 0;
+    border-top: 1px solid var(--border-soft);
+    opacity: 1;
+}
+
+.availability-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    background-color: rgba(var(--brand-primary-rgb), 0.18);
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.45);
+    border-left: 3px solid rgba(var(--brand-primary-rgb), 0.6);
+    flex-shrink: 0;
 }
 
 .status-filter-option:hover,
@@ -4391,33 +4412,175 @@ select.form-select::-ms-expand {
     color: var(--text-main);
 }
 
+@media (min-width: 768px) {
+    .teacher-fullcalendar.fc .fc-daygrid-body .fc-daygrid-day-frame {
+        min-height: 112px;
+    }
+}
+
 @media (max-width: 767.98px) {
+    .teacher-calendar-header {
+        gap: 0.5rem;
+        margin-bottom: 0.75rem;
+    }
+
+    .teacher-calendar-header-left {
+        width: 100%;
+        justify-content: space-between;
+    }
+
+    .teacher-calendar-header-right {
+        width: 100%;
+        justify-content: flex-start;
+    }
+
+    .teacher-calendar-header-right .calendar-filters {
+        width: 100%;
+        justify-content: space-between;
+        gap: 0.5rem;
+    }
+
+    .teacher-calendar-page .student-filter-panel {
+        left: 0;
+        right: auto;
+    }
+
+    .teacher-calendar-page .status-filter-panel {
+        right: 0;
+        left: auto;
+    }
+
     .teacher-calendar-card {
         padding: 0.65rem;
+        overflow-x: hidden;
     }
 
     .teacher-fullcalendar.fc .fc-header-toolbar {
         display: flex;
-        flex-direction: column;
-        align-items: stretch;
-        gap: 0.5rem;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.45rem;
+        margin-bottom: 0.75rem;
     }
 
     .teacher-fullcalendar.fc .fc-toolbar-chunk {
         display: flex;
-        justify-content: center;
-        flex-wrap: wrap;
-        gap: 0.35rem;
+        align-items: center;
+        gap: 0.3rem;
+    }
+
+    .teacher-fullcalendar.fc .fc-toolbar-chunk:first-child {
+        order: 1;
+    }
+
+    .teacher-fullcalendar.fc .fc-toolbar-chunk:nth-child(2) {
+        order: 2;
+        margin-left: auto;
+    }
+
+    .teacher-fullcalendar.fc .fc-toolbar-chunk:last-child {
+        order: 3;
+        flex: 1 0 100%;
+        width: 100%;
+    }
+
+    .teacher-fullcalendar.fc .fc-toolbar-chunk:last-child .fc-button-group {
+        width: 100%;
+        display: flex;
+    }
+
+    .teacher-fullcalendar.fc .fc-toolbar-chunk:last-child .fc-button {
+        flex: 1 1 0;
+        padding: 0.32rem 0.25rem;
+        font-size: 0.8rem;
     }
 
     .teacher-fullcalendar.fc .fc-toolbar-title {
-        font-size: 1.05rem;
-        text-align: center;
+        font-size: 0.96rem;
+        text-align: right;
     }
 
     .teacher-fullcalendar.fc .fc-button {
-        min-height: 40px;
-        padding: 0.35rem 0.6rem;
+        min-height: 36px;
+        padding: 0.3rem 0.55rem;
+        font-size: 0.8rem;
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-day-frame {
+        min-height: 52px;
+        cursor: pointer;
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-day-top {
+        justify-content: center;
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-day-number {
+        padding: 2px 4px;
+        font-size: 0.78rem;
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-day-events {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 3px;
+        margin: 2px 2px 4px;
+        min-height: 10px;
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event-harness {
+        margin: 0 !important;
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event {
+        width: 7px;
+        height: 7px;
+        min-width: 0;
+        padding: 0 !important;
+        margin: 0;
+        border-radius: 50%;
+        border: none !important;
+        overflow: hidden;
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event .fc-daygrid-event-dot,
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event .fc-event-time,
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event .fc-event-title,
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event .fc-event-main-frame {
+        display: none;
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event.fc-status-pending {
+        background-color: var(--status-warning);
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event.fc-status-confirmed {
+        background-color: #2FA84F;
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event.fc-status-completed {
+        background-color: #6B7280;
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event.fc-status-cancelled {
+        background-color: #B0B7C3;
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event.fc-status-disputing {
+        background-color: #E4463C;
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event.fc-status-expired {
+        background-color: var(--status-expired);
+    }
+
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-more-link {
+        font-size: 0.65rem;
+        line-height: 1;
+        padding: 0 2px;
     }
 
     .teacher-fullcalendar.fc .fc-list-event-title {

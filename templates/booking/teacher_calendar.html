@@ -3,85 +3,92 @@
 
 {% block page_content %}
 <div class="calendar-page teacher-calendar-page">
-    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-        <h1 class="page-title mb-0">Calendar</h1>
-        <a href="{% url 'portfolio:teacher_settings_account' %}" class="booking-tz-pill" title="Change timezone in account settings">
-            <i class="bi bi-globe2" aria-hidden="true"></i>
-            <span>{{ viewer_timezone }}</span>
-            <span class="booking-tz-sep" aria-hidden="true">&middot;</span>
-            <span class="booking-tz-change">Change</span>
-        </a>
-    </div>
+    <div class="teacher-calendar-header">
+        <div class="teacher-calendar-header-left">
+            <h1 class="page-title mb-0">Calendar</h1>
+            <a href="{% url 'portfolio:teacher_settings_account' %}" class="booking-tz-pill" title="Change timezone in account settings">
+                <i class="bi bi-globe2" aria-hidden="true"></i>
+                <span>{{ viewer_timezone }}</span>
+                <span class="booking-tz-sep" aria-hidden="true">&middot;</span>
+                <span class="booking-tz-change">Change</span>
+            </a>
+        </div>
 
-    <div class="calendar-toolbar">
-
-        <div class="calendar-filters">
-            <div class="student-filter-dropdown" data-student-picker="multi">
-                <button type="button" class="student-filter-btn" id="student-filter-btn">
-                    Lessons with
-                    <span class="badge rounded-pill bg-primary d-none student-picker-count" data-student-picker-count></span>
-                    <span id="student-filter-arrow">▾</span>
-                </button>
-                <div class="student-filter-panel" id="student-filter-panel" data-student-picker-panel>
-                    <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
-                        <input type="search" class="student-filter-search mb-0" id="teacherCalendarStudentSearch" data-student-picker-search placeholder="Search students..." aria-label="Search students">
-                        <button type="button" class="student-picker-multi-clear d-none flex-shrink-0" data-student-picker-clear>Clear</button>
+        <div class="teacher-calendar-header-right">
+            <div class="calendar-filters">
+                <div class="student-filter-dropdown" data-student-picker="multi">
+                    <button type="button" class="student-filter-btn" id="student-filter-btn">
+                        Lessons with
+                        <span class="badge rounded-pill bg-primary d-none student-picker-count" data-student-picker-count></span>
+                        <span id="student-filter-arrow">▾</span>
+                    </button>
+                    <div class="student-filter-panel" id="student-filter-panel" data-student-picker-panel>
+                        <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
+                            <input type="search" class="student-filter-search mb-0" id="teacherCalendarStudentSearch" data-student-picker-search placeholder="Search students..." aria-label="Search students">
+                            <button type="button" class="student-picker-multi-clear d-none flex-shrink-0" data-student-picker-clear>Clear</button>
+                        </div>
+                        <div class="student-filter-list" id="teacherCalendarStudentList" role="listbox" aria-multiselectable="true">
+                            {% for student in students %}
+                            <label class="student-filter-option" data-student-picker-option data-search="{{ student.user.get_full_name }} {{ student.user.username }} {{ student.user.email }}">
+                                <input type="checkbox" class="student-checkbox" value="{{ student.user_id }}">
+                                <span>{{ student.user.get_full_name|default:student.user.username }}</span>
+                            </label>
+                            {% endfor %}
+                        </div>
+                        <div class="student-picker-empty small text-muted text-center py-2 d-none" data-student-picker-empty>No matching students found.</div>
                     </div>
-                    <div class="student-filter-list" id="teacherCalendarStudentList" role="listbox" aria-multiselectable="true">
-                        {% for student in students %}
-                        <label class="student-filter-option" data-student-picker-option data-search="{{ student.user.get_full_name }} {{ student.user.username }} {{ student.user.email }}">
-                            <input type="checkbox" class="student-checkbox" value="{{ student.user_id }}">
-                            <span>{{ student.user.get_full_name|default:student.user.username }}</span>
-                        </label>
-                        {% endfor %}
-                    </div>
-                    <div class="student-picker-empty small text-muted text-center py-2 d-none" data-student-picker-empty>No matching students found.</div>
                 </div>
-            </div>
 
-            <div class="status-filter-dropdown">
-                <button type="button" class="status-filter-btn" id="status-filter-btn">
-                    Display:
-                    <span class="status-filter-dots">
-                        <span class="status-dot" data-status="pending"></span>
-                        <span class="status-dot" data-status="confirmed"></span>
-                        <span class="status-dot" data-status="completed"></span>
-                        <span class="status-dot" data-status="cancelled"></span>
-                        <span class="status-dot" data-status="disputing"></span>
-                    </span>
-                    <span id="status-filter-arrow">▾</span>
-                </button>
-                <div class="status-filter-panel" id="status-filter-panel">
-                    <label class="status-filter-option">
-                        <input type="checkbox" class="status-checkbox" value="pending" checked>
-                        <span class="status-dot" data-status="pending"></span>
-                        Pending
-                    </label>
-                    <label class="status-filter-option">
-                        <input type="checkbox" class="status-checkbox" value="confirmed" checked>
-                        <span class="status-dot" data-status="confirmed"></span>
-                        Confirmed
-                    </label>
-                    <label class="status-filter-option">
-                        <input type="checkbox" class="status-checkbox" value="completed" checked>
-                        <span class="status-dot" data-status="completed"></span>
-                        Completed
-                    </label>
-                    <label class="status-filter-option">
-                        <input type="checkbox" class="status-checkbox" value="cancelled" checked>
-                        <span class="status-dot" data-status="cancelled"></span>
-                        Cancelled
-                    </label>
-                    <label class="status-filter-option">
-                        <input type="checkbox" class="status-checkbox" value="disputing" checked>
-                        <span class="status-dot" data-status="disputing"></span>
-                        In Dispute
-                    </label>
-                    <label class="status-filter-option">
-                        <input type="checkbox" class="status-checkbox" value="expired">
-                        <span class="status-dot" data-status="expired"></span>
-                        Expired
-                    </label>
+                <div class="status-filter-dropdown">
+                    <button type="button" class="status-filter-btn" id="status-filter-btn">
+                        Display
+                        <span class="status-filter-dots">
+                            <span class="status-dot" data-status="pending"></span>
+                            <span class="status-dot" data-status="confirmed"></span>
+                            <span class="status-dot" data-status="completed"></span>
+                            <span class="status-dot" data-status="cancelled"></span>
+                            <span class="status-dot" data-status="disputing"></span>
+                        </span>
+                        <span id="status-filter-arrow">▾</span>
+                    </button>
+                    <div class="status-filter-panel" id="status-filter-panel">
+                        <label class="status-filter-option">
+                            <input type="checkbox" class="status-checkbox" value="pending" checked>
+                            <span class="status-dot" data-status="pending"></span>
+                            Pending
+                        </label>
+                        <label class="status-filter-option">
+                            <input type="checkbox" class="status-checkbox" value="confirmed" checked>
+                            <span class="status-dot" data-status="confirmed"></span>
+                            Confirmed
+                        </label>
+                        <label class="status-filter-option">
+                            <input type="checkbox" class="status-checkbox" value="completed" checked>
+                            <span class="status-dot" data-status="completed"></span>
+                            Completed
+                        </label>
+                        <label class="status-filter-option">
+                            <input type="checkbox" class="status-checkbox" value="cancelled" checked>
+                            <span class="status-dot" data-status="cancelled"></span>
+                            Cancelled
+                        </label>
+                        <label class="status-filter-option">
+                            <input type="checkbox" class="status-checkbox" value="disputing" checked>
+                            <span class="status-dot" data-status="disputing"></span>
+                            In Dispute
+                        </label>
+                        <label class="status-filter-option">
+                            <input type="checkbox" class="status-checkbox" value="expired">
+                            <span class="status-dot" data-status="expired"></span>
+                            Expired
+                        </label>
+                        <hr class="calendar-filter-divider">
+                        <label class="status-filter-option availability-filter-option">
+                            <input type="checkbox" class="availability-checkbox" id="showAvailabilityCheckbox" checked>
+                            <span class="availability-swatch" aria-hidden="true"></span>
+                            Show availability
+                        </label>
+                    </div>
                 </div>
             </div>
         </div>
