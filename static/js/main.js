@@ -124,8 +124,13 @@ function initLessonCardsScroll() {
         const wrapper = scrollEl.closest('.lesson-cards-wrapper');
         if (!wrapper) return;
 
-        const leftArrow = wrapper.querySelector('.scroll-arrow-left');
-        const rightArrow = wrapper.querySelector('.scroll-arrow-right');
+        const headerArrows = scrollEl.id
+            ? document.querySelector(`.section-scroll-arrows[data-scroll-target="${scrollEl.id}"]`)
+            : null;
+        const leftArrow = (headerArrows && headerArrows.querySelector('.scroll-arrow-left'))
+            || wrapper.querySelector('.scroll-arrow-left');
+        const rightArrow = (headerArrows && headerArrows.querySelector('.scroll-arrow-right'))
+            || wrapper.querySelector('.scroll-arrow-right');
         const scrollAmount = 320;
 
         let sentinel = scrollEl.querySelector('.carousel-sentinel');
@@ -139,12 +144,20 @@ function initLessonCardsScroll() {
         let loadingCard = null;
 
         function updateArrows() {
+            const noScrollNeeded = (scrollEl.scrollWidth <= scrollEl.clientWidth + 1) && !hasNext;
             const isAtStart = scrollEl.scrollLeft <= 0;
             const isAtEnd = scrollEl.scrollLeft + scrollEl.clientWidth >= scrollEl.scrollWidth - 1;
-            const isRightDisabled = isAtEnd && !hasNext;
+            const isRightDisabled = noScrollNeeded || (isAtEnd && !hasNext);
+
+            if (headerArrows) {
+                headerArrows.classList.toggle('is-hidden', noScrollNeeded);
+            } else {
+                if (leftArrow) leftArrow.classList.toggle('is-hidden', noScrollNeeded);
+                if (rightArrow) rightArrow.classList.toggle('is-hidden', noScrollNeeded);
+            }
 
             if (leftArrow) {
-                leftArrow.disabled = isAtStart;
+                leftArrow.disabled = noScrollNeeded || isAtStart;
             }
             if (rightArrow) {
                 rightArrow.disabled = isRightDisabled;
@@ -1233,8 +1246,154 @@ function initBookingModal() {
 }
 
 /* --------------------------------------------------------------------------
-   5. Lesson Detail Modals & Actions
+   5. Lesson Detail Modals, Review Stars & Pending Strip Actions
    -------------------------------------------------------------------------- */
+const REVIEW_RATING_LABELS = {
+    1: '1/5 · Poor',
+    2: '2/5 · Fair',
+    3: '3/5 · Good',
+    4: '4/5 · Very Good',
+    5: '5/5 · Excellent!',
+};
+
+function initReviewStarPicker(pickerEl) {
+    if (!pickerEl || (pickerEl.dataset && pickerEl.dataset.starPickerInit === 'true')) return;
+    if (pickerEl.dataset) {
+        pickerEl.dataset.starPickerInit = 'true';
+    }
+
+    const feedbackEl = pickerEl.querySelector('#reviewRatingFeedback');
+    const radios = Array.from(pickerEl.querySelectorAll('input[type="radio"]'));
+    const labels = Array.from(pickerEl.querySelectorAll('.review-star-label'));
+
+    function getSelectedRating() {
+        const checked = radios.find(r => r.checked);
+        return checked ? parseInt(checked.value, 10) : 0;
+    }
+
+    function applyVisualState(hoverRating = 0) {
+        const selectedRating = getSelectedRating();
+        const activeRating = hoverRating || selectedRating;
+
+        labels.forEach((label, idx) => {
+            const ratingVal = parseInt(label.dataset && label.dataset.rating, 10) || (idx + 1);
+            label.classList.toggle('is-hovered', hoverRating > 0 && ratingVal <= hoverRating);
+            label.classList.toggle('is-filled', ratingVal <= selectedRating);
+        });
+
+        if (feedbackEl) {
+            feedbackEl.textContent = activeRating ? (REVIEW_RATING_LABELS[activeRating] || `${activeRating}/5`) : 'Select a rating';
+        }
+    }
+
+    labels.forEach((label, idx) => {
+        const ratingVal = parseInt(label.dataset && label.dataset.rating, 10) || (idx + 1);
+        label.addEventListener('mouseenter', () => applyVisualState(ratingVal));
+        label.addEventListener('focus', () => applyVisualState(ratingVal));
+    });
+
+    pickerEl.addEventListener('mouseleave', () => applyVisualState(0));
+    radios.forEach((radio) => {
+        radio.addEventListener('change', () => applyVisualState(0));
+    });
+
+    applyVisualState(0);
+}
+
+function initPendingRequestsStrip(doc = typeof document !== 'undefined' ? document : null) {
+    const documentRef = doc || (typeof document !== 'undefined' ? document : null);
+    if (!documentRef) return;
+
+    const strip = documentRef.getElementById('pendingRequestsStrip');
+    if (!strip || (strip.dataset && strip.dataset.pendingStripInit === 'true')) return;
+    if (strip.dataset) {
+        strip.dataset.pendingStripInit = 'true';
+    }
+
+    strip.addEventListener('click', async (e) => {
+        const cancelTrigger = e.target.closest('.btn-cancel-pending-request');
+        if (cancelTrigger) {
+            const card = cancelTrigger.closest('.pending-request-card');
+            const confirmPanel = card && card.querySelector('.pending-request-confirm');
+            if (confirmPanel) {
+                cancelTrigger.classList.add('d-none');
+                confirmPanel.classList.remove('d-none');
+            }
+            return;
+        }
+
+        const abortBtn = e.target.closest('.btn-abort-pending-cancel');
+        if (abortBtn) {
+            const card = abortBtn.closest('.pending-request-card');
+            const confirmPanel = card && card.querySelector('.pending-request-confirm');
+            const origBtn = card && card.querySelector('.btn-cancel-pending-request');
+            if (confirmPanel) confirmPanel.classList.add('d-none');
+            if (origBtn) origBtn.classList.remove('d-none');
+            return;
+        }
+
+        const confirmBtn = e.target.closest('.btn-confirm-pending-cancel');
+        if (confirmBtn) {
+            const card = confirmBtn.closest('.pending-request-card');
+            const cancelUrl = confirmBtn.dataset && confirmBtn.dataset.cancelUrl;
+            if (!cancelUrl) return;
+
+            confirmBtn.disabled = true;
+            try {
+                const response = await csrfFetch(cancelUrl, { method: 'POST' });
+                if (!response.ok) {
+                    let errMsg = 'Could not cancel request. Please try again.';
+                    try {
+                        const errData = await response.json();
+                        if (errData && errData.error) errMsg = errData.error;
+                    } catch (_) {}
+                    showAppToast(errMsg, 'danger', documentRef);
+                    confirmBtn.disabled = false;
+                    return;
+                }
+
+                if (card) card.remove();
+                const remaining = strip.querySelectorAll('.pending-request-card').length;
+                const countEl = documentRef.getElementById('pendingRequestsCount');
+                if (countEl) countEl.textContent = String(remaining);
+                if (remaining === 0) {
+                    strip.classList.add('d-none');
+                }
+                showAppToast('Lesson request cancelled and hold released.', 'success', documentRef);
+            } catch (_) {
+                showAppToast('Network error. Please try again.', 'danger', documentRef);
+                confirmBtn.disabled = false;
+            }
+            return;
+        }
+
+        if (e.target.closest('.pending-request-actions, button, a')) return;
+        const card = e.target.closest('.pending-request-card');
+        if (!card) return;
+        const modalEl = documentRef.getElementById('lessonDetailModal');
+        if (!modalEl || typeof bootstrap === 'undefined' || !bootstrap.Modal) return;
+
+        const modalBody = documentRef.getElementById('lessonDetailModalBody');
+        const urlTemplate = modalEl.dataset && modalEl.dataset.url;
+        if (!modalBody || !urlTemplate) return;
+
+        const modalInstance = bootstrap.Modal.getOrCreateInstance(modalEl);
+        const url = urlTemplate.replace('/0/', `/${card.dataset.bookingId}/`);
+        modalBody.innerHTML = '<p class="text-muted text-center py-3">Loading...</p>';
+        modalInstance.show();
+
+        fetch(url)
+            .then(res => res.text())
+            .then(html => {
+                modalBody.innerHTML = html;
+                initReviewStarPicker(modalBody.querySelector('#reviewRatingPicker'));
+            })
+            .catch(() => {
+                modalBody.innerHTML = '<p class="text-danger text-center py-3">Something went wrong. Please try again.</p>';
+            });
+    });
+}
+
 function initLessonDetailModalManager() {
     const modalEl = document.getElementById('lessonDetailModal');
     if (!modalEl) return;
@@ -1258,24 +1417,25 @@ function initLessonDetailModalManager() {
 
         fetch(url)
             .then(res => res.text())
-            .then(html => { modalBody.innerHTML = html; })
+            .then(html => {
+                modalBody.innerHTML = html;
+                initReviewStarPicker(modalBody.querySelector('#reviewRatingPicker'));
+            })
             .catch(() => {
                 modalBody.innerHTML = '<p class="text-danger text-center py-3">Something went wrong. Please try again.</p>';
             });
     });
 
-    // Delegate Modal Actions (Cancel, Complete, Not Held, Request Cancellation)
+    // Delegate Modal Actions (Cancel, Complete, Not Held, Request Cancellation, Open Dispute)
     modalBody.addEventListener('click', async (e) => {
-        // 1. Cancel lesson (Teacher direct)
-        const cancelBtn = e.target.closest('#cancelLessonBtn');
-        if (cancelBtn) {
-            if (!confirm('Are you sure you want to cancel this lesson?')) return;
-            await handleModalPostAction(cancelBtn, cancelBtn.dataset.cancelUrl);
-            return;
-        }
-
-        // 2. Confirm-and-POST modal actions (Request Cancellation, Open Dispute)
         const confirmActionConfigs = [
+            {
+                trigger: '#cancelLessonBtn',
+                panel: '#cancelLessonConfirm',
+                abort: '#abortCancelLessonBtn',
+                confirm: '#confirmCancelLessonBtn',
+                urlAttr: 'cancelUrl',
+            },
             {
                 trigger: '#requestCancellationBtn',
                 panel: '#requestCancellationConfirm',
@@ -1290,12 +1450,26 @@ function initLessonDetailModalManager() {
                 confirm: '#confirmOpenDisputeBtn',
                 urlAttr: 'disputeUrl',
             },
+            {
+                trigger: '#completeLessonBtn',
+                panel: '#completeLessonConfirm',
+                abort: '#abortCompleteLessonBtn',
+                confirm: '#confirmCompleteLessonBtn',
+                urlAttr: 'completeUrl',
+            },
+            {
+                trigger: '#markNotHeldBtn',
+                panel: '#markNotHeldConfirm',
+                abort: '#abortMarkNotHeldBtn',
+                confirm: '#confirmMarkNotHeldBtn',
+                urlAttr: 'notHeldUrl',
+            },
         ];
 
         for (const cfg of confirmActionConfigs) {
             const triggerBtn = e.target.closest(cfg.trigger);
             if (triggerBtn) {
-                const confirmPanel = document.querySelector(cfg.panel);
+                const confirmPanel = modalBody.querySelector(cfg.panel) || document.querySelector(cfg.panel);
                 if (confirmPanel) {
                     triggerBtn.classList.add('d-none');
                     confirmPanel.classList.remove('d-none');
@@ -1304,8 +1478,8 @@ function initLessonDetailModalManager() {
             }
 
             if (e.target.closest(cfg.abort)) {
-                const confirmPanel = document.querySelector(cfg.panel);
-                const origBtn = document.querySelector(cfg.trigger);
+                const confirmPanel = modalBody.querySelector(cfg.panel) || document.querySelector(cfg.panel);
+                const origBtn = modalBody.querySelector(cfg.trigger) || document.querySelector(cfg.trigger);
                 const disputeErrorEl = document.getElementById('openDisputeError');
                 if (disputeErrorEl) {
                     disputeErrorEl.textContent = '';
@@ -1340,37 +1514,29 @@ function initLessonDetailModalManager() {
                     });
                     return;
                 }
+                if (cfg.confirm === '#confirmCompleteLessonBtn') {
+                    const noteInput = document.getElementById('completionNoteInput');
+                    const note = noteInput ? noteInput.value : '';
+                    await handleModalPostAction(confirmBtn, confirmBtn.dataset[cfg.urlAttr], {
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: `note=${encodeURIComponent(note)}`
+                    });
+                    return;
+                }
+                if (cfg.confirm === '#confirmMarkNotHeldBtn') {
+                    const faultParty = confirmBtn.dataset.faultParty;
+                    const postOptions = faultParty
+                        ? {
+                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                            body: `fault_party=${encodeURIComponent(faultParty)}`
+                        }
+                        : {};
+                    await handleModalPostAction(confirmBtn, confirmBtn.dataset[cfg.urlAttr], postOptions);
+                    return;
+                }
                 await handleModalPostAction(confirmBtn, confirmBtn.dataset[cfg.urlAttr]);
                 return;
             }
-        }
-
-        // 3. Complete lesson (Teacher)
-        const completeBtn = e.target.closest('#completeLessonBtn');
-        if (completeBtn) {
-            const noteInput = document.getElementById('completionNoteInput');
-            const note = noteInput ? noteInput.value : '';
-            if (!confirm('Mark this lesson as completed?')) return;
-            await handleModalPostAction(completeBtn, completeBtn.dataset.completeUrl, {
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: `note=${encodeURIComponent(note)}`
-            });
-            return;
-        }
-
-        // 4. Mark not held (Teacher)
-        const notHeldBtn = e.target.closest('#markNotHeldBtn');
-        if (notHeldBtn) {
-            if (!confirm('Mark this lesson as not held? This will cancel the booking.')) return;
-            const faultParty = notHeldBtn.dataset.faultParty;
-            const postOptions = faultParty
-                ? {
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: `fault_party=${encodeURIComponent(faultParty)}`
-                }
-                : {};
-            await handleModalPostAction(notHeldBtn, notHeldBtn.dataset.notHeldUrl, postOptions);
-            return;
         }
 
         // 5. Toggle Lesson Note edit mode
@@ -1478,7 +1644,7 @@ function initLessonDetailModalManager() {
                         errorEl.textContent = errorMsg;
                         errorEl.classList.remove('d-none');
                     } else {
-                        alert(errorMsg);
+                        showAppToast(errorMsg, 'danger');
                     }
                     saveNoteBtn.disabled = false;
                     if (cancelBtn) cancelBtn.disabled = false;
@@ -1529,7 +1695,7 @@ function initLessonDetailModalManager() {
                     errorEl.textContent = 'Network error. Please try again.';
                     errorEl.classList.remove('d-none');
                 } else {
-                    alert('Network error. Please try again.');
+                    showAppToast('Network error. Please try again.', 'danger');
                 }
                 saveNoteBtn.disabled = false;
                 if (cancelBtn) cancelBtn.disabled = false;
@@ -1549,14 +1715,14 @@ function initLessonDetailModalManager() {
                     const errData = await response.json();
                     if (errData && errData.error) errMsg = errData.error;
                 } catch (_) {}
-                alert(errMsg);
+                showAppToast(errMsg, 'danger');
                 btn.disabled = false;
                 return;
             }
             hasChanges = true;
             modalInstance.hide();
         } catch (err) {
-            alert('Network error. Please try again.');
+            showAppToast('Network error. Please try again.', 'danger');
             btn.disabled = false;
         }
     }
@@ -1582,7 +1748,7 @@ function initLessonDetailModalManager() {
             } catch (jsonErr) {}
 
             if (!response.ok) {
-                alert((data && data.error) || 'Something went wrong. Please try again.');
+                showAppToast((data && data.error) || 'Something went wrong. Please try again.', 'danger');
                 submitBtn.disabled = false;
                 submitBtn.textContent = 'Submit Review';
                 return;
@@ -1591,7 +1757,7 @@ function initLessonDetailModalManager() {
             modalInstance.hide();
             window.location.reload();
         } catch (err) {
-            alert('Network error. Please try again.');
+            showAppToast('Network error. Please try again.', 'danger');
             submitBtn.disabled = false;
             submitBtn.textContent = 'Submit Review';
         }
@@ -1713,22 +1879,35 @@ function initLessonRequestsManager(doc = typeof document !== 'undefined' ? docum
 
     if (modalBody) {
         modalBody.addEventListener('click', async (e) => {
-            const btn = e.target.closest('.btn-accept, .btn-decline');
+            const abortDeclineBtn = e.target.closest('.btn-abort-decline');
+            if (abortDeclineBtn) {
+                const item = abortDeclineBtn.closest('.request-item');
+                const confirmPanel = item && item.querySelector('.request-decline-confirm');
+                const actionsRow = item && item.querySelector('.request-actions');
+                if (confirmPanel) confirmPanel.classList.add('d-none');
+                if (actionsRow) actionsRow.classList.remove('d-none');
+                return;
+            }
+
+            const confirmDeclineBtn = e.target.closest('.btn-confirm-decline');
+            const btn = confirmDeclineBtn || e.target.closest('.btn-accept, .btn-decline');
             if (!btn) return;
 
-            const confirmFn = typeof window !== 'undefined' && typeof window.confirm === 'function'
-                ? window.confirm
-                : (typeof confirm === 'function' ? confirm : () => true);
-            const alertFn = typeof window !== 'undefined' && typeof window.alert === 'function'
-                ? window.alert
-                : (typeof alert === 'function' ? alert : () => {});
-
-            const isDecline = btn.classList.contains('btn-decline');
-            if (isDecline && !confirmFn('Are you sure you want to decline this lesson request?')) return;
-
-            const bookingId = btn.dataset.bookingId;
-            const action = isDecline ? 'decline' : 'accept';
             const item = btn.closest('.request-item');
+            const isDeclineTrigger = btn.classList.contains('btn-decline');
+            if (isDeclineTrigger && item) {
+                const confirmPanel = item.querySelector('.request-decline-confirm');
+                if (confirmPanel) {
+                    const actionsRow = item.querySelector('.request-actions');
+                    if (actionsRow) actionsRow.classList.add('d-none');
+                    confirmPanel.classList.remove('d-none');
+                    return;
+                }
+            }
+
+            const isDecline = isDeclineTrigger || btn.classList.contains('btn-confirm-decline');
+            const bookingId = btn.dataset.bookingId || (item && item.dataset.bookingId);
+            const action = isDecline ? 'decline' : 'accept';
             const reqUrl = respondUrlTemplate ? respondUrlTemplate.replace('/0/', `/${bookingId}/`) : '';
 
             btn.disabled = true;
@@ -1741,7 +1920,7 @@ function initLessonRequestsManager(doc = typeof document !== 'undefined' ? docum
                 });
 
                 if (!response.ok) {
-                    alertFn('Something went wrong. Please try again.');
+                    showAppToast('Something went wrong. Please try again.', 'danger', documentRef);
                     btn.disabled = false;
                     return;
                 }
@@ -1774,7 +1953,7 @@ function initLessonRequestsManager(doc = typeof document !== 'undefined' ? docum
                     modalBody.innerHTML = '<div class="empty-state"><p>No pending lesson requests.</p></div>';
                 }
             } catch (err) {
-                alertFn('Network error. Please try again.');
+                showAppToast('Network error. Please try again.', 'danger', documentRef);
                 btn.disabled = false;
             }
         });
@@ -2693,6 +2872,8 @@ function updateLessonJoinWindows(currentTime = new Date()) {
         }
 
         // 2. Badge & Card Status Transitions
+        const isRegularLesson = lessonType === 'Regular Lesson' || lessonType === 'Regular';
+        const badgesRow = cardBody.querySelector('.lesson-card-badges');
         let badge = cardBody.querySelector('.badge-live, .badge-needs-action, .badge-awaiting-resolution, .badge-lesson-type');
 
         if (isLive) {
@@ -2702,6 +2883,8 @@ function updateLessonJoinWindows(currentTime = new Date()) {
                 liveBadge.innerHTML = '<span class="badge-live-dot"></span> Live Now';
                 if (badge) {
                     badge.replaceWith(liveBadge);
+                } else if (badgesRow) {
+                    badgesRow.insertBefore(liveBadge, badgesRow.firstChild || null);
                 } else {
                     const teacherName = cardBody.querySelector('.lesson-card-teacher');
                     if (teacherName) {
@@ -2715,29 +2898,48 @@ function updateLessonJoinWindows(currentTime = new Date()) {
             // Once scheduled end_at arrives, Live Now transitions
             if (isTeacher) {
                 card.classList.add('lesson-card-needs-action');
-                if (badge && !badge.classList.contains('badge-needs-action')) {
+                if (!cardBody.querySelector('.badge-needs-action')) {
                     const needsActionBadge = document.createElement('span');
                     needsActionBadge.className = 'badge-needs-action';
                     needsActionBadge.textContent = 'Needs Action';
-                    badge.replaceWith(needsActionBadge);
+                    if (badge) {
+                        badge.replaceWith(needsActionBadge);
+                    } else if (badgesRow) {
+                        badgesRow.insertBefore(needsActionBadge, badgesRow.firstChild || null);
+                    } else {
+                        const teacherName = cardBody.querySelector('.lesson-card-teacher');
+                        if (teacherName) {
+                            teacherName.insertAdjacentElement('afterend', needsActionBadge);
+                        } else {
+                            cardBody.appendChild(needsActionBadge);
+                        }
+                    }
                 }
             } else {
-                if (cardBody.querySelector('.badge-live')) {
-                    const currentLiveBadge = cardBody.querySelector('.badge-live');
-                    const regularBadge = document.createElement('span');
-                    regularBadge.className = 'badge-lesson-type';
-                    regularBadge.textContent = lessonType;
-                    currentLiveBadge.replaceWith(regularBadge);
+                const currentLiveBadge = cardBody.querySelector('.badge-live');
+                if (currentLiveBadge) {
+                    if (isRegularLesson) {
+                        currentLiveBadge.remove();
+                    } else {
+                        const typeBadge = document.createElement('span');
+                        typeBadge.className = 'badge-lesson-type';
+                        typeBadge.textContent = lessonType;
+                        currentLiveBadge.replaceWith(typeBadge);
+                    }
                 }
             }
         } else {
-            // Before start_at: if badge was badge-live, restore lesson type
-            if (cardBody.querySelector('.badge-live')) {
-                const currentLiveBadge = cardBody.querySelector('.badge-live');
-                const regularBadge = document.createElement('span');
-                regularBadge.className = 'badge-lesson-type';
-                regularBadge.textContent = lessonType;
-                currentLiveBadge.replaceWith(regularBadge);
+            // Before start_at: if badge was badge-live, restore non-regular lesson type without injecting Regular Lesson
+            const currentLiveBadge = cardBody.querySelector('.badge-live');
+            if (currentLiveBadge) {
+                if (isRegularLesson) {
+                    currentLiveBadge.remove();
+                } else {
+                    const typeBadge = document.createElement('span');
+                    typeBadge.className = 'badge-lesson-type';
+                    typeBadge.textContent = lessonType;
+                    currentLiveBadge.replaceWith(typeBadge);
+                }
             }
         }
     });
@@ -2770,52 +2972,73 @@ function initWalletBadgePopover() {
     window.bootstrap.Popover.getOrCreateInstance(badge);
 }
 
+function showAppToast(
+    message,
+    level = 'danger',
+    documentRef = typeof document !== 'undefined' ? document : null,
+    windowRef = typeof window !== 'undefined' ? window : null
+) {
+    if (!documentRef || !message || !String(message).trim()) return null;
+    const container = documentRef.getElementById('notificationToastContainer');
+    if (!container) return null;
+
+    const levelClassMap = {
+        success: 'text-bg-success',
+        danger: 'text-bg-danger',
+        error: 'text-bg-danger',
+        warning: 'text-bg-warning',
+        info: 'text-bg-primary',
+    };
+    const bgClass = levelClassMap[level] || 'text-bg-danger';
+
+    const toastEl = documentRef.createElement('div');
+    toastEl.className = `toast align-items-center ${bgClass} border-0 shadow`;
+    toastEl.setAttribute('role', 'status');
+    toastEl.setAttribute('aria-live', 'polite');
+    toastEl.setAttribute('aria-atomic', 'true');
+
+    const flexRow = documentRef.createElement('div');
+    flexRow.className = 'd-flex';
+
+    const body = documentRef.createElement('div');
+    body.className = 'toast-body';
+    body.textContent = String(message);
+
+    const closeBtn = documentRef.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn-close btn-close-white me-2 m-auto';
+    closeBtn.setAttribute('data-bs-dismiss', 'toast');
+    closeBtn.setAttribute('aria-label', 'Close');
+
+    flexRow.appendChild(body);
+    flexRow.appendChild(closeBtn);
+    toastEl.appendChild(flexRow);
+    container.appendChild(toastEl);
+
+    if (windowRef && windowRef.bootstrap && typeof windowRef.bootstrap.Toast === 'function') {
+        const toast = new windowRef.bootstrap.Toast(toastEl, { delay: 5000, autohide: true });
+        toast.show();
+        if (typeof toastEl.addEventListener === 'function') {
+            toastEl.addEventListener('hidden.bs.toast', () => {
+                if (typeof toastEl.remove === 'function') toastEl.remove();
+            });
+        }
+    }
+    return toastEl;
+}
+
 function initSettingsToasts(documentRef = typeof document !== 'undefined' ? document : null, windowRef = typeof window !== 'undefined' ? window : null) {
     if (!documentRef) return [];
     const source = documentRef.getElementById('settingsToastMessages');
-    const container = documentRef.getElementById('notificationToastContainer');
-    if (!source || !container) return [];
+    if (!source) return [];
 
     const items = source.querySelectorAll('[data-settings-toast]');
     const created = [];
     items.forEach((item) => {
         const message = (item.dataset && item.dataset.toastMessage) || item.textContent || '';
-        if (!message.trim()) return;
-
-        const toastEl = documentRef.createElement('div');
-        toastEl.className = 'toast align-items-center text-bg-success border-0 shadow';
-        toastEl.setAttribute('role', 'status');
-        toastEl.setAttribute('aria-live', 'polite');
-        toastEl.setAttribute('aria-atomic', 'true');
-
-        const flexRow = documentRef.createElement('div');
-        flexRow.className = 'd-flex';
-
-        const body = documentRef.createElement('div');
-        body.className = 'toast-body';
-        body.textContent = message;
-
-        const closeBtn = documentRef.createElement('button');
-        closeBtn.type = 'button';
-        closeBtn.className = 'btn-close btn-close-white me-2 m-auto';
-        closeBtn.setAttribute('data-bs-dismiss', 'toast');
-        closeBtn.setAttribute('aria-label', 'Close');
-
-        flexRow.appendChild(body);
-        flexRow.appendChild(closeBtn);
-        toastEl.appendChild(flexRow);
-        container.appendChild(toastEl);
-        created.push(toastEl);
-
-        if (windowRef && windowRef.bootstrap && typeof windowRef.bootstrap.Toast === 'function') {
-            const toast = new windowRef.bootstrap.Toast(toastEl, { delay: 5000, autohide: true });
-            toast.show();
-            if (typeof toastEl.addEventListener === 'function') {
-                toastEl.addEventListener('hidden.bs.toast', () => {
-                    if (typeof toastEl.remove === 'function') toastEl.remove();
-                });
-            }
-        }
+        const level = (item.dataset && item.dataset.toastLevel) || 'success';
+        const toastEl = showAppToast(message, level, documentRef, windowRef);
+        if (toastEl) created.push(toastEl);
     });
     return created;
 }
@@ -2841,6 +3064,7 @@ if (typeof document !== 'undefined') {
         initTermsAcceptanceModal();
         initBookingModal();
         initVerificationBanner();
+        initPendingRequestsStrip();
         initLessonDetailModalManager();
         initLessonRequestsManager();
         initScheduleModal();
@@ -2857,6 +3081,11 @@ if (typeof document !== 'undefined') {
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
+        initLessonCardsScroll,
+        initPendingRequestsStrip,
+        initReviewStarPicker,
+        initLessonDetailModalManager,
+        showAppToast,
         initTermsAcceptanceModal,
         openTermsAcceptanceModal,
         initBookingModal,

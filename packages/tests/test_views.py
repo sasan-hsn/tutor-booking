@@ -439,7 +439,7 @@ class PackageBookingSelectorWalletAttributionAndRosterTests(RoleTestCase):
         self.assertEqual(student_detail.status_code, 200)
         self.assertContains(
             student_detail,
-            f"Package Credit · {pkg.title} ($19.00 value)",
+            f"{pkg.title} · 50 min · $19.00 value",
         )
 
         teacher_detail = self.teacher_client.get(
@@ -448,7 +448,7 @@ class PackageBookingSelectorWalletAttributionAndRosterTests(RoleTestCase):
         self.assertEqual(teacher_detail.status_code, 200)
         self.assertContains(
             teacher_detail,
-            f"Package Credit · {pkg.title} ($19.00 value)",
+            f"{pkg.title} · 50 min · $19.00 value",
         )
 
         booking.status = Booking.Status.CONFIRMED
@@ -458,7 +458,7 @@ class PackageBookingSelectorWalletAttributionAndRosterTests(RoleTestCase):
         self.assertContains(teacher_dash, "badge-package-credit")
         self.assertNotContains(
             teacher_dash,
-            f"Package Credit · {pkg.title} ($19.00 value)",
+            f"{pkg.title} · 50 min · $19.00 value",
         )
 
         msg = record_booking_event(booking, "booking_requested")

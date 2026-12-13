@@ -31,6 +31,11 @@
             <button type="button" class="btn-accept" data-booking-id="{{ booking.id }}">Accept</button>
             {% endif %}
         </div>
+        <div class="request-decline-confirm d-none" role="group" aria-label="Confirm action">
+            <span class="small text-muted">{% if booking.is_cancellation %}Keep lesson?{% else %}Decline request?{% endif %}</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary btn-abort-decline">Back</button>
+            <button type="button" class="btn btn-sm btn-danger btn-confirm-decline" data-booking-id="{{ booking.id }}">Confirm</button>
+        </div>
     </div>
     {% endfor %}
 </div>

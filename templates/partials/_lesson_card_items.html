@@ -33,6 +33,7 @@
                 {{ booking.student_local_start|time:"H:i" }} – {{ booking.student_local_end|time:"H:i" }}
             </span>
             {% endif %}
+            <span class="lesson-card-time-sep" aria-hidden="true">·</span>
             <span class="badge-duration">{{ booking.duration_display }}</span>
         </div>
         {% if user.teacher_profile %}
@@ -40,22 +41,22 @@
         {% else %}
         <span class="lesson-card-teacher">{{ booking.teacher_display_name }}</span>
         {% endif %}
-        {% if booking.is_live %}
-        <span class="badge-live">
-            <span class="badge-live-dot"></span> Live Now
-        </span>
-        {% elif booking.is_awaiting_resolution and user.teacher_profile %}
-        <span class="badge-needs-action">Needs Action</span>
-        {% elif booking.is_awaiting_resolution and not user.teacher_profile %}
-        <span class="badge-awaiting-resolution">Awaiting Resolution</span>
-        {% else %}
-        <div class="d-flex align-items-center flex-wrap gap-1">
+        <div class="lesson-card-badges d-flex align-items-center flex-wrap gap-1">
+            {% if booking.is_live %}
+            <span class="badge-live">
+                <span class="badge-live-dot"></span> Live Now
+            </span>
+            {% elif booking.is_awaiting_resolution and user.teacher_profile %}
+            <span class="badge-needs-action">Needs Action</span>
+            {% elif booking.is_awaiting_resolution and not user.teacher_profile %}
+            <span class="badge-awaiting-resolution">Awaiting Resolution</span>
+            {% elif booking.lesson_type != 'regular' %}
             <span class="badge-lesson-type">{{ booking.get_lesson_type_display }}</span>
+            {% endif %}
             {% if booking.student_package %}
             <span class="badge-package-credit">Package</span>
             {% endif %}
         </div>
-        {% endif %}
         {% if booking.is_joinable %}
             {% if booking.meeting_link %}
             <a href="{{ booking.meeting_link }}" target="_blank" rel="noopener noreferrer"

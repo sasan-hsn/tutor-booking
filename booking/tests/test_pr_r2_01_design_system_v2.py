@@ -264,7 +264,7 @@ class GlobalTypographyAndTabularNumsTests(RoleTestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, '<h1 class="visually-hidden">Student Dashboard</h1>')
         self.assertContains(
-            resp, '<h2 class="section-heading mb-3">Upcoming Lessons</h2>'
+            resp, '<h2 class="section-heading mb-0">Upcoming Lessons</h2>'
         )
 
         self._assert_page_titles(
