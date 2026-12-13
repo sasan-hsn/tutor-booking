@@ -39,10 +39,20 @@ class MockElement {
         this.attributes = {};
         this.children = [];
         this.parentElement = null;
-        this.innerHTML = '';
+        this._innerHTML = '';
         this._textContent = '';
         this.eventListeners = {};
         this.onclick = null;
+    }
+
+    get innerHTML() {
+        return this._innerHTML;
+    }
+    set innerHTML(val) {
+        this._innerHTML = val || '';
+        if (!val) {
+            this.children = [];
+        }
     }
 
     get className() {
@@ -153,6 +163,9 @@ class MockElement {
             for (const sel of selectors) {
                 if (sel.startsWith('#')) {
                     if (el.id === sel.slice(1)) return true;
+                } else if (sel.endsWith(':checked') && sel.startsWith('.')) {
+                    const cls = sel.slice(1, -':checked'.length);
+                    if (el.classList.contains(cls) && Boolean(el.checked)) return true;
                 } else if (sel.startsWith('.')) {
                     const cls = sel.slice(1);
                     if (el.classList.contains(cls)) return true;
@@ -176,6 +189,15 @@ class MockElement {
         }
         walk(this);
         return results;
+    }
+
+    matches(selector) {
+        return selector.split(',').some((raw) => {
+            const sel = raw.trim();
+            if (sel.startsWith('#')) return this.id === sel.slice(1);
+            if (sel.startsWith('.')) return this.classList.contains(sel.slice(1));
+            return this.tagName === sel.toUpperCase();
+        });
     }
 
     addEventListener(event, handler) {
@@ -1434,6 +1456,291 @@ describe('PR-R2-03 Dashboard Scroll Arrows, Join Window Badges & Modal UX', () =
         assert.strictEqual(picker.dataset.starPickerInit, 'true');
         label.dispatchEvent({ type: 'mouseenter', target: label });
         assert.strictEqual(feedback.textContent, '4/5 · Very Good');
+    });
+});
+
+describe('PR-R2-04 Student Calendar Mobile Agenda & Unified Toolbar', () => {
+    function makeStatusCheckbox(doc, status, checked) {
+        const cb = doc.createElement('input');
+        cb.type = 'checkbox';
+        cb.classList.add('status-checkbox');
+        cb.value = status;
+        cb.checked = checked;
+        return cb;
+    }
+
+    function makeBookingDay(doc, { date, dateLabel, isToday = false, currentMonth = true, bookings = [] }) {
+        const day = doc.createElement('div');
+        day.classList.add('calendar-day');
+        if (isToday) {
+            day.classList.add('calendar-day-today');
+            day.dataset.isToday = 'true';
+        }
+        if (!currentMonth) {
+            day.classList.add('calendar-day-muted');
+        } else {
+            day.dataset.currentMonth = 'true';
+        }
+        day.dataset.date = date;
+        day.dataset.dateLabel = dateLabel;
+
+        const num = doc.createElement('div');
+        num.classList.add('calendar-day-number');
+        num.textContent = String(Number(date.split('-')[2]));
+        day.appendChild(num);
+
+        const dotsWrap = doc.createElement('div');
+        dotsWrap.classList.add('calendar-mobile-dots');
+        day.appendChild(dotsWrap);
+
+        const bookingsWrap = doc.createElement('div');
+        bookingsWrap.classList.add('calendar-day-bookings');
+        day.appendChild(bookingsWrap);
+
+        bookings.forEach((b) => {
+            const dot = doc.createElement('span');
+            dot.classList.add('calendar-mobile-dot', 'status-dot');
+            dot.dataset.status = b.status;
+            dot.dataset.bookingId = String(b.id);
+            if (b.isLive) dot.dataset.isLive = 'true';
+            dotsWrap.appendChild(dot);
+
+            const row = doc.createElement('div');
+            row.classList.add('calendar-booking-row');
+            row.dataset.status = b.status;
+            row.dataset.statusLabel = b.statusLabel;
+            row.dataset.bookingId = String(b.id);
+            row.dataset.studentId = '10';
+            row.dataset.timeLabel = b.timeLabel;
+            row.dataset.lessonType = b.lessonType;
+            if (b.isLive) row.dataset.isLive = 'true';
+            bookingsWrap.appendChild(row);
+        });
+
+        const moreBtn = doc.createElement('button');
+        moreBtn.classList.add('calendar-more-link');
+        day.appendChild(moreBtn);
+        return day;
+    }
+
+    test('initCalendarView auto-selects today, syncs dots & mobile agenda with filters, and opens lesson modal on card tap', async () => {
+        const { initCalendarView } = require('./main.js');
+        const doc = new MockDocument();
+        const calPage = doc.createElement('div');
+        calPage.classList.add('calendar-page');
+
+        const pendingCb = makeStatusCheckbox(doc, 'pending', true);
+        const confirmedCb = makeStatusCheckbox(doc, 'confirmed', true);
+        const expiredCb = makeStatusCheckbox(doc, 'expired', false);
+        calPage.appendChild(pendingCb);
+        calPage.appendChild(confirmedCb);
+        calPage.appendChild(expiredCb);
+
+        const gridContainer = doc.createElement('div');
+        gridContainer.id = 'calendar-grid-container';
+        const grid = doc.createElement('div');
+        grid.classList.add('calendar-grid');
+        grid.dataset.monthLabel = 'December 2026';
+
+        const dec10 = makeBookingDay(doc, {
+            date: '2026-12-10',
+            dateLabel: 'Thu, Dec 10, 2026',
+            bookings: [
+                { id: 101, status: 'pending', statusLabel: 'Pending', timeLabel: '10:00 · 50m', lessonType: 'Regular Lesson' },
+            ],
+        });
+        const dec13 = makeBookingDay(doc, {
+            date: '2026-12-13',
+            dateLabel: 'Sun, Dec 13, 2026',
+            isToday: true,
+            bookings: [
+                { id: 102, status: 'confirmed', statusLabel: 'Confirmed', timeLabel: '14:00 · 50m', lessonType: 'Regular Lesson', isLive: true },
+                { id: 103, status: 'expired', statusLabel: 'Expired', timeLabel: '16:00 · 25m', lessonType: 'Trial Lesson' },
+            ],
+        });
+        grid.appendChild(dec10);
+        grid.appendChild(dec13);
+        gridContainer.appendChild(grid);
+        calPage.appendChild(gridContainer);
+
+        const mobileAgenda = doc.createElement('div');
+        mobileAgenda.id = 'mobileCalendarAgenda';
+        mobileAgenda.classList.add('calendar-mobile-agenda');
+        calPage.appendChild(mobileAgenda);
+
+        const modalEl = doc.createElement('div');
+        modalEl.id = 'lessonDetailModal';
+        modalEl.dataset.url = '/dashboard/student/lesson/0/';
+        const modalBody = doc.createElement('div');
+        modalBody.id = 'lessonDetailModalBody';
+        modalEl.appendChild(modalBody);
+        doc.appendChild(calPage);
+        doc.appendChild(modalEl);
+
+        let fetchedUrl = null;
+        let modalShown = false;
+        global.document = doc;
+        global.bootstrap = {
+            Modal: {
+                getOrCreateInstance: () => ({
+                    show() {
+                        modalShown = true;
+                    },
+                    hide() {},
+                }),
+            },
+        };
+        global.fetch = async (url) => {
+            fetchedUrl = url;
+            return { text: async () => '<div>Detail 102</div>' };
+        };
+
+        initCalendarView();
+
+        // Today (Dec 13) is auto-selected; live lesson visible, expired filtered out
+        assert.strictEqual(dec13.classList.contains('calendar-day-selected'), true);
+        assert.strictEqual(dec10.classList.contains('calendar-day-selected'), false);
+
+        const agendaCardsInitial = mobileAgenda.querySelectorAll('.calendar-agenda-card');
+        assert.strictEqual(agendaCardsInitial.length, 1);
+        assert.strictEqual(agendaCardsInitial[0].dataset.bookingId, '102');
+        assert.strictEqual(agendaCardsInitial[0].dataset.isLive, 'true');
+        const liveBadge = agendaCardsInitial[0].querySelector('.calendar-live-badge');
+        assert.notStrictEqual(liveBadge, null);
+        assert.ok(liveBadge.querySelectorAll('span').some((el) => el.textContent === 'Live'));
+
+        const dec13Dots = dec13.querySelectorAll('.calendar-mobile-dot');
+        assert.strictEqual(dec13Dots[0].classList.contains('filter-hidden'), false);
+        assert.strictEqual(dec13Dots[1].classList.contains('filter-hidden'), true);
+
+        // Toggle Expired filter ON -> Dec 13 agenda & dot update immediately
+        expiredCb.checked = true;
+        doc.dispatchEvent({ type: 'change', target: expiredCb });
+        assert.strictEqual(mobileAgenda.querySelectorAll('.calendar-agenda-card').length, 2);
+        assert.strictEqual(dec13Dots[1].classList.contains('filter-hidden'), false);
+
+        // Tap Dec 10 cell -> selects Dec 10 and updates agenda
+        doc.dispatchEvent({ type: 'click', target: dec10 });
+        assert.strictEqual(dec10.classList.contains('calendar-day-selected'), true);
+        assert.strictEqual(dec13.classList.contains('calendar-day-selected'), false);
+        const dec10Cards = mobileAgenda.querySelectorAll('.calendar-agenda-card');
+        assert.strictEqual(dec10Cards.length, 1);
+        assert.strictEqual(dec10Cards[0].dataset.bookingId, '101');
+
+        // Tap agenda card -> opens #lessonDetailModal
+        doc.dispatchEvent({ type: 'click', target: dec10Cards[0] });
+        await new Promise((r) => setTimeout(r, 10));
+        assert.strictEqual(modalShown, true);
+        assert.strictEqual(fetchedUrl, '/dashboard/student/lesson/101/');
+    });
+
+    test('initCalendarView selects first day with lessons on non-today month and navigates via Today button', async () => {
+        const { initCalendarView } = require('./main.js');
+        const doc = new MockDocument();
+        const calPage = doc.createElement('div');
+        calPage.classList.add('calendar-page');
+
+        const confirmedCb = makeStatusCheckbox(doc, 'confirmed', true);
+        calPage.appendChild(confirmedCb);
+
+        const prevBtn = doc.createElement('button');
+        prevBtn.id = 'calendarPrevBtn';
+        prevBtn.classList.add('week-nav-arrow');
+        prevBtn.dataset.url = '/dashboard/student/calendar/ajax/?year=2026&month=12';
+        const monthLabel = doc.createElement('span');
+        monthLabel.id = 'calendarMonthLabel';
+        monthLabel.classList.add('week-range-label');
+        monthLabel.textContent = 'January 2027';
+        const nextBtn = doc.createElement('button');
+        nextBtn.id = 'calendarNextBtn';
+        nextBtn.classList.add('week-nav-arrow');
+        nextBtn.dataset.url = '/dashboard/student/calendar/ajax/?year=2027&month=2';
+        const todayBtn = doc.createElement('button');
+        todayBtn.id = 'calendarTodayBtn';
+        todayBtn.classList.add('week-reset-pill');
+        todayBtn.dataset.url = '/dashboard/student/calendar/ajax/?year=2026&month=12';
+        todayBtn.dataset.todayDate = '2026-12-13';
+
+        calPage.appendChild(prevBtn);
+        calPage.appendChild(monthLabel);
+        calPage.appendChild(nextBtn);
+        calPage.appendChild(todayBtn);
+
+        const gridContainer = doc.createElement('div');
+        gridContainer.id = 'calendar-grid-container';
+
+        const janGrid = doc.createElement('div');
+        janGrid.classList.add('calendar-grid');
+        janGrid.dataset.monthLabel = 'January 2027';
+        const jan1 = makeBookingDay(doc, { date: '2027-01-01', dateLabel: 'Fri, Jan 1, 2027', bookings: [] });
+        const jan5 = makeBookingDay(doc, {
+            date: '2027-01-05',
+            dateLabel: 'Tue, Jan 5, 2027',
+            bookings: [
+                { id: 201, status: 'confirmed', statusLabel: 'Confirmed', timeLabel: '09:00 · 50m', lessonType: 'Regular Lesson' },
+            ],
+        });
+        janGrid.appendChild(jan1);
+        janGrid.appendChild(jan5);
+        gridContainer.appendChild(janGrid);
+
+        const decGrid = doc.createElement('div');
+        decGrid.classList.add('calendar-grid');
+        decGrid.dataset.monthLabel = 'December 2026';
+        decGrid.dataset.prevUrl = '/dashboard/student/calendar/ajax/?year=2026&month=11';
+        decGrid.dataset.nextUrl = '/dashboard/student/calendar/ajax/?year=2027&month=1';
+        decGrid.dataset.isCurrentMonth = 'true';
+        const dec13 = makeBookingDay(doc, {
+            date: '2026-12-13',
+            dateLabel: 'Sun, Dec 13, 2026',
+            isToday: true,
+            bookings: [],
+        });
+        decGrid.appendChild(dec13);
+
+        Object.defineProperty(gridContainer, 'innerHTML', {
+            get() {
+                return '';
+            },
+            set(val) {
+                gridContainer.children = [];
+                if (val === 'DEC_GRID') {
+                    gridContainer.appendChild(decGrid);
+                    decGrid.parentElement = gridContainer;
+                }
+            },
+        });
+
+        calPage.appendChild(gridContainer);
+        const mobileAgenda = doc.createElement('div');
+        mobileAgenda.id = 'mobileCalendarAgenda';
+        mobileAgenda.classList.add('calendar-mobile-agenda');
+        calPage.appendChild(mobileAgenda);
+        doc.appendChild(calPage);
+
+        let fetchedNavUrl = null;
+        global.document = doc;
+        global.fetch = async (url) => {
+            fetchedNavUrl = url;
+            return { text: async () => 'DEC_GRID' };
+        };
+
+        initCalendarView();
+
+        // Jan 5 is auto-selected because it's the first day with lessons
+        assert.strictEqual(jan5.classList.contains('calendar-day-selected'), true);
+        assert.strictEqual(jan1.classList.contains('calendar-day-selected'), false);
+        assert.strictEqual(mobileAgenda.querySelectorAll('.calendar-agenda-card').length, 1);
+
+        // Clicking Today loads December 2026, updates toolbar labels/URLs, and auto-selects Dec 13
+        doc.dispatchEvent({ type: 'click', target: todayBtn });
+        await new Promise((r) => setTimeout(r, 10));
+
+        assert.strictEqual(fetchedNavUrl, '/dashboard/student/calendar/ajax/?year=2026&month=12');
+        assert.strictEqual(monthLabel.textContent, 'December 2026');
+        assert.strictEqual(prevBtn.dataset.url, '/dashboard/student/calendar/ajax/?year=2026&month=11');
+        assert.strictEqual(nextBtn.dataset.url, '/dashboard/student/calendar/ajax/?year=2027&month=1');
+        assert.strictEqual(dec13.classList.contains('calendar-day-selected'), true);
     });
 });
 

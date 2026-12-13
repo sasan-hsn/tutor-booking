@@ -1,17 +1,10 @@
-<div class="booking-week-nav">
-    <button type="button" class="week-nav-arrow"
-        data-url="{% url ajax_url_name %}?year={{ prev_year }}&month={{ prev_month }}">
-        &lt;
-    </button>
-    <span class="week-range-label">{{ month_label }}</span>
-    <button type="button" class="week-nav-arrow"
-        data-url="{% url ajax_url_name %}?year={{ next_year }}&month={{ next_month }}">
-        &gt;
-    </button>
-</div>
-
-
-<div class="calendar-grid" data-month-label="{{ month_label }}">
+<div class="calendar-grid"
+    data-month-label="{{ month_label }}"
+    data-prev-url="{% url ajax_url_name %}?year={{ prev_year }}&month={{ prev_month }}"
+    data-next-url="{% url ajax_url_name %}?year={{ next_year }}&month={{ next_month }}"
+    data-today-url="{% url ajax_url_name %}?year={{ today_year }}&month={{ today_month }}"
+    data-today-date="{{ today_iso }}"
+    data-is-current-month="{% if is_current_month_view %}true{% else %}false{% endif %}">
     <div class="calendar-grid-header">
         <div class="calendar-day-name">Sun</div>
         <div class="calendar-day-name">Mon</div>
@@ -26,26 +19,49 @@
     <div class="calendar-week">
         {% for day in week %}
         <div
-            class="calendar-day{% if not day.is_current_month %} calendar-day-muted{% endif %}{% if day.is_today %} calendar-day-today{% endif %}">
+            class="calendar-day{% if not day.is_current_month %} calendar-day-muted{% endif %}{% if day.is_today %} calendar-day-today{% endif %}"
+            data-date="{{ day.date|date:'Y-m-d' }}"
+            data-date-label="{{ day.date|date:'D, M j, Y' }}"
+            {% if day.is_today %}data-is-today="true"{% endif %}
+            {% if day.is_current_month %}data-current-month="true"{% endif %}>
             <div class="calendar-day-number">{{ day.day }}</div>
+            <div class="calendar-mobile-dots" aria-hidden="true">
+                {% for booking in day.bookings %}
+                <span class="calendar-mobile-dot status-dot"
+                    data-status="{{ booking.status }}"
+                    data-booking-id="{{ booking.id }}"
+                    {% if booking.is_live %}data-is-live="true"{% endif %}></span>
+                {% endfor %}
+            </div>
             <div class="calendar-day-bookings">
                 {% for booking in day.bookings %}
-                <div class="calendar-booking-row" data-status="{{ booking.status }}" data-booking-id="{{ booking.id }}"
-                    data-student-id="{{ booking.student.id }}">
+                <div class="calendar-booking-row"
+                    data-status="{{ booking.status }}"
+                    data-status-label="{% if booking.status == 'disputing' %}In Dispute{% else %}{{ booking.get_status_display }}{% endif %}"
+                    data-booking-id="{{ booking.id }}"
+                    data-student-id="{{ booking.student.id }}"
+                    data-time-label="{% if user.teacher_profile %}{{ booking.teacher_local_start|time:'H:i' }}{% else %}{{ booking.student_local_start|time:'H:i' }}{% endif %} · {{ booking.duration_minutes }}m"
+                    data-lesson-type="{{ booking.get_lesson_type_display }}"
+                    {% if user.teacher_profile %}data-counterpart-name="{{ booking.student_display_name }}"{% elif show_teacher_name %}data-counterpart-name="{{ booking.teacher_display_name }}"{% endif %}
+                    {% if booking.is_live %}data-is-live="true"{% endif %}>
                     <span class="calendar-booking-time">
                         {% if user.teacher_profile %}
                         {{ booking.teacher_local_start|time:"H:i" }}
                         {% else %}
-                        {{ booking.student_local_start|time:"H:i" }}
+                        {{ booking.student_local_start|time:"H:i" }} · {{ booking.duration_minutes }}m
                         {% endif %}
                     </span>
-                    <span class="calendar-booking-student">
-                        {% if user.teacher_profile %}
-                        {{ booking.student_display_name }}
-                        {% else %}
-                        {{ booking.teacher_display_name }}
-                        {% endif %}
+                    {% if user.teacher_profile %}
+                    <span class="calendar-booking-student">{{ booking.student_display_name }}</span>
+                    {% elif show_teacher_name %}
+                    <span class="calendar-booking-student">{{ booking.teacher_display_name }}</span>
+                    {% endif %}
+                    {% if booking.is_live %}
+                    <span class="calendar-live-badge">
+                        <span class="badge-live-dot" aria-hidden="true"></span>
+                        <span>Live</span>
                     </span>
+                    {% endif %}
                 </div>
                 {% endfor %}
             </div>

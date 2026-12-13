@@ -63,7 +63,7 @@ from .services import (
     get_week_data,
 )
 from .services import open_dispute as open_dispute_service
-from .services import resolve_lesson_option
+from .services import resolve_lesson_option, should_show_teacher_name_on_calendar
 from .tasks import (
     safe_send_booking_cancelled_email,
     safe_send_booking_confirmed_email,
@@ -1152,6 +1152,11 @@ def teacher_calendar_events(request):
         local_start = timezone.localtime(b.start_at, tz)
         local_end = timezone.localtime(b.end_at, tz)
         student_name = b.student.get_full_name() or b.student.username
+        status_label = (
+            "In Dispute"
+            if b.status == Booking.Status.DISPUTING
+            else b.get_status_display()
+        )
         events.append(
             {
                 "id": f"booking-{b.id}",
@@ -1162,32 +1167,41 @@ def teacher_calendar_events(request):
                 "extendedProps": {
                     "bookingId": b.id,
                     "status": b.status,
+                    "statusLabel": status_label,
                     "studentId": b.student_id,
                     "studentName": student_name,
                     "lessonType": b.lesson_type,
+                    "lessonTypeLabel": b.get_lesson_type_display(),
                     "durationMinutes": b.duration_minutes,
+                    "isLive": b.is_live,
                 },
             }
         )
 
-    last_day = (end_local - timedelta(microseconds=1)).date()
-    cursor_day = start_local.date()
-    while cursor_day <= last_day:
-        for w_start, w_end in get_availability_windows(teacher, cursor_day):
-            slot_start = datetime.combine(cursor_day, w_start)
-            end_day = cursor_day + timedelta(days=1) if w_end <= w_start else cursor_day
-            slot_end = datetime.combine(end_day, w_end)
-            events.append(
-                {
-                    "id": f"avail-{cursor_day.isoformat()}-{w_start.strftime('%H%M')}",
-                    "start": slot_start.isoformat(timespec="seconds"),
-                    "end": slot_end.isoformat(timespec="seconds"),
-                    "display": "background",
-                    "classNames": ["fc-availability-bg"],
-                    "extendedProps": {"kind": "availability"},
-                }
-            )
-        cursor_day += timedelta(days=1)
+    show_availability = request.GET.get(
+        "show_availability", "1"
+    ).strip().lower() not in ("0", "false", "no")
+    if show_availability:
+        last_day = (end_local - timedelta(microseconds=1)).date()
+        cursor_day = start_local.date()
+        while cursor_day <= last_day:
+            for w_start, w_end in get_availability_windows(teacher, cursor_day):
+                slot_start = datetime.combine(cursor_day, w_start)
+                end_day = (
+                    cursor_day + timedelta(days=1) if w_end <= w_start else cursor_day
+                )
+                slot_end = datetime.combine(end_day, w_end)
+                events.append(
+                    {
+                        "id": f"avail-{cursor_day.isoformat()}-{w_start.strftime('%H%M')}",
+                        "start": slot_start.isoformat(timespec="seconds"),
+                        "end": slot_end.isoformat(timespec="seconds"),
+                        "display": "background",
+                        "classNames": ["fc-availability-bg"],
+                        "extendedProps": {"kind": "availability"},
+                    }
+                )
+            cursor_day += timedelta(days=1)
 
     return JsonResponse(events, safe=False)
 
@@ -1428,6 +1442,7 @@ def student_calendar(request):
         "calendar_grid": calendar_grid,
         "ajax_url_name": "booking:student_calendar_ajax",
         "viewer_timezone": request.user.timezone,
+        "show_teacher_name": should_show_teacher_name_on_calendar(),
         **nav,
     }
     return render(request, "booking/student_calendar.html", context)
@@ -1448,6 +1463,7 @@ def student_calendar_ajax(request):
         "calendar_grid": calendar_grid,
         "ajax_url_name": "booking:student_calendar_ajax",
         "viewer_timezone": request.user.timezone,
+        "show_teacher_name": should_show_teacher_name_on_calendar(),
         **nav,
     }
     return render(request, "partials/_calendar_grid.html", context)

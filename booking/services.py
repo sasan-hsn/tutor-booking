@@ -591,7 +591,21 @@ def get_calendar_navigation(request, today: date):
         "prev_month": prev_month,
         "next_year": next_year,
         "next_month": next_month,
+        "today_year": today.year,
+        "today_month": today.month,
+        "today_iso": today.isoformat(),
+        "is_current_month_view": current_year == today.year
+        and current_month == today.month,
     }
+
+
+def should_show_teacher_name_on_calendar() -> bool:
+    """Return whether student calendar cells should repeat the teacher name.
+
+    Defaults to False in single-teacher tenant deployments; future multi-teacher
+    support can flip this per student/tenant context.
+    """
+    return False
 
 
 def get_week_data(teacher, student_tz, week_days, duration_minutes: int):

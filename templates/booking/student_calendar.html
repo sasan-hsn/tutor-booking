@@ -2,18 +2,40 @@
 
 {% block page_content %}
 <div class="calendar-page student-calendar-page">
-    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-        <h1 class="page-title mb-0">Calendar</h1>
-        <a href="{% url 'accounts:profile_settings' %}" class="booking-tz-pill" title="Change timezone in profile settings">
-            <i class="bi bi-globe2" aria-hidden="true"></i>
-            <span>{{ viewer_timezone }}</span>
-            <span class="booking-tz-sep" aria-hidden="true">&middot;</span>
-            <span class="booking-tz-change">Change</span>
-        </a>
-    </div>
+    <div class="student-calendar-header">
+        <div class="student-calendar-header-left">
+            <h1 class="page-title mb-0">Calendar</h1>
+            <a href="{% url 'accounts:profile_settings' %}" class="booking-tz-pill" title="Change timezone in profile settings">
+                <i class="bi bi-globe2" aria-hidden="true"></i>
+                <span>{{ viewer_timezone }}</span>
+                <span class="booking-tz-sep" aria-hidden="true">&middot;</span>
+                <span class="booking-tz-change">Change</span>
+            </a>
+        </div>
 
-    <div class="calendar-page-body">
-        <div class="calendar-toolbar">
+        <div class="student-calendar-header-center">
+            <div class="booking-week-nav student-calendar-nav">
+                <button type="button" class="week-nav-arrow" id="calendarPrevBtn"
+                    data-url="{% url ajax_url_name %}?year={{ prev_year }}&month={{ prev_month }}"
+                    aria-label="Previous month">
+                    <i class="bi bi-chevron-left" aria-hidden="true"></i>
+                </button>
+                <span class="week-range-label" id="calendarMonthLabel">{{ month_label }}</span>
+                <button type="button" class="week-nav-arrow" id="calendarNextBtn"
+                    data-url="{% url ajax_url_name %}?year={{ next_year }}&month={{ next_month }}"
+                    aria-label="Next month">
+                    <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="week-reset-pill" id="calendarTodayBtn"
+                    data-url="{% url ajax_url_name %}?year={{ today_year }}&month={{ today_month }}"
+                    data-today-date="{{ today_iso }}"
+                    {% if is_current_month_view %}data-current-month="true"{% endif %}>
+                    Today
+                </button>
+            </div>
+        </div>
+
+        <div class="student-calendar-header-right">
             <div class="calendar-filters">
                 <div class="status-filter-dropdown">
                     <button type="button" class="status-filter-btn" id="status-filter-btn">
@@ -50,7 +72,7 @@
                         <label class="status-filter-option">
                             <input type="checkbox" class="status-checkbox" value="disputing" checked>
                             <span class="status-dot" data-status="disputing"></span>
-                            Disputing
+                            In Dispute
                         </label>
                         <label class="status-filter-option">
                             <input type="checkbox" class="status-checkbox" value="expired">
@@ -61,10 +83,14 @@
                 </div>
             </div>
         </div>
+    </div>
 
+    <div class="calendar-page-body">
         <div id="calendar-grid-container">
             {% include "partials/_calendar_grid.html" %}
         </div>
+
+        <div class="calendar-mobile-agenda" id="mobileCalendarAgenda" aria-live="polite"></div>
     </div>
 </div>
 

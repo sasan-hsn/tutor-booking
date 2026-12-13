@@ -1309,6 +1309,10 @@ function loadLessonDetailModal(url, modalEl, modalBodyEl, modalInstance) {
         });
 }
 
+if (typeof window !== 'undefined') {
+    window.loadLessonDetailModal = loadLessonDetailModal;
+}
+
 function initPendingRequestsStrip(doc = typeof document !== 'undefined' ? document : null) {
     const documentRef = doc || (typeof document !== 'undefined' ? document : null);
     if (!documentRef) return;
@@ -2408,8 +2412,175 @@ function initCalendarView() {
     if (!calendarPage) return;
 
     const gridContainer = document.getElementById('calendar-grid-container');
-    const monthLabel = document.querySelector('.week-range-label');
+    const monthLabel = document.getElementById('calendarMonthLabel') || document.querySelector('.week-range-label');
+    const prevBtn = document.getElementById('calendarPrevBtn');
+    const nextBtn = document.getElementById('calendarNextBtn');
+    const todayBtn = document.getElementById('calendarTodayBtn');
+    const mobileAgendaEl = document.getElementById('mobileCalendarAgenda');
     const MAX_VISIBLE_PER_DAY = 3;
+    let selectedDate = null;
+
+    function getDayCells() {
+        const scope = gridContainer || calendarPage;
+        return Array.from(scope.querySelectorAll('.calendar-day'));
+    }
+
+    function isCurrentMonthDay(day) {
+        return day.dataset.currentMonth === 'true' || !day.classList.contains('calendar-day-muted');
+    }
+
+    function pickInitialSelectedDate() {
+        const days = getDayCells();
+        if (days.length === 0) return null;
+
+        const todayCell = days.find(
+            (day) => (day.dataset.isToday === 'true' || day.classList.contains('calendar-day-today'))
+                && isCurrentMonthDay(day)
+        );
+        if (todayCell && todayCell.dataset.date) {
+            return todayCell.dataset.date;
+        }
+
+        const firstLessonDay = days.find((day) => {
+            if (!isCurrentMonthDay(day)) return false;
+            return Array.from(day.querySelectorAll('.calendar-booking-row')).some(
+                (row) => !row.classList.contains('filter-hidden')
+            );
+        });
+        if (firstLessonDay && firstLessonDay.dataset.date) {
+            return firstLessonDay.dataset.date;
+        }
+
+        const firstCurrentDay = days.find(isCurrentMonthDay);
+        const fallback = firstCurrentDay || days[0];
+        return fallback ? fallback.dataset.date || null : null;
+    }
+
+    function renderMobileAgenda(dateStr) {
+        if (!mobileAgendaEl) return;
+
+        const days = getDayCells();
+        let targetDate = dateStr;
+        let selectedDay = targetDate ? days.find((day) => day.dataset.date === targetDate) : null;
+        if (!selectedDay) {
+            targetDate = pickInitialSelectedDate();
+            selectedDay = targetDate ? days.find((day) => day.dataset.date === targetDate) : null;
+        }
+        selectedDate = targetDate || null;
+
+        days.forEach((day) => {
+            const isSelected = Boolean(selectedDate && day.dataset.date === selectedDate);
+            day.classList.toggle('calendar-day-selected', isSelected);
+        });
+
+        mobileAgendaEl.innerHTML = '';
+        if (!selectedDay) return;
+
+        const visibleRows = Array.from(selectedDay.querySelectorAll('.calendar-booking-row')).filter(
+            (row) => !row.classList.contains('filter-hidden')
+        );
+
+        const header = document.createElement('div');
+        header.className = 'calendar-agenda-header';
+
+        const dateEl = document.createElement('span');
+        dateEl.className = 'calendar-agenda-date';
+        dateEl.textContent = selectedDay.dataset.dateLabel || selectedDay.dataset.date || '';
+
+        const countEl = document.createElement('span');
+        countEl.className = 'calendar-agenda-count';
+        if (visibleRows.length === 0) {
+            countEl.textContent = 'No lessons';
+        } else if (visibleRows.length === 1) {
+            countEl.textContent = '1 lesson';
+        } else {
+            countEl.textContent = `${visibleRows.length} lessons`;
+        }
+
+        header.appendChild(dateEl);
+        header.appendChild(countEl);
+        mobileAgendaEl.appendChild(header);
+
+        if (visibleRows.length === 0) {
+            const emptyEl = document.createElement('div');
+            emptyEl.className = 'calendar-agenda-empty';
+            emptyEl.textContent = 'No lessons scheduled for this day.';
+            mobileAgendaEl.appendChild(emptyEl);
+            return;
+        }
+
+        const listEl = document.createElement('div');
+        listEl.className = 'calendar-agenda-list';
+
+        visibleRows.forEach((row) => {
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'calendar-agenda-card';
+            const status = row.dataset.status || '';
+            const statusLabel = row.dataset.statusLabel || status;
+            const timeLabel = row.dataset.timeLabel || '';
+            const lessonType = row.dataset.lessonType || 'Lesson';
+            const counterpartName = row.dataset.counterpartName || '';
+            const isLive = row.dataset.isLive === 'true';
+
+            card.dataset.bookingId = row.dataset.bookingId || '';
+            card.dataset.status = status;
+            if (isLive) {
+                card.dataset.isLive = 'true';
+            }
+
+            const dot = document.createElement('span');
+            dot.className = 'status-dot';
+            dot.dataset.status = status;
+            card.appendChild(dot);
+
+            const body = document.createElement('div');
+            body.className = 'calendar-agenda-card-body';
+
+            const topRow = document.createElement('div');
+            topRow.className = 'calendar-agenda-top';
+
+            const timeEl = document.createElement('span');
+            timeEl.className = 'calendar-agenda-time';
+            timeEl.textContent = timeLabel;
+            topRow.appendChild(timeEl);
+
+            if (isLive) {
+                const liveBadge = document.createElement('span');
+                liveBadge.className = 'calendar-live-badge';
+                const liveDot = document.createElement('span');
+                liveDot.className = 'badge-live-dot';
+                const liveText = document.createElement('span');
+                liveText.textContent = 'Live';
+                liveBadge.appendChild(liveDot);
+                liveBadge.appendChild(liveText);
+                topRow.appendChild(liveBadge);
+            }
+
+            const metaEl = document.createElement('div');
+            metaEl.className = 'calendar-agenda-meta';
+            metaEl.textContent = counterpartName ? `${lessonType} · ${counterpartName}` : lessonType;
+
+            body.appendChild(topRow);
+            body.appendChild(metaEl);
+            card.appendChild(body);
+
+            const statusBadge = document.createElement('span');
+            statusBadge.className = 'calendar-agenda-status';
+            statusBadge.dataset.status = status;
+            statusBadge.textContent = statusLabel;
+            card.appendChild(statusBadge);
+
+            const chevron = document.createElement('i');
+            chevron.className = 'bi bi-chevron-right calendar-agenda-chevron';
+            chevron.setAttribute('aria-hidden', 'true');
+            card.appendChild(chevron);
+
+            listEl.appendChild(card);
+        });
+
+        mobileAgendaEl.appendChild(listEl);
+    }
 
     function updateOverflow() {
         document.querySelectorAll('.calendar-day').forEach((day) => {
@@ -2475,7 +2646,13 @@ function initCalendarView() {
             row.classList.toggle('filter-hidden', !(statusOk && studentOk));
         });
 
+        document.querySelectorAll('.calendar-mobile-dot').forEach((dot) => {
+            const statusOk = checkedStatuses.includes(dot.dataset.status);
+            dot.classList.toggle('filter-hidden', !statusOk);
+        });
+
         updateOverflow();
+        renderMobileAgenda(selectedDate);
     }
 
     document.addEventListener('change', (e) => {
@@ -2496,15 +2673,28 @@ function initCalendarView() {
     }
 
     // Month Navigation AJAX
-    function loadMonth(navUrl) {
+    function loadMonth(navUrl, options = {}) {
+        if (!navUrl || !gridContainer) return;
         fetch(navUrl)
             .then(res => res.text())
             .then(html => {
                 gridContainer.innerHTML = html;
                 const newGrid = gridContainer.querySelector('.calendar-grid');
-                if (newGrid && monthLabel) {
-                    monthLabel.textContent = newGrid.dataset.monthLabel;
+                if (newGrid) {
+                    if (monthLabel && newGrid.dataset.monthLabel) {
+                        monthLabel.textContent = newGrid.dataset.monthLabel;
+                    }
+                    if (prevBtn && newGrid.dataset.prevUrl) {
+                        prevBtn.dataset.url = newGrid.dataset.prevUrl;
+                    }
+                    if (nextBtn && newGrid.dataset.nextUrl) {
+                        nextBtn.dataset.url = newGrid.dataset.nextUrl;
+                    }
+                    if (todayBtn && newGrid.dataset.isCurrentMonth) {
+                        todayBtn.dataset.currentMonth = newGrid.dataset.isCurrentMonth;
+                    }
                 }
+                selectedDate = options.selectDate || null;
                 applyFilters();
             });
     }
@@ -2513,6 +2703,19 @@ function initCalendarView() {
         const navBtn = e.target.closest('.week-nav-arrow');
         if (navBtn && navBtn.dataset.url) {
             loadMonth(navBtn.dataset.url);
+            return;
+        }
+        const clickedTodayBtn = e.target.closest('#calendarTodayBtn');
+        if (clickedTodayBtn && clickedTodayBtn.dataset.url) {
+            const todayDate = clickedTodayBtn.dataset.todayDate || null;
+            const currentTodayCell = todayDate
+                ? getDayCells().find((day) => day.dataset.date === todayDate)
+                : null;
+            if (currentTodayCell && clickedTodayBtn.dataset.currentMonth === 'true') {
+                renderMobileAgenda(todayDate);
+            } else {
+                loadMonth(clickedTodayBtn.dataset.url, { selectDate: todayDate });
+            }
         }
     });
 
@@ -2554,18 +2757,33 @@ function initCalendarView() {
         }
     });
 
-    // Calendar Booking Click (Open modal)
+    // Mobile Day Selection
+    document.addEventListener('click', (e) => {
+        if (e.target.closest('.calendar-booking-row') || e.target.closest('.calendar-more-link')) {
+            return;
+        }
+        const dayCell = e.target.closest('.calendar-day');
+        if (dayCell && dayCell.dataset.date) {
+            renderMobileAgenda(dayCell.dataset.date);
+        }
+    });
+
+    // Calendar Booking / Agenda Card Click (Open modal)
     const modalEl = document.getElementById('lessonDetailModal');
-    if (modalEl) {
+    if (modalEl && typeof bootstrap !== 'undefined') {
         const modalBody = document.getElementById('lessonDetailModalBody');
         const urlTemplate = modalEl.dataset.url;
         const modalInstance = bootstrap.Modal.getOrCreateInstance(modalEl);
 
         document.addEventListener('click', (e) => {
-            const row = e.target.closest('.calendar-booking-row');
+            const row = e.target.closest('.calendar-booking-row, .calendar-agenda-card');
             if (!row) return;
+            if (typeof row.closest === 'function' && row.closest('#teacherMobileCalendarAgenda')) {
+                return;
+            }
 
             const bookingId = row.dataset.bookingId;
+            if (!bookingId) return;
             const detailUrl = urlTemplate.replace('/0/', `/${bookingId}/`);
             loadLessonDetailModal(detailUrl, modalEl, modalBody, modalInstance);
         });
@@ -3054,6 +3272,7 @@ if (typeof module !== 'undefined' && module.exports) {
         initPendingRequestsStrip,
         initReviewStarPicker,
         initLessonDetailModalManager,
+        loadLessonDetailModal,
         initCalendarView,
         showAppToast,
         initTermsAcceptanceModal,
