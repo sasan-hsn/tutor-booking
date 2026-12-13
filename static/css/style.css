@@ -1553,6 +1553,7 @@ select.form-select::-ms-expand {
 
 .lesson-card {
     flex: 0 0 328px;
+    min-height: 112px;
     scroll-snap-align: start;
     background-color: var(--bg-card);
     border: 1px solid var(--border-soft);
@@ -1560,7 +1561,7 @@ select.form-select::-ms-expand {
     box-shadow: var(--shadow-sm);
     padding: 0.9rem 1.125rem;
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 0.85rem;
     transition: box-shadow 0.2s ease;
     cursor: pointer;
@@ -1621,7 +1622,7 @@ select.form-select::-ms-expand {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    align-self: stretch;
+    justify-content: center;
     gap: 0.25rem;
     flex-grow: 1;
     min-width: 0;
@@ -1857,14 +1858,14 @@ select.form-select::-ms-expand {
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
-    padding: 0.15rem 0 0;
+    padding: 0.1rem 0 0;
     border: none;
     border-radius: 0;
     background-color: transparent;
     color: var(--text-muted);
     font-size: 0.78rem;
     font-weight: 600;
-    margin-top: auto;
+    margin-top: 0.1rem;
     transition: color 0.15s ease;
 }
 
