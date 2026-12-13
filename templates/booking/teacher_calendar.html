@@ -15,6 +15,10 @@
         </div>
 
         <div class="teacher-calendar-header-right">
+            <button type="button" class="btn-minimal teacher-calendar-availability-btn" data-bs-toggle="modal"
+                data-bs-target="#scheduleModal" id="openAvailabilityBtn">
+                <i class="bi bi-calendar-week" aria-hidden="true"></i> Availability
+            </button>
             <div class="calendar-filters">
                 <div class="student-filter-dropdown" data-student-picker="multi">
                     <button type="button" class="student-filter-btn" id="student-filter-btn">
@@ -118,6 +122,7 @@
         </div>
     </div>
 
+    {% include "booking/partials/_schedule_modal.html" %}
 </div>
 {% endblock %}
 

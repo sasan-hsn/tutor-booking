@@ -1961,446 +1961,1359 @@ function initLessonRequestsManager(doc = typeof document !== 'undefined' ? docum
 }
 
 /* --------------------------------------------------------------------------
-   7. Timetable Matrix Utilities & Regular Schedule
+   7. Regular Schedule: Cal.com-Style Horizontal Glass Rows (PR-R2-06)
    -------------------------------------------------------------------------- */
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAY_FULL_LABELS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
-function isHourActive(hour, ranges) {
-    if (!ranges || ranges.length === 0) return false;
-    return ranges.some(range => {
-        const [startH, startM] = range.start.split(':').map(Number);
-        const [endH, endM] = range.end.split(':').map(Number);
-        const start = startH + startM / 60;
-        const end = endH + endM / 60;
-        return hour >= start && hour < end;
+function buildTimeSlotValues() {
+    const slots = [];
+    for (let hour = 0; hour < 24; hour++) {
+        for (const minute of [0, 30]) {
+            slots.push(`${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
+        }
+    }
+    return slots;
+}
+
+const TIME_SLOT_VALUES = buildTimeSlotValues();
+
+function timeToMinutes(hhmm) {
+    if (!hhmm || !hhmm.includes(':')) return 0;
+    const [h, m] = hhmm.split(':').map(Number);
+    return h * 60 + m;
+}
+
+function minutesToTime(totalMinutes) {
+    const clamped = Math.max(0, Math.min(23 * 60 + 30, totalMinutes));
+    const h = Math.floor(clamped / 60);
+    const m = clamped % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function populateTimeSelect(selectEl, selectedValue, documentRef) {
+    selectEl.innerHTML = '';
+    TIME_SLOT_VALUES.forEach((val) => {
+        const opt = documentRef.createElement('option');
+        opt.value = val;
+        opt.textContent = val;
+        if (val === selectedValue) {
+            opt.selected = true;
+            if (typeof opt.setAttribute === 'function') opt.setAttribute('selected', 'selected');
+        }
+        selectEl.appendChild(opt);
+    });
+    selectEl.value = selectedValue || TIME_SLOT_VALUES[0];
+}
+
+function extractScheduleErrorMessage(data, fallback = 'Something went wrong. Please try again.') {
+    if (!data || !data.error) return fallback;
+    if (typeof data.error === 'string') return data.error;
+    if (typeof data.error === 'object') {
+        for (const val of Object.values(data.error)) {
+            if (Array.isArray(val) && val.length > 0) return String(val[0]);
+            if (typeof val === 'string' && val.trim()) return val;
+        }
+    }
+    return fallback;
+}
+
+function findNextAvailableRange(ranges) {
+    if (!ranges || ranges.length === 0) {
+        return { start: '09:00', end: '17:00' };
+    }
+    const sorted = [...ranges]
+        .map((r) => ({ start: timeToMinutes(r.start), end: timeToMinutes(r.end) }))
+        .sort((a, b) => a.start - b.start);
+
+    const maxEnd = 23 * 60 + 30;
+    const lastEnd = sorted[sorted.length - 1].end;
+    if (lastEnd + 30 <= maxEnd) {
+        return {
+            start: minutesToTime(lastEnd),
+            end: minutesToTime(Math.min(lastEnd + 60, maxEnd)),
+        };
+    }
+
+    for (let cursor = 0; cursor <= maxEnd - 30; cursor += 30) {
+        const candidateEnd = Math.min(cursor + 60, maxEnd);
+        const overlaps = sorted.some((r) => cursor < r.end && candidateEnd > r.start);
+        if (!overlaps && candidateEnd > cursor) {
+            return { start: minutesToTime(cursor), end: minutesToTime(candidateEnd) };
+        }
+    }
+    return null;
+}
+
+function setScheduleAlert(el, msg) {
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('d-none');
+}
+
+function clearScheduleAlert(el) {
+    if (!el) return;
+    el.textContent = '';
+    el.classList.add('d-none');
+}
+
+function renderScheduleStatusText(container, text, className, documentRef) {
+    container.innerHTML = '';
+    const p = documentRef.createElement('p');
+    p.className = className;
+    p.textContent = text;
+    container.appendChild(p);
+}
+
+function buildTimeRangeSelects(documentRef, {
+    startValue,
+    endValue,
+    startClass,
+    endClass,
+    startLabel,
+    endLabel,
+}) {
+    const startSel = documentRef.createElement('select');
+    startSel.className = `form-select form-select-sm schedule-time-select ${startClass}`;
+    startSel.setAttribute('aria-label', startLabel);
+    populateTimeSelect(startSel, startValue, documentRef);
+
+    const sep = documentRef.createElement('span');
+    sep.className = 'schedule-range-sep';
+    sep.setAttribute('aria-hidden', 'true');
+    sep.textContent = '–';
+
+    const endSel = documentRef.createElement('select');
+    endSel.className = `form-select form-select-sm schedule-time-select ${endClass}`;
+    endSel.setAttribute('aria-label', endLabel);
+    populateTimeSelect(endSel, endValue, documentRef);
+
+    return { startSel, sep, endSel };
+}
+
+function dispatchAvailabilityUpdated(documentRef, windowRef, detail = {}) {
+    if (!documentRef || typeof documentRef.dispatchEvent !== 'function') return;
+    const EventCtor = (windowRef && windowRef.CustomEvent) || (typeof CustomEvent !== 'undefined' ? CustomEvent : null);
+    if (EventCtor) {
+        documentRef.dispatchEvent(new EventCtor('availability:updated', { detail }));
+    } else {
+        documentRef.dispatchEvent({ type: 'availability:updated', detail });
+    }
+}
+
+function parseIsoDateParts(isoStr) {
+    if (!isoStr || typeof isoStr !== 'string') return null;
+    const parts = isoStr.split('-').map(Number);
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+    return { year: parts[0], month: parts[1], day: parts[2] };
+}
+
+function formatIsoDate(year, month, day) {
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function getMonthDaysCount(year, month) {
+    return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+function getMondayBasedWeekday(year, month, day) {
+    return (new Date(Date.UTC(year, month, day)).getUTCDay() + 6) % 7;
+}
+
+function shiftCalendarMonth(year, month, delta) {
+    const totalMonths = year * 12 + (month - 1) + delta;
+    return {
+        year: Math.floor(totalMonths / 12),
+        month: (totalMonths % 12) + 1,
+    };
+}
+
+function formatCalendarMonthLabel(year, month) {
+    return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
     });
 }
 
-function generateTimeColumnHtml() {
-    let html = '<div class="timetable-time-col"><div class="timetable-time-header"></div>';
-    for (let hour = 0; hour < 24; hour++) {
-        const label = (hour % 6 === 0) ? `${String(hour).padStart(2, '0')}:00` : '';
-        html += `<div class="timetable-time-slot">${label}</div>`;
-    }
-    html += '</div>';
-    return html;
+function formatShortIsoDate(isoStr) {
+    const parts = parseIsoDateParts(isoStr);
+    if (!parts) return isoStr || '';
+    return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        timeZone: 'UTC',
+    });
 }
 
-function generateTimeOptions() {
-    let options = '';
-    for (let hour = 0; hour < 24; hour++) {
-        for (let minute of [0, 30]) {
-            const h = String(hour).padStart(2, '0');
-            const m = String(minute).padStart(2, '0');
-            const value = `${h}:${m}`;
-            options += `<option value="${value}">${value}</option>`;
-        }
-    }
-    return options;
+function formatFullIsoDate(isoStr) {
+    const parts = parseIsoDateParts(isoStr);
+    if (!parts) return isoStr || '';
+    return new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+    });
 }
 
-function renderRegularScheduleGrid(data) {
-    const grid = document.getElementById('regularScheduleGrid');
-    if (!grid) return;
-
-    let html = '<div class="timetable-container">';
-    html += generateTimeColumnHtml();
-    html += '<div class="schedule-grid">';
-
-    for (let day = 0; day < 7; day++) {
-        const ranges = data[String(day)] || [];
-        html += `<div class="schedule-day-column" data-day="${day}">`;
-        html += `<div class="schedule-day-label">${DAY_LABELS[day]}</div>`;
-
-        for (let hour = 0; hour < 24; hour++) {
-            const active = isHourActive(hour, ranges);
-            const activeClass = active ? ' is-available' : '';
-            const hStart = String(hour).padStart(2, '0') + ':00';
-            const hEnd = String((hour + 1) % 24).padStart(2, '0') + ':00';
-            const timeLabel = `${hStart} - ${hEnd}`;
-
-            html += `<div class="schedule-hour-cell${activeClass}" data-time="${timeLabel}"></div>`;
-        }
-        html += '</div>';
-    }
-
-    html += '</div></div>';
-    grid.innerHTML = html;
+function countInclusiveDays(startIso, endIso) {
+    const s = parseIsoDateParts(startIso);
+    const e = parseIsoDateParts(endIso);
+    if (!s || !e) return 0;
+    const msPerDay = 24 * 60 * 60 * 1000;
+    const utcS = Date.UTC(s.year, s.month - 1, s.day);
+    const utcE = Date.UTC(e.year, e.month - 1, e.day);
+    return Math.round((utcE - utcS) / msPerDay) + 1;
 }
 
-function initScheduleModal() {
-    const modalEl = document.getElementById('scheduleModal');
+function initScheduleModal(
+    documentRef = typeof document !== 'undefined' ? document : null,
+    windowRef = typeof window !== 'undefined' ? window : null
+) {
+    if (!documentRef) return;
+    const modalEl = documentRef.getElementById('scheduleModal');
     if (!modalEl) return;
 
-    const startSelect = document.getElementById('dayEditStartSelect');
-    const endSelect = document.getElementById('dayEditEndSelect');
-    if (startSelect && endSelect) {
-        startSelect.innerHTML = generateTimeOptions();
-        endSelect.innerHTML = generateTimeOptions();
+    const url = modalEl.dataset.url;
+    const addUrl = modalEl.dataset.addUrl;
+    const deleteUrlTemplate = modalEl.dataset.deleteUrl;
+    const rowsContainer = documentRef.getElementById('regularScheduleRows');
+    const errorEl = documentRef.getElementById('regularScheduleError');
+    if (!rowsContainer) return;
+
+    let scheduleData = { '0': [], '1': [], '2': [], '3': [], '4': [], '5': [], '6': [] };
+    let openCopyDay = null;
+    let isBusy = false;
+
+    const showError = (msg) => setScheduleAlert(errorEl, msg);
+    const clearError = () => clearScheduleAlert(errorEl);
+
+    function sortDayRanges(dayKey) {
+        if (!scheduleData[dayKey]) scheduleData[dayKey] = [];
+        scheduleData[dayKey].sort((a, b) => a.start.localeCompare(b.start));
     }
 
-    const url = modalEl.dataset.url;
-    const grid = document.getElementById('regularScheduleGrid');
-    const dayEditPanel = document.getElementById('dayEditPanel');
-    const dayEditTitle = document.getElementById('dayEditTitle');
-    const dayEditExistingRanges = document.getElementById('dayEditExistingRanges');
-    const backBtn = document.getElementById('dayEditBackBtn');
-    const addUrl = modalEl.dataset.addUrl;
-    const addBtn = document.getElementById('dayEditAddBtn');
-    const deleteUrlTemplate = modalEl.dataset.deleteUrl;
+    async function fetchSchedule() {
+        clearError();
+        renderScheduleStatusText(rowsContainer, 'Loading...', 'text-muted text-center py-3 mb-0', documentRef);
 
-    let scheduleData = {};
-    let currentDay = null;
+        try {
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('Load failed');
+            const data = await res.json();
+            scheduleData = { '0': [], '1': [], '2': [], '3': [], '4': [], '5': [], '6': [], ...data };
+            for (let d = 0; d < 7; d++) sortDayRanges(String(d));
+            renderRows();
+        } catch (err) {
+            renderScheduleStatusText(
+                rowsContainer,
+                'Could not load your regular schedule. Please try again.',
+                'text-danger text-center py-3 mb-0',
+                documentRef
+            );
+        }
+    }
+
+    function buildCopyPopover(sourceDay) {
+        const popover = documentRef.createElement('div');
+        popover.className = 'schedule-copy-popover';
+        popover.setAttribute('role', 'dialog');
+        popover.setAttribute('aria-label', `Copy ${DAY_FULL_LABELS[sourceDay]} hours`);
+
+        const header = documentRef.createElement('div');
+        header.className = 'schedule-copy-popover-header';
+        const title = documentRef.createElement('span');
+        title.className = 'small fw-semibold';
+        title.textContent = `Copy ${DAY_LABELS[sourceDay]} hours to:`;
+        const weekdaysBtn = documentRef.createElement('button');
+        weekdaysBtn.type = 'button';
+        weekdaysBtn.className = 'schedule-copy-weekdays-btn';
+        weekdaysBtn.textContent = 'Weekdays';
+        weekdaysBtn.setAttribute('aria-label', 'Select Monday through Friday');
+        header.appendChild(title);
+        header.appendChild(weekdaysBtn);
+        popover.appendChild(header);
+
+        const daysGrid = documentRef.createElement('div');
+        daysGrid.className = 'schedule-copy-days-grid';
+        const checkboxes = [];
+        for (let targetDay = 0; targetDay < 7; targetDay++) {
+            if (targetDay === sourceDay) continue;
+            const optLabel = documentRef.createElement('label');
+            optLabel.className = 'schedule-copy-day-option';
+            const cb = documentRef.createElement('input');
+            cb.type = 'checkbox';
+            cb.className = 'schedule-copy-day-cb';
+            cb.value = String(targetDay);
+            cb.setAttribute('aria-label', `Copy to ${DAY_FULL_LABELS[targetDay]}`);
+            const span = documentRef.createElement('span');
+            span.textContent = DAY_FULL_LABELS[targetDay];
+            optLabel.appendChild(cb);
+            optLabel.appendChild(span);
+            daysGrid.appendChild(optLabel);
+            checkboxes.push(cb);
+        }
+        popover.appendChild(daysGrid);
+
+        const copyErr = documentRef.createElement('div');
+        copyErr.className = 'schedule-copy-error d-none';
+        popover.appendChild(copyErr);
+
+        const footer = documentRef.createElement('div');
+        footer.className = 'd-flex justify-content-end gap-2';
+        const cancelBtn = documentRef.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn-minimal btn-sm schedule-copy-cancel-btn';
+        cancelBtn.textContent = 'Cancel';
+        const applyBtn = documentRef.createElement('button');
+        applyBtn.type = 'button';
+        applyBtn.className = 'btn btn-primary btn-sm schedule-copy-apply-btn';
+        applyBtn.textContent = 'Apply';
+        footer.appendChild(cancelBtn);
+        footer.appendChild(applyBtn);
+        popover.appendChild(footer);
+
+        weekdaysBtn.addEventListener('click', (e) => {
+            if (typeof e.stopPropagation === 'function') e.stopPropagation();
+            checkboxes.forEach((cb) => {
+                const dayIdx = Number(cb.value);
+                cb.checked = dayIdx >= 0 && dayIdx <= 4;
+            });
+            copyErr.classList.add('d-none');
+        });
+
+        cancelBtn.addEventListener('click', (e) => {
+            if (typeof e.stopPropagation === 'function') e.stopPropagation();
+            openCopyDay = null;
+            renderRows();
+        });
+
+        applyBtn.addEventListener('click', async (e) => {
+            if (typeof e.stopPropagation === 'function') e.stopPropagation();
+            const targetDays = checkboxes.filter((cb) => cb.checked).map((cb) => cb.value);
+            if (targetDays.length === 0) {
+                copyErr.textContent = 'Select at least one day.';
+                copyErr.classList.remove('d-none');
+                return;
+            }
+            const sourceRanges = scheduleData[String(sourceDay)] || [];
+            if (sourceRanges.length === 0) {
+                openCopyDay = null;
+                renderRows();
+                return;
+            }
+
+            isBusy = true;
+            applyBtn.disabled = true;
+            clearError();
+            try {
+                for (const targetKey of targetDays) {
+                    const existing = [...(scheduleData[targetKey] || [])];
+                    for (const slot of existing) {
+                        const delUrl = deleteUrlTemplate.replace('/0/', `/${slot.id}/`);
+                        const delRes = await csrfFetch(delUrl, { method: 'POST' });
+                        if (!delRes.ok) throw new Error('Failed to clear target day.');
+                    }
+                    const newSlots = [];
+                    for (const srcSlot of sourceRanges) {
+                        const addRes = await csrfFetch(addUrl, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                            body: `day_of_week=${targetKey}&start_time=${srcSlot.start}&end_time=${srcSlot.end}`,
+                        });
+                        const addData = await addRes.json().catch(() => ({}));
+                        if (!addRes.ok) {
+                            throw new Error(extractScheduleErrorMessage(addData, 'Failed to copy hours.'));
+                        }
+                        newSlots.push({ id: addData.id, start: addData.start, end: addData.end });
+                    }
+                    scheduleData[targetKey] = newSlots;
+                    sortDayRanges(targetKey);
+                }
+                openCopyDay = null;
+                renderRows();
+                dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'regular_copy' });
+                showAppToast(
+                    `Copied ${DAY_FULL_LABELS[sourceDay]} hours to ${targetDays.length} day${targetDays.length === 1 ? '' : 's'}.`,
+                    'success',
+                    documentRef,
+                    windowRef
+                );
+            } catch (err) {
+                showError(err.message || 'Could not copy hours. Refreshing schedule.');
+                await fetchSchedule();
+            } finally {
+                isBusy = false;
+            }
+        });
+
+        return popover;
+    }
+
+    function renderRows() {
+        rowsContainer.innerHTML = '';
+
+        for (let day = 0; day < 7; day++) {
+            const dayKey = String(day);
+            const ranges = scheduleData[dayKey] || [];
+            const isAvailable = ranges.length > 0;
+
+            const row = documentRef.createElement('div');
+            row.className = 'schedule-glass-row';
+            if (!isAvailable) row.classList.add('is-day-off');
+            if (openCopyDay === day) row.classList.add('has-popover-open');
+            row.dataset.day = dayKey;
+
+            // 1. Day Switch + Label
+            const dayCol = documentRef.createElement('div');
+            dayCol.className = 'schedule-row-day';
+            const switchWrap = documentRef.createElement('div');
+            switchWrap.className = 'form-check form-switch schedule-day-switch';
+            const toggle = documentRef.createElement('input');
+            toggle.type = 'checkbox';
+            toggle.className = 'form-check-input schedule-day-toggle';
+            toggle.id = `scheduleDayToggle-${day}`;
+            toggle.setAttribute('role', 'switch');
+            toggle.checked = isAvailable;
+            toggle.dataset.day = dayKey;
+            toggle.setAttribute('aria-label', `Toggle ${DAY_FULL_LABELS[day]} availability`);
+
+            const label = documentRef.createElement('label');
+            label.className = 'form-check-label schedule-day-name';
+            label.setAttribute('for', toggle.id);
+            label.textContent = DAY_LABELS[day];
+
+            switchWrap.appendChild(toggle);
+            switchWrap.appendChild(label);
+            dayCol.appendChild(switchWrap);
+            row.appendChild(dayCol);
+
+            // 2. Time Ranges Column
+            const rangesCol = documentRef.createElement('div');
+            rangesCol.className = 'schedule-row-ranges';
+
+            if (!isAvailable) {
+                const offSpan = documentRef.createElement('span');
+                offSpan.className = 'schedule-day-off-label';
+                offSpan.textContent = 'Day Off';
+                rangesCol.appendChild(offSpan);
+            } else {
+                ranges.forEach((range, idx) => {
+                    const chip = documentRef.createElement('div');
+                    chip.className = 'schedule-range-chip';
+                    chip.dataset.id = String(range.id);
+                    chip.dataset.day = dayKey;
+
+                    const { startSel, sep, endSel } = buildTimeRangeSelects(documentRef, {
+                        startValue: range.start,
+                        endValue: range.end,
+                        startClass: 'schedule-start-select',
+                        endClass: 'schedule-end-select',
+                        startLabel: `${DAY_FULL_LABELS[day]} slot ${idx + 1} start time`,
+                        endLabel: `${DAY_FULL_LABELS[day]} slot ${idx + 1} end time`,
+                    });
+
+                    const removeBtn = documentRef.createElement('button');
+                    removeBtn.type = 'button';
+                    removeBtn.className = 'schedule-remove-range-btn';
+                    removeBtn.dataset.id = String(range.id);
+                    removeBtn.dataset.day = dayKey;
+                    removeBtn.setAttribute('aria-label', `Remove ${DAY_FULL_LABELS[day]} ${range.start} to ${range.end}`);
+                    removeBtn.innerHTML = '<i class="bi bi-x-lg" aria-hidden="true"></i>';
+
+                    const handleTimeChange = async () => {
+                        if (isBusy) return;
+                        const newStart = startSel.value;
+                        const newEnd = endSel.value;
+                        if (newStart >= newEnd) {
+                            showError(`${DAY_FULL_LABELS[day]}: end time must be after start time.`);
+                            startSel.value = range.start;
+                            endSel.value = range.end;
+                            return;
+                        }
+                        clearError();
+                        isBusy = true;
+                        startSel.disabled = true;
+                        endSel.disabled = true;
+                        try {
+                            const res = await csrfFetch(addUrl, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                                body: `day_of_week=${dayKey}&start_time=${newStart}&end_time=${newEnd}&replace_id=${range.id}`,
+                            });
+                            const data = await res.json().catch(() => ({}));
+                            if (!res.ok) {
+                                showError(extractScheduleErrorMessage(data, 'Could not update hours.'));
+                                startSel.value = range.start;
+                                endSel.value = range.end;
+                                return;
+                            }
+                            scheduleData[dayKey] = scheduleData[dayKey].map((r) =>
+                                r.id === range.id ? { id: data.id, start: data.start, end: data.end } : r
+                            );
+                            sortDayRanges(dayKey);
+                            renderRows();
+                            dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'regular_edit' });
+                        } catch (err) {
+                            showError('Network error. Please try again.');
+                            startSel.value = range.start;
+                            endSel.value = range.end;
+                        } finally {
+                            isBusy = false;
+                            startSel.disabled = false;
+                            endSel.disabled = false;
+                        }
+                    };
+
+                    startSel.addEventListener('change', handleTimeChange);
+                    endSel.addEventListener('change', handleTimeChange);
+
+                    removeBtn.addEventListener('click', async () => {
+                        if (isBusy) return;
+                        clearError();
+                        isBusy = true;
+                        removeBtn.disabled = true;
+                        const delUrl = deleteUrlTemplate.replace('/0/', `/${range.id}/`);
+                        try {
+                            const res = await csrfFetch(delUrl, { method: 'POST' });
+                            if (!res.ok) {
+                                showError('Could not remove hours. Please try again.');
+                                return;
+                            }
+                            scheduleData[dayKey] = scheduleData[dayKey].filter((r) => r.id !== range.id);
+                            if (scheduleData[dayKey].length === 0 && openCopyDay === day) {
+                                openCopyDay = null;
+                            }
+                            renderRows();
+                            dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'regular_delete' });
+                        } catch (err) {
+                            showError('Network error. Please try again.');
+                        } finally {
+                            isBusy = false;
+                            removeBtn.disabled = false;
+                        }
+                    });
+
+                    chip.appendChild(startSel);
+                    chip.appendChild(sep);
+                    chip.appendChild(endSel);
+                    chip.appendChild(removeBtn);
+                    rangesCol.appendChild(chip);
+                });
+            }
+            row.appendChild(rangesCol);
+
+            // 3. Row Actions (+ Add hours, Copy to...)
+            const actionsCol = documentRef.createElement('div');
+            actionsCol.className = 'schedule-row-actions';
+
+            if (isAvailable) {
+                const addHoursBtn = documentRef.createElement('button');
+                addHoursBtn.type = 'button';
+                addHoursBtn.className = 'btn-minimal btn-sm schedule-add-hours-btn';
+                addHoursBtn.dataset.day = dayKey;
+                addHoursBtn.setAttribute('aria-label', `Add hours to ${DAY_FULL_LABELS[day]}`);
+                addHoursBtn.innerHTML = '<i class="bi bi-plus-lg" aria-hidden="true"></i> Add hours';
+
+                addHoursBtn.addEventListener('click', async () => {
+                    if (isBusy) return;
+                    const nextSlot = findNextAvailableRange(scheduleData[dayKey]);
+                    if (!nextSlot) {
+                        showError(`No open time gap left on ${DAY_FULL_LABELS[day]}. Adjust an existing range first.`);
+                        return;
+                    }
+                    clearError();
+                    isBusy = true;
+                    addHoursBtn.disabled = true;
+                    try {
+                        const res = await csrfFetch(addUrl, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                            body: `day_of_week=${dayKey}&start_time=${nextSlot.start}&end_time=${nextSlot.end}`,
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) {
+                            showError(extractScheduleErrorMessage(data, 'Could not add hours.'));
+                            return;
+                        }
+                        scheduleData[dayKey].push({ id: data.id, start: data.start, end: data.end });
+                        sortDayRanges(dayKey);
+                        renderRows();
+                        dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'regular_add' });
+                    } catch (err) {
+                        showError('Network error. Please try again.');
+                    } finally {
+                        isBusy = false;
+                        addHoursBtn.disabled = false;
+                    }
+                });
+
+                const copyBtn = documentRef.createElement('button');
+                copyBtn.type = 'button';
+                copyBtn.className = 'btn-minimal btn-sm schedule-copy-btn';
+                copyBtn.dataset.day = dayKey;
+                copyBtn.setAttribute('aria-expanded', openCopyDay === day ? 'true' : 'false');
+                copyBtn.setAttribute('aria-label', `Copy ${DAY_FULL_LABELS[day]} hours to other days`);
+                copyBtn.innerHTML = '<i class="bi bi-copy" aria-hidden="true"></i> Copy to...';
+
+                copyBtn.addEventListener('click', (e) => {
+                    if (typeof e.stopPropagation === 'function') e.stopPropagation();
+                    openCopyDay = openCopyDay === day ? null : day;
+                    renderRows();
+                });
+
+                actionsCol.appendChild(addHoursBtn);
+                actionsCol.appendChild(copyBtn);
+            }
+            row.appendChild(actionsCol);
+
+            // Toggle Day On / Day Off
+            toggle.addEventListener('change', async () => {
+                if (isBusy) return;
+                clearError();
+                isBusy = true;
+                toggle.disabled = true;
+                try {
+                    if (toggle.checked) {
+                        const res = await csrfFetch(addUrl, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                            body: `day_of_week=${dayKey}&start_time=09:00&end_time=17:00`,
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) {
+                            toggle.checked = false;
+                            showError(extractScheduleErrorMessage(data, 'Could not enable day.'));
+                            return;
+                        }
+                        scheduleData[dayKey] = [{ id: data.id, start: data.start, end: data.end }];
+                    } else {
+                        const toDelete = [...(scheduleData[dayKey] || [])];
+                        for (const slot of toDelete) {
+                            const delUrl = deleteUrlTemplate.replace('/0/', `/${slot.id}/`);
+                            const res = await csrfFetch(delUrl, { method: 'POST' });
+                            if (!res.ok) {
+                                showError('Could not mark day as Day Off. Please try again.');
+                                await fetchSchedule();
+                                return;
+                            }
+                        }
+                        scheduleData[dayKey] = [];
+                        if (openCopyDay === day) openCopyDay = null;
+                    }
+                    renderRows();
+                    dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'regular_toggle' });
+                } catch (err) {
+                    showError('Network error. Please try again.');
+                    toggle.checked = !toggle.checked;
+                } finally {
+                    isBusy = false;
+                    toggle.disabled = false;
+                }
+            });
+
+            if (openCopyDay === day && isAvailable) {
+                row.appendChild(buildCopyPopover(day));
+            }
+
+            rowsContainer.appendChild(row);
+        }
+    }
 
     modalEl.addEventListener('show.bs.modal', () => {
-        if (!grid) return;
-        grid.innerHTML = '<p class="text-muted text-center py-3">Loading...</p>';
-        dayEditPanel.classList.add('d-none');
-        grid.classList.remove('d-none');
-
-        fetch(url)
-            .then(res => res.json())
-            .then(data => {
-                scheduleData = data;
-                renderRegularScheduleGrid(data);
-            })
-            .catch(() => {
-                grid.innerHTML = '<p class="text-danger text-center py-3">Something went wrong. Please try again.</p>';
-            });
+        openCopyDay = null;
+        fetchSchedule();
     });
 
-    if (grid) {
-        grid.addEventListener('click', (e) => {
-            const column = e.target.closest('.schedule-day-column');
-            if (!column) return;
-            currentDay = column.dataset.day;
-            openDayEditPanel(currentDay);
-        });
-    }
-
-    if (backBtn) {
-        backBtn.addEventListener('click', () => {
-            dayEditPanel.classList.add('d-none');
-            grid.classList.remove('d-none');        
-        });
-    }
-
-    if (addBtn) {
-        addBtn.addEventListener('click', async () => {
-            const start = startSelect.value;
-            const end = endSelect.value;
-            addBtn.disabled = true;
-
-            try {
-                const response = await csrfFetch(addUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: `day_of_week=${currentDay}&start_time=${start}&end_time=${end}`,
-                });
-                let data = null;
-                try {
-                    data = await response.json();
-                } catch (jsonErr) {}
-
-                if (!response.ok) {
-                    alert(data && data.error ? (typeof data.error === 'object' ? JSON.stringify(data.error) : data.error) : 'Something went wrong.');
-                    addBtn.disabled = false;
+    if (typeof documentRef.addEventListener === 'function') {
+        documentRef.addEventListener('click', (e) => {
+            if (openCopyDay === null) return;
+            const target = e && e.target;
+            if (target && typeof target.closest === 'function') {
+                if (target.closest('.schedule-copy-popover') || target.closest('.schedule-copy-btn')) {
                     return;
                 }
-
-                if (!scheduleData[currentDay]) scheduleData[currentDay] = [];
-                scheduleData[currentDay].push({ id: data.id, start: data.start, end: data.end });
-
-                renderExistingRanges(currentDay);
-                renderRegularScheduleGrid(scheduleData);
-            } catch (err) {
-                alert('Network error. Please try again.');
-            } finally {
-                addBtn.disabled = false;
             }
+            openCopyDay = null;
+            renderRows();
         });
-    }
-
-    if (dayEditExistingRanges) {
-        dayEditExistingRanges.addEventListener('click', async (e) => {
-            const btn = e.target.closest('.remove-range-btn');
-            if (!btn) return;
-            if (!confirm('Remove this availability?')) return;
-
-            const availabilityId = btn.dataset.id;
-            const delUrl = deleteUrlTemplate.replace('/0/', `/${availabilityId}/`);
-            btn.disabled = true;
-
-            try {
-                const response = await csrfFetch(delUrl, { method: 'POST' });
-                if (!response.ok) {
-                    alert('Something went wrong. Please try again.');
-                    btn.disabled = false;
-                    return;
-                }
-                scheduleData[currentDay] = scheduleData[currentDay].filter(r => r.id != availabilityId);
-                renderExistingRanges(currentDay);
-                renderRegularScheduleGrid(scheduleData);
-            } catch (err) {
-                alert('Network error. Please try again.');
-                btn.disabled = false;
-            }
-        });
-    }
-
-    function openDayEditPanel(day) {
-        dayEditTitle.textContent = DAY_LABELS[day];
-        renderExistingRanges(day);
-        grid.classList.add('d-none');
-        dayEditPanel.classList.remove('d-none');
-    }
-
-    function renderExistingRanges(day) {
-        const ranges = scheduleData[day] || [];
-        if (ranges.length === 0) {
-            dayEditExistingRanges.innerHTML = '<p class="text-muted small">No availability set for this day.</p>';
-            return;
-        }
-        let html = '';
-        ranges.forEach(range => {
-            html += `
-                <div class="existing-range" data-id="${range.id}">
-                    <span>${range.start}–${range.end}</span>
-                    <button type="button" class="remove-range-btn" data-id="${range.id}">⊗</button>
-                </div>
-            `;
-        });
-        dayEditExistingRanges.innerHTML = html;
     }
 }
 
 /* --------------------------------------------------------------------------
-   8. Timetable Matrix: Weekly Overrides
+   8. Weekly Overrides: Interactive Mini Calendar & Chronological Feed (PR-R2-06)
    -------------------------------------------------------------------------- */
-function renderOverrideScheduleGrid(data) {
-    const grid = document.getElementById('overrideScheduleGrid');
-    if (!grid) return;
-
-    let html = '<div class="timetable-container">';
-    html += generateTimeColumnHtml();
-    html += '<div class="schedule-grid">';
-
-    Object.keys(data).sort().forEach(dateStr => {
-        const dayData = data[dateStr];
-        const dateObj = new Date(dateStr + 'T00:00:00');
-        const label = dateObj.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' });
-        const disabledClass = dayData.is_past ? ' schedule-day-disabled' : '';
-
-        html += `<div class="schedule-day-column${disabledClass}" data-date="${dateStr}">`;
-        html += `<div class="schedule-day-label">${label}</div>`;
-
-        const hasOverrides = dayData.override_ranges && dayData.override_ranges.length > 0;
-
-        for (let hour = 0; hour < 24; hour++) {
-            let cellClass = '';
-            if (hasOverrides) {
-                if (isHourActive(hour, dayData.override_ranges)) cellClass = ' is-override';
-            } else {
-                if (isHourActive(hour, dayData.regular_ranges)) cellClass = ' is-available';
-            }
-
-            const hStart = String(hour).padStart(2, '0') + ':00';
-            const hEnd = String((hour + 1) % 24).padStart(2, '0') + ':00';
-            const timeLabel = `${hStart} - ${hEnd}`;
-
-            html += `<div class="schedule-hour-cell${cellClass}" data-time="${timeLabel}"></div>`;
-        }
-        html += '</div>';
-    });
-
-    html += '</div></div>';
-    grid.innerHTML = html;
-}
-
-function initOverrideScheduleModal() {
-    const modalEl = document.getElementById('scheduleModal');
+function initOverrideScheduleModal(
+    documentRef = typeof document !== 'undefined' ? document : null,
+    windowRef = typeof window !== 'undefined' ? window : null
+) {
+    if (!documentRef) return;
+    const modalEl = documentRef.getElementById('scheduleModal');
     if (!modalEl) return;
-
-    const startSelect = document.getElementById('overrideDayEditStartSelect');
-    const endSelect = document.getElementById('overrideDayEditEndSelect');
-    if (startSelect && endSelect) {
-        startSelect.innerHTML = generateTimeOptions();
-        endSelect.innerHTML = generateTimeOptions();
-    }
 
     const url = modalEl.dataset.overrideUrl;
     const addUrl = modalEl.dataset.overrideAddUrl;
     const deleteUrlTemplate = modalEl.dataset.overrideDeleteUrl;
 
-    const grid = document.getElementById('overrideScheduleGrid');
-    const dayEditPanel = document.getElementById('overrideDayEditPanel');
-    const dayEditTitle = document.getElementById('overrideDayEditTitle');
-    const dayEditExistingRanges = document.getElementById('overrideDayEditExistingRanges');
-    const backBtn = document.getElementById('overrideDayEditBackBtn');
-    const addBtn = document.getElementById('overrideDayEditAddBtn');
+    const upcomingList = documentRef.getElementById('upcomingOverridesList');
+    const upcomingCount = documentRef.getElementById('upcomingOverridesCount');
+    const errorEl = documentRef.getElementById('overrideFormError');
+    const conflictPrompt = documentRef.getElementById('overrideConflictPrompt');
+    const conflictMsg = documentRef.getElementById('overrideConflictMessage');
+    const confirmReplaceBtn = documentRef.getElementById('overrideConfirmReplaceBtn');
+    const cancelReplaceBtn = documentRef.getElementById('overrideCancelReplaceBtn');
 
-    const prevBtn = document.getElementById('overrideWeekPrevBtn');
-    const nextBtn = document.getElementById('overrideWeekNextBtn');
-    const weekLabel = document.getElementById('overrideWeekRangeLabel');
+    const prevMonthBtn = documentRef.getElementById('overrideCalPrevMonthBtn');
+    const monthLabelEl = documentRef.getElementById('overrideCalMonthLabel');
+    const nextMonthBtn = documentRef.getElementById('overrideCalNextMonthBtn');
+    const calGridEl = documentRef.getElementById('overrideCalGrid');
+    const selectionTextEl = documentRef.getElementById('overrideSelectionText');
+    const clearSelectionBtn = documentRef.getElementById('overrideClearSelectionBtn');
+    const existingHintEl = documentRef.getElementById('overrideExistingHint');
+    const existingHintTextEl = documentRef.getElementById('overrideExistingHintText');
+    const inspectRemoveBtn = documentRef.getElementById('overrideInspectRemoveBtn');
 
-    let scheduleData = {};
-    let currentDate = null;
-    let currentWeekStart = null;
+    const modeUnavailableRadio = documentRef.getElementById('overrideModeUnavailable');
+    const modeCustomRadio = documentRef.getElementById('overrideModeCustom');
+    const customSection = documentRef.getElementById('overrideCustomHoursSection');
+    const addIntervalBtn = documentRef.getElementById('overrideAddIntervalBtn');
+    const customIntervalsEl = documentRef.getElementById('overrideCustomIntervals');
+    const saveBtn = documentRef.getElementById('overrideSaveBtn');
+    const overrideTabBtn = documentRef.getElementById('override-tab');
 
-    function loadWeek(weekStart) {
-        grid.innerHTML = '<p class="text-muted text-center py-3">Loading...</p>';
-        dayEditPanel.classList.add('d-none');
-        grid.classList.remove('d-none');
+    if (!upcomingList) return;
 
-        const fetchUrl = weekStart ? `${url}?week_start=${weekStart}` : url;
+    let upcomingOverrides = [];
+    let customIntervals = [{ start: '09:00', end: '17:00' }];
+    let todayIso = null;
+    let viewYear = null;
+    let viewMonth = null;
+    let selectedStartDate = null;
+    let selectedEndDate = null;
+    let isBusy = false;
 
-        fetch(fetchUrl)
-            .then(res => res.json())
-            .then(data => {
-                scheduleData = data.days;
-                weekLabel.textContent = data.week_label;
-                prevBtn.dataset.weekStart = data.prev_week_start;
-                nextBtn.dataset.weekStart = data.next_week_start;
-                renderOverrideScheduleGrid(scheduleData);
-            })
-            .catch(() => {
-                grid.innerHTML = '<p class="text-danger text-center py-3">Something went wrong. Please try again.</p>';
-            });
+    const showError = (msg) => setScheduleAlert(errorEl, msg);
+    const clearError = () => clearScheduleAlert(errorEl);
+
+    function showConflict(msg) {
+        if (!conflictPrompt) return;
+        if (conflictMsg) conflictMsg.textContent = msg;
+        conflictPrompt.classList.remove('d-none');
     }
 
-    modalEl.addEventListener('show.bs.modal', () => loadWeek(null));
-    if (prevBtn) prevBtn.addEventListener('click', () => loadWeek(prevBtn.dataset.weekStart));
-    if (nextBtn) nextBtn.addEventListener('click', () => loadWeek(nextBtn.dataset.weekStart));
-
-    const overrideTabBtn = document.getElementById('override-tab');
-    if (overrideTabBtn) {
-        overrideTabBtn.addEventListener('shown.bs.tab', () => {
-            loadWeek(currentWeekStart);
-        });
+    function hideConflict() {
+        if (!conflictPrompt) return;
+        conflictPrompt.classList.add('d-none');
     }
 
-    if (grid) {
-        grid.addEventListener('click', (e) => {
-            const column = e.target.closest('.schedule-day-column');
-            if (!column || column.classList.contains('schedule-day-disabled')) return;
-            currentDate = column.dataset.date;
-            openDayEditPanel(currentDate);
-        });
+    function isCustomMode() {
+        return Boolean(modeCustomRadio && modeCustomRadio.checked);
     }
 
-    if (backBtn) {
-        backBtn.addEventListener('click', () => {
-            dayEditPanel.classList.add('d-none');
-            grid.classList.remove('d-none');
-
-            if (prevBtn) prevBtn.classList.remove('d-none');
-            if (nextBtn) nextBtn.classList.remove('d-none');
-            if (weekLabel) weekLabel.classList.remove('d-none');
-
-        });
+    function setAvailabilityMode(custom) {
+        if (modeUnavailableRadio) modeUnavailableRadio.checked = !custom;
+        if (modeCustomRadio) modeCustomRadio.checked = custom;
+        syncAvailabilityModeUi();
     }
 
-    if (addBtn) {
-        addBtn.addEventListener('click', async () => {
-            const start = startSelect.value;
-            const end = endSelect.value;
-            addBtn.disabled = true;
-
-            try {
-                const response = await csrfFetch(addUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: `date=${currentDate}&start_time=${start}&end_time=${end}`,
-                });
-                let data = null;
-                try {
-                    data = await response.json();
-                } catch (jsonErr) {}
-
-                if (!response.ok) {
-                    alert(data && data.error ? (typeof data.error === 'object' ? JSON.stringify(data.error) : data.error) : 'Something went wrong.');
-                    addBtn.disabled = false;
-                    return;
-                }
-
-                scheduleData[currentDate].override_ranges.push({ id: data.id, start: data.start, end: data.end });
-                renderExistingOverrideRanges(currentDate);
-                renderOverrideScheduleGrid(scheduleData);
-            } catch (err) {
-                alert('Network error. Please try again.');
-            } finally {
-                addBtn.disabled = false;
+    function syncAvailabilityModeUi() {
+        const custom = isCustomMode();
+        if (customSection) {
+            customSection.classList.toggle('d-none', !custom);
+        }
+        if (modeUnavailableRadio && modeUnavailableRadio.parentElement) {
+            modeUnavailableRadio.parentElement.classList.toggle('is-selected', !custom);
+        }
+        if (modeCustomRadio && modeCustomRadio.parentElement) {
+            modeCustomRadio.parentElement.classList.toggle('is-selected', custom);
+        }
+        if (custom) {
+            if (customIntervals.length === 0) {
+                customIntervals = [{ start: '09:00', end: '17:00' }];
             }
+            renderCustomIntervals();
+        }
+    }
+
+    function getOverridesByDateMap() {
+        const map = new Map();
+        upcomingOverrides.forEach((item) => {
+            if (!map.has(item.date)) map.set(item.date, []);
+            map.get(item.date).push(item);
         });
+        return map;
     }
 
-    if (dayEditExistingRanges) {
-        dayEditExistingRanges.addEventListener('click', async (e) => {
-            const btn = e.target.closest('.remove-range-btn');
-            if (!btn) return;
-            if (!confirm('Remove this availability?')) return;
-
-            const overrideId = btn.dataset.id;
-            const delUrl = deleteUrlTemplate.replace('/0/', `/${overrideId}/`);
-            btn.disabled = true;
-
-            try {
-                const response = await csrfFetch(delUrl, { method: 'POST' });
-                if (!response.ok) {
-                    alert('Something went wrong. Please try again.');
-                    btn.disabled = false;
-                    return;
-                }
-                scheduleData[currentDate].override_ranges = scheduleData[currentDate].override_ranges.filter(r => r.id != overrideId);
-                renderExistingOverrideRanges(currentDate);
-                renderOverrideScheduleGrid(scheduleData);
-            } catch (err) {
-                alert('Network error. Please try again.');
-                btn.disabled = false;
-            }
-        });
+    function getEffectiveSelectionRange() {
+        if (!selectedStartDate) return null;
+        return {
+            start: selectedStartDate,
+            end: selectedEndDate || selectedStartDate,
+            isRange: Boolean(selectedEndDate && selectedEndDate !== selectedStartDate),
+        };
     }
 
-    function openDayEditPanel(dateStr) {
-        const dateObj = new Date(dateStr + 'T00:00:00');
-        dayEditTitle.textContent = dateObj.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
-        renderExistingOverrideRanges(dateStr);
-        grid.classList.add('d-none');
-        dayEditPanel.classList.remove('d-none');
-
-        if (prevBtn) prevBtn.classList.add('d-none');
-        if (nextBtn) nextBtn.classList.add('d-none');
-        if (weekLabel) weekLabel.classList.add('d-none');
-    }
-
-    function renderExistingOverrideRanges(dateStr) {
-        const dayData = scheduleData[dateStr];
-        let html = '';
-        const hasOverrides = dayData.override_ranges && dayData.override_ranges.length > 0;
-
-        if (hasOverrides) {
-            html += '<p class="text-muted small mb-1"><strong>This week\'s schedule (Overrides regular schedule):</strong></p>';
-            dayData.override_ranges.forEach(range => {
-                html += `
-                    <div class="existing-range" data-id="${range.id}">
-                        <span>${range.start}–${range.end}</span>
-                        <button type="button" class="remove-range-btn" data-id="${range.id}">⊗</button>
-                    </div>
-                `;
-            });
-            html += '<p class="text-muted small mt-2"><em>Regular schedule for this day is overridden.</em></p>';
-        } else {
-            if (dayData.regular_ranges && dayData.regular_ranges.length > 0) {
-                html += '<p class="text-muted small mb-1">Regular schedule (Active):</p>';
-                dayData.regular_ranges.forEach(range => {
-                    html += `<div class="existing-range existing-range-regular"><span>${range.start}–${range.end}</span></div>`;
-                });
-                html += '<p class="text-muted small mt-2"><em>Adding an override will replace all regular slots for this day.</em></p>';
+    function syncSelectionSummaryAndHint() {
+        const range = getEffectiveSelectionRange();
+        if (selectionTextEl) {
+            if (!range) {
+                selectionTextEl.textContent = 'Click a date to select';
+            } else if (!range.isRange) {
+                selectionTextEl.textContent = `Selected: ${formatFullIsoDate(range.start)}`;
             } else {
-                html = '<p class="text-muted small">No availability set for this day.</p>';
+                const daysCount = countInclusiveDays(range.start, range.end);
+                selectionTextEl.textContent = `Selected: ${formatShortIsoDate(range.start)} – ${formatShortIsoDate(range.end)} (${daysCount} days)`;
             }
         }
-        dayEditExistingRanges.innerHTML = html;
+        if (clearSelectionBtn) {
+            clearSelectionBtn.classList.toggle('d-none', !range);
+        }
+
+        if (!existingHintEl || !existingHintTextEl) return;
+        if (!range) {
+            existingHintEl.classList.add('d-none');
+            if (inspectRemoveBtn) inspectRemoveBtn.classList.add('d-none');
+            return;
+        }
+
+        const matching = upcomingOverrides.filter(
+            (item) => item.date >= range.start && item.date <= range.end
+        );
+        if (matching.length === 0) {
+            existingHintEl.classList.add('d-none');
+            if (inspectRemoveBtn) inspectRemoveBtn.classList.add('d-none');
+            return;
+        }
+
+        if (!range.isRange) {
+            const first = matching[0];
+            if (!first.is_available) {
+                existingHintTextEl.textContent = `${formatShortIsoDate(range.start)} is currently set to Unavailable all day.`;
+            } else {
+                const hoursText = matching.map((m) => `${m.start}–${m.end}`).join(', ');
+                existingHintTextEl.textContent = `${formatShortIsoDate(range.start)} has custom hours: ${hoursText}. Save to replace.`;
+            }
+            if (inspectRemoveBtn) inspectRemoveBtn.classList.remove('d-none');
+        } else {
+            existingHintTextEl.textContent = 'One or more dates in this range already have an override.';
+            if (inspectRemoveBtn) inspectRemoveBtn.classList.add('d-none');
+        }
+        existingHintEl.classList.remove('d-none');
+    }
+
+    function inspectSingleDateOverrides(isoDate) {
+        const items = upcomingOverrides.filter((item) => item.date === isoDate);
+        if (items.length === 0) return;
+        if (!items[0].is_available) {
+            setAvailabilityMode(false);
+        } else {
+            customIntervals = items
+                .filter((m) => m.start && m.end)
+                .map((m) => ({ start: m.start, end: m.end }));
+            if (customIntervals.length === 0) {
+                customIntervals = [{ start: '09:00', end: '17:00' }];
+            }
+            setAvailabilityMode(true);
+        }
+    }
+
+    function handleDaySelection(isoDate) {
+        clearError();
+        hideConflict();
+
+        if (!selectedStartDate || selectedEndDate !== null || isoDate === selectedStartDate) {
+            selectedStartDate = isoDate;
+            selectedEndDate = null;
+            inspectSingleDateOverrides(isoDate);
+        } else if (isoDate < selectedStartDate) {
+            selectedEndDate = selectedStartDate;
+            selectedStartDate = isoDate;
+        } else {
+            selectedEndDate = isoDate;
+        }
+
+        renderMiniCalendar();
+        syncSelectionSummaryAndHint();
+    }
+
+    function renderMiniCalendar() {
+        if (!calGridEl || !viewYear || !viewMonth) return;
+
+        if (monthLabelEl) {
+            monthLabelEl.textContent = formatCalendarMonthLabel(viewYear, viewMonth);
+        }
+
+        const todayParts = parseIsoDateParts(todayIso);
+        if (prevMonthBtn && todayParts) {
+            const atOrBeforeCurrent =
+                viewYear < todayParts.year
+                || (viewYear === todayParts.year && viewMonth <= todayParts.month);
+            prevMonthBtn.disabled = atOrBeforeCurrent;
+        }
+
+        calGridEl.innerHTML = '';
+        const overridesByDate = getOverridesByDateMap();
+        const leadingBlanks = getMondayBasedWeekday(viewYear, viewMonth, 1);
+        const daysInMonth = getMonthDaysCount(viewYear, viewMonth);
+        const range = getEffectiveSelectionRange();
+
+        for (let i = 0; i < leadingBlanks; i++) {
+            const spacer = documentRef.createElement('span');
+            spacer.className = 'override-cal-spacer';
+            spacer.setAttribute('aria-hidden', 'true');
+            calGridEl.appendChild(spacer);
+        }
+
+        for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+            const isoDate = formatIsoDate(viewYear, viewMonth, dayNum);
+            const isPast = Boolean(todayIso && isoDate < todayIso);
+            const isToday = Boolean(todayIso && isoDate === todayIso);
+            const dayOverrides = overridesByDate.get(isoDate) || [];
+            const hasDayOff = dayOverrides.some((o) => !o.is_available);
+            const hasCustom = dayOverrides.some((o) => o.is_available);
+
+            const btn = documentRef.createElement('button');
+            btn.type = 'button';
+            btn.className = 'override-cal-day';
+            btn.dataset.date = isoDate;
+            if (isPast) {
+                btn.disabled = true;
+                btn.classList.add('is-past');
+            }
+            if (isToday) btn.classList.add('is-today');
+
+            let isSelected = false;
+            if (range) {
+                if (!range.isRange && isoDate === range.start) {
+                    btn.classList.add('is-selected-start');
+                    isSelected = true;
+                } else if (range.isRange) {
+                    if (isoDate === range.start) {
+                        btn.classList.add('is-selected-start');
+                        isSelected = true;
+                    } else if (isoDate === range.end) {
+                        btn.classList.add('is-selected-end');
+                        isSelected = true;
+                    } else if (isoDate > range.start && isoDate < range.end) {
+                        btn.classList.add('is-in-range');
+                        isSelected = true;
+                    }
+                }
+            }
+            btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+
+            let statusDesc = '';
+            if (hasDayOff) statusDesc = ' · Unavailable all day';
+            else if (hasCustom) statusDesc = ' · Custom hours';
+            btn.setAttribute('aria-label', `${formatFullIsoDate(isoDate)}${statusDesc}`);
+
+            const numSpan = documentRef.createElement('span');
+            numSpan.className = 'override-cal-day-num';
+            numSpan.textContent = String(dayNum);
+            btn.appendChild(numSpan);
+
+            if (hasDayOff || hasCustom) {
+                const dots = documentRef.createElement('span');
+                dots.className = 'override-cal-dots';
+                dots.setAttribute('aria-hidden', 'true');
+                if (hasDayOff) {
+                    const dot = documentRef.createElement('span');
+                    dot.className = 'override-cal-dot override-dot-off';
+                    dots.appendChild(dot);
+                }
+                if (hasCustom) {
+                    const dot = documentRef.createElement('span');
+                    dot.className = 'override-cal-dot override-dot-custom';
+                    dots.appendChild(dot);
+                }
+                btn.appendChild(dots);
+            }
+
+            if (!isPast) {
+                btn.addEventListener('click', () => handleDaySelection(isoDate));
+            }
+            calGridEl.appendChild(btn);
+        }
+    }
+
+    function renderCustomIntervals() {
+        if (!customIntervalsEl) return;
+        customIntervalsEl.innerHTML = '';
+
+        customIntervals.forEach((interval, idx) => {
+            const row = documentRef.createElement('div');
+            row.className = 'override-interval-row';
+
+            const { startSel, sep, endSel } = buildTimeRangeSelects(documentRef, {
+                startValue: interval.start,
+                endValue: interval.end,
+                startClass: 'override-interval-start',
+                endClass: 'override-interval-end',
+                startLabel: `Override interval ${idx + 1} start time`,
+                endLabel: `Override interval ${idx + 1} end time`,
+            });
+
+            startSel.addEventListener('change', () => {
+                customIntervals[idx].start = startSel.value;
+                clearError();
+            });
+            endSel.addEventListener('change', () => {
+                customIntervals[idx].end = endSel.value;
+                clearError();
+            });
+
+            row.appendChild(startSel);
+            row.appendChild(sep);
+            row.appendChild(endSel);
+
+            if (customIntervals.length > 1) {
+                const removeBtn = documentRef.createElement('button');
+                removeBtn.type = 'button';
+                removeBtn.className = 'schedule-remove-range-btn override-interval-remove-btn';
+                removeBtn.setAttribute('aria-label', `Remove override interval ${idx + 1}`);
+                removeBtn.innerHTML = '<i class="bi bi-x-lg" aria-hidden="true"></i>';
+                removeBtn.addEventListener('click', () => {
+                    customIntervals.splice(idx, 1);
+                    renderCustomIntervals();
+                });
+                row.appendChild(removeBtn);
+            }
+
+            customIntervalsEl.appendChild(row);
+        });
+    }
+
+    function renderUpcomingOverrides() {
+        upcomingList.innerHTML = '';
+
+        if (upcomingCount) {
+            upcomingCount.textContent = String(upcomingOverrides.length);
+            upcomingCount.classList.toggle('d-none', upcomingOverrides.length === 0);
+        }
+
+        if (upcomingOverrides.length === 0) {
+            const empty = documentRef.createElement('p');
+            empty.className = 'text-muted text-center py-3 small mb-0';
+            empty.textContent = 'No upcoming overrides. Your regular weekly schedule applies to all upcoming dates.';
+            upcomingList.appendChild(empty);
+            return;
+        }
+
+        upcomingOverrides.forEach((item) => {
+            const card = documentRef.createElement('div');
+            card.className = 'override-list-item';
+            card.dataset.id = String(item.id);
+            card.dataset.date = item.date;
+
+            const main = documentRef.createElement('button');
+            main.type = 'button';
+            main.className = 'override-list-item-main override-list-inspect-btn';
+            main.setAttribute('aria-label', `Inspect override for ${item.date_label || item.date}`);
+
+            const dateEl = documentRef.createElement('span');
+            dateEl.className = 'override-item-date';
+            dateEl.textContent = item.date_label || item.date;
+
+            const badge = documentRef.createElement('span');
+            if (!item.is_available) {
+                badge.className = 'override-badge override-badge-off';
+                badge.textContent = 'Unavailable all day';
+            } else {
+                badge.className = 'override-badge override-badge-custom';
+                badge.textContent = `${item.start} – ${item.end}`;
+            }
+
+            main.appendChild(dateEl);
+            main.appendChild(badge);
+            main.addEventListener('click', () => {
+                const parts = parseIsoDateParts(item.date);
+                if (parts) {
+                    viewYear = parts.year;
+                    viewMonth = parts.month;
+                }
+                selectedStartDate = item.date;
+                selectedEndDate = null;
+                clearError();
+                hideConflict();
+                inspectSingleDateOverrides(item.date);
+                renderMiniCalendar();
+                syncSelectionSummaryAndHint();
+            });
+
+            const delBtn = documentRef.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'override-delete-btn';
+            delBtn.dataset.id = String(item.id);
+            delBtn.setAttribute('aria-label', `Delete override for ${item.date_label || item.date}`);
+            delBtn.innerHTML = '<i class="bi bi-trash3" aria-hidden="true"></i>';
+
+            delBtn.addEventListener('click', async () => {
+                if (isBusy) return;
+                clearError();
+                hideConflict();
+                isBusy = true;
+                delBtn.disabled = true;
+                const delUrl = deleteUrlTemplate.replace('/0/', `/${item.id}/`);
+                try {
+                    const res = await csrfFetch(delUrl, { method: 'POST' });
+                    if (!res.ok) {
+                        showError('Could not remove override. Please try again.');
+                        return;
+                    }
+                    upcomingOverrides = upcomingOverrides.filter((o) => o.id !== item.id);
+                    renderUpcomingOverrides();
+                    renderMiniCalendar();
+                    syncSelectionSummaryAndHint();
+                    dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'override_delete' });
+                    showAppToast('Override removed.', 'success', documentRef, windowRef);
+                } catch (err) {
+                    showError('Network error. Please try again.');
+                } finally {
+                    isBusy = false;
+                    delBtn.disabled = false;
+                }
+            });
+
+            card.appendChild(main);
+            card.appendChild(delBtn);
+            upcomingList.appendChild(card);
+        });
+    }
+
+    async function loadOverrides() {
+        clearError();
+        hideConflict();
+        renderScheduleStatusText(upcomingList, 'Loading...', 'text-muted text-center py-3 small mb-0', documentRef);
+
+        try {
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('Load failed');
+            const data = await res.json();
+            upcomingOverrides = Array.isArray(data.upcoming_overrides) ? data.upcoming_overrides : [];
+
+            if (data.today) {
+                todayIso = data.today;
+                const parts = parseIsoDateParts(todayIso);
+                if (parts && (!viewYear || !viewMonth)) {
+                    viewYear = parts.year;
+                    viewMonth = parts.month;
+                }
+            } else if (!viewYear || !viewMonth) {
+                const now = new Date();
+                viewYear = now.getFullYear();
+                viewMonth = now.getMonth() + 1;
+            }
+
+            renderMiniCalendar();
+            syncSelectionSummaryAndHint();
+            renderUpcomingOverrides();
+        } catch (err) {
+            renderScheduleStatusText(
+                upcomingList,
+                'Could not load overrides. Please try again.',
+                'text-danger text-center py-3 small mb-0',
+                documentRef
+            );
+        }
+    }
+
+    async function submitOverride(replaceExisting = false) {
+        if (isBusy) return;
+        clearError();
+        hideConflict();
+
+        const range = getEffectiveSelectionRange();
+        if (!range) {
+            showError('Please select a date or date range on the calendar.');
+            return;
+        }
+
+        const custom = isCustomMode();
+        if (custom) {
+            for (const iv of customIntervals) {
+                if (iv.start >= iv.end) {
+                    showError('Each custom hours interval must end after it starts.');
+                    return;
+                }
+            }
+            const sorted = [...customIntervals].sort((a, b) => a.start.localeCompare(b.start));
+            for (let i = 1; i < sorted.length; i++) {
+                if (sorted[i].start < sorted[i - 1].end) {
+                    showError('Custom hours intervals cannot overlap.');
+                    return;
+                }
+            }
+        }
+
+        isBusy = true;
+        if (saveBtn) saveBtn.disabled = true;
+        if (confirmReplaceBtn) confirmReplaceBtn.disabled = true;
+
+        try {
+            const params = new URLSearchParams();
+            if (range.isRange) {
+                params.set('start_date', range.start);
+                params.set('end_date', range.end);
+            } else {
+                params.set('date', range.start);
+            }
+            params.set('is_available', custom ? 'true' : 'false');
+            if (replaceExisting) {
+                params.set('replace_existing', 'true');
+            }
+            if (custom) {
+                if (customIntervals.length === 1) {
+                    params.set('start_time', customIntervals[0].start);
+                    params.set('end_time', customIntervals[0].end);
+                } else {
+                    params.set(
+                        'intervals',
+                        JSON.stringify(
+                            customIntervals.map((iv) => ({ start_time: iv.start, end_time: iv.end }))
+                        )
+                    );
+                }
+            }
+
+            const res = await csrfFetch(addUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: params.toString(),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                const errMsg = extractScheduleErrorMessage(data, 'Could not save override.');
+                if (!replaceExisting && data.code === 'override_conflict') {
+                    showConflict(
+                        custom
+                            ? 'Selected date(s) already have an existing override. Replace it with these custom hours?'
+                            : 'An override already exists for the selected date(s). Replace it and mark as Unavailable all day?'
+                    );
+                    return;
+                }
+                showError(errMsg);
+                return;
+            }
+
+            customIntervals = [{ start: '09:00', end: '17:00' }];
+            selectedStartDate = null;
+            selectedEndDate = null;
+            if (custom) renderCustomIntervals();
+            await loadOverrides();
+            dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'override_save' });
+            showAppToast(
+                custom ? 'Custom hours override saved.' : 'Unavailable override saved.',
+                'success',
+                documentRef,
+                windowRef
+            );
+        } catch (err) {
+            showError('Network error. Please try again.');
+        } finally {
+            isBusy = false;
+            if (saveBtn) saveBtn.disabled = false;
+            if (confirmReplaceBtn) confirmReplaceBtn.disabled = false;
+        }
+    }
+
+    if (prevMonthBtn) {
+        prevMonthBtn.addEventListener('click', () => {
+            if (!viewYear || !viewMonth) return;
+            const shifted = shiftCalendarMonth(viewYear, viewMonth, -1);
+            viewYear = shifted.year;
+            viewMonth = shifted.month;
+            renderMiniCalendar();
+        });
+    }
+
+    if (nextMonthBtn) {
+        nextMonthBtn.addEventListener('click', () => {
+            if (!viewYear || !viewMonth) return;
+            const shifted = shiftCalendarMonth(viewYear, viewMonth, 1);
+            viewYear = shifted.year;
+            viewMonth = shifted.month;
+            renderMiniCalendar();
+        });
+    }
+
+    if (clearSelectionBtn) {
+        clearSelectionBtn.addEventListener('click', () => {
+            selectedStartDate = null;
+            selectedEndDate = null;
+            clearError();
+            hideConflict();
+            renderMiniCalendar();
+            syncSelectionSummaryAndHint();
+        });
+    }
+
+    if (inspectRemoveBtn) {
+        inspectRemoveBtn.addEventListener('click', async () => {
+            const range = getEffectiveSelectionRange();
+            if (!range || range.isRange || isBusy) return;
+            const items = upcomingOverrides.filter((o) => o.date === range.start);
+            if (items.length === 0) return;
+
+            isBusy = true;
+            inspectRemoveBtn.disabled = true;
+            clearError();
+            hideConflict();
+            try {
+                for (const item of items) {
+                    const delUrl = deleteUrlTemplate.replace('/0/', `/${item.id}/`);
+                    const res = await csrfFetch(delUrl, { method: 'POST' });
+                    if (!res.ok) throw new Error('Failed to remove override.');
+                }
+                upcomingOverrides = upcomingOverrides.filter((o) => o.date !== range.start);
+                renderUpcomingOverrides();
+                renderMiniCalendar();
+                syncSelectionSummaryAndHint();
+                dispatchAvailabilityUpdated(documentRef, windowRef, { source: 'override_delete' });
+                showAppToast('Override removed.', 'success', documentRef, windowRef);
+            } catch (err) {
+                showError('Could not remove override. Please try again.');
+            } finally {
+                isBusy = false;
+                inspectRemoveBtn.disabled = false;
+            }
+        });
+    }
+
+    if (modeUnavailableRadio) modeUnavailableRadio.addEventListener('change', () => { clearError(); hideConflict(); syncAvailabilityModeUi(); });
+    if (modeCustomRadio) modeCustomRadio.addEventListener('change', () => { clearError(); hideConflict(); syncAvailabilityModeUi(); });
+
+    if (addIntervalBtn) {
+        addIntervalBtn.addEventListener('click', () => {
+            clearError();
+            const next = findNextAvailableRange(customIntervals);
+            if (!next) {
+                showError('No open gap left in the day. Adjust an existing interval first.');
+                return;
+            }
+            customIntervals.push(next);
+            renderCustomIntervals();
+        });
+    }
+
+    if (saveBtn) saveBtn.addEventListener('click', () => submitOverride(false));
+    if (confirmReplaceBtn) confirmReplaceBtn.addEventListener('click', () => submitOverride(true));
+    if (cancelReplaceBtn) cancelReplaceBtn.addEventListener('click', () => hideConflict());
+
+    modalEl.addEventListener('show.bs.modal', () => {
+        selectedStartDate = null;
+        selectedEndDate = null;
+        viewYear = null;
+        viewMonth = null;
+        syncAvailabilityModeUi();
+        loadOverrides();
+    });
+    if (overrideTabBtn) {
+        overrideTabBtn.addEventListener('shown.bs.tab', () => {
+            syncAvailabilityModeUi();
+            loadOverrides();
+        });
     }
 }
 
@@ -3299,5 +4212,7 @@ if (typeof module !== 'undefined' && module.exports) {
         initYouTubeFacades,
         initSettingsToasts,
         initAutoOpenModals,
+        initScheduleModal,
+        initOverrideScheduleModal,
     };
 }

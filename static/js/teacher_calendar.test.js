@@ -241,6 +241,12 @@ describe('TeacherCalendar Module', () => {
                 },
             });
             assert.strictEqual(refetched, true);
+
+            // Trigger availability:updated event from #scheduleModal
+            refetched = false;
+            assert.strictEqual(typeof listeners['availability:updated'], 'function');
+            listeners['availability:updated']({ detail: { source: 'regular' } });
+            assert.strictEqual(refetched, true);
         } finally {
             global.document = prevDocument;
             global.window = prevWindow;

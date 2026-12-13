@@ -1,3 +1,4 @@
+import json
 import logging
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
@@ -894,16 +895,33 @@ def teacher_regular_schedule_add(request):
             status=403,
         )
 
+    teacher_profile = request.user.teacher_profile
+    replace_id_raw = (request.POST.get("replace_id") or "").strip()
+    replace_id = None
+    if replace_id_raw:
+        if not replace_id_raw.isdigit():
+            return JsonResponse({"error": "Invalid availability id."}, status=400)
+        replace_id = int(replace_id_raw)
+        if not RegularAvailability.objects.filter(
+            id=replace_id, teacher=teacher_profile
+        ).exists():
+            return JsonResponse({"error": "Availability slot not found."}, status=404)
+
     availability = RegularAvailability(
-        teacher=request.user.teacher_profile,
+        teacher=teacher_profile,
         day_of_week=request.POST.get("day_of_week"),
         start_time=request.POST.get("start_time"),
         end_time=request.POST.get("end_time"),
     )
 
     try:
-        availability.full_clean()
-        availability.save()
+        with transaction.atomic():
+            if replace_id is not None:
+                RegularAvailability.objects.filter(
+                    id=replace_id, teacher=teacher_profile
+                ).delete()
+            availability.full_clean()
+            availability.save()
     except ValidationError as e:
         return JsonResponse({"error": e.message_dict}, status=400)
 
@@ -929,9 +947,21 @@ def teacher_regular_schedule_delete(request, availability_id):
     return JsonResponse({"success": True})
 
 
+def _serialize_weekly_override(override: WeeklyOverride) -> dict:
+    return {
+        "id": override.id,
+        "date": override.date.isoformat(),
+        "date_label": f"{override.date.strftime('%a, %b')} {override.date.day}, {override.date.year}",
+        "is_available": override.is_available,
+        "start": override.start_time.strftime("%H:%M") if override.start_time else None,
+        "end": override.end_time.strftime("%H:%M") if override.end_time else None,
+    }
+
+
 @teacher_required
 def teacher_weekly_override(request):
-    today = timezone.localdate()
+    tz = ZoneInfo(request.user.timezone)
+    today = timezone.localtime(timezone.now(), tz).date()
     default_week_start = today - timedelta(days=today.weekday())
 
     week_start_param = request.GET.get("week_start")
@@ -959,8 +989,7 @@ def teacher_weekly_override(request):
     overrides = WeeklyOverride.objects.filter(
         teacher=teacher_profile,
         date__range=(week_start, week_start + timedelta(days=6)),
-        is_available=True,
-    ).order_by("date", "start_time")
+    ).order_by("date", "start_time", "id")
 
     days = {}
     for day in week_days:
@@ -968,16 +997,29 @@ def teacher_weekly_override(request):
             "is_past": day < today,
             "regular_ranges": regular_by_day.get(day.weekday(), []),
             "override_ranges": [],
+            "is_day_off": False,
+            "day_off_override_id": None,
         }
 
     for override in overrides:
-        days[override.date.isoformat()]["override_ranges"].append(
-            {
-                "id": override.id,
-                "start": override.start_time.strftime("%H:%M"),
-                "end": override.end_time.strftime("%H:%M"),
-            }
-        )
+        day_bucket = days[override.date.isoformat()]
+        if not override.is_available:
+            day_bucket["is_day_off"] = True
+            day_bucket["day_off_override_id"] = override.id
+        else:
+            day_bucket["override_ranges"].append(
+                {
+                    "id": override.id,
+                    "start": override.start_time.strftime("%H:%M"),
+                    "end": override.end_time.strftime("%H:%M"),
+                }
+            )
+
+    upcoming_overrides_qs = WeeklyOverride.objects.filter(
+        teacher=teacher_profile,
+        date__gte=today,
+    ).order_by("date", "start_time", "id")
+    upcoming_overrides = [_serialize_weekly_override(o) for o in upcoming_overrides_qs]
 
     week_end = week_days[-1]
     if week_start.month == week_end.month:
@@ -987,13 +1029,84 @@ def teacher_weekly_override(request):
 
     return JsonResponse(
         {
+            "today": today.isoformat(),
             "week_start": week_start.isoformat(),
             "week_label": week_label,
             "prev_week_start": (week_start - timedelta(days=7)).isoformat(),
             "next_week_start": (week_start + timedelta(days=7)).isoformat(),
             "days": days,
+            "upcoming_overrides": upcoming_overrides,
         }
     )
+
+
+MAX_OVERRIDE_RANGE_DAYS = 90
+
+
+def _parse_bool_param(raw_value, *, default: bool) -> bool:
+    if raw_value is None or str(raw_value).strip() == "":
+        return default
+    normalized = str(raw_value).strip().lower()
+    if normalized in ("true", "1", "yes", "on"):
+        return True
+    if normalized in ("false", "0", "no", "off"):
+        return False
+    raise ValueError("Invalid boolean parameter.")
+
+
+def _parse_override_date_range(post_data) -> list[date]:
+    raw_start = (post_data.get("start_date") or "").strip()
+    raw_end = (post_data.get("end_date") or "").strip()
+    raw_single = (post_data.get("date") or "").strip()
+
+    if raw_start:
+        start_d = date.fromisoformat(raw_start)
+        end_d = date.fromisoformat(raw_end) if raw_end else start_d
+    elif raw_single:
+        start_d = date.fromisoformat(raw_single)
+        end_d = start_d
+    else:
+        raise ValueError("Please select a date or date range.")
+
+    if end_d < start_d:
+        raise ValueError("End date must be on or after start date.")
+
+    total_days = (end_d - start_d).days + 1
+    if total_days > MAX_OVERRIDE_RANGE_DAYS:
+        raise ValueError(f"Date range cannot exceed {MAX_OVERRIDE_RANGE_DAYS} days.")
+
+    return [start_d + timedelta(days=offset) for offset in range(total_days)]
+
+
+def _parse_override_intervals(post_data, *, is_available: bool) -> list[tuple]:
+    raw_intervals = (post_data.get("intervals") or "").strip()
+    if raw_intervals:
+        try:
+            parsed = json.loads(raw_intervals)
+        except json.JSONDecodeError as exc:
+            raise ValueError("Invalid intervals format.") from exc
+        if not isinstance(parsed, list) or not parsed:
+            raise ValueError("Please provide at least one time interval.")
+        if not is_available:
+            raise ValueError(
+                "Start and end times must be empty when marking a day as full-day off."
+            )
+        result = []
+        for item in parsed:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid interval entry.")
+            s_time = (
+                str(item.get("start_time") or item.get("start") or "")
+            ).strip() or None
+            e_time = (
+                str(item.get("end_time") or item.get("end") or "")
+            ).strip() or None
+            result.append((s_time, e_time))
+        return result
+
+    raw_start_time = (post_data.get("start_time") or "").strip() or None
+    raw_end_time = (post_data.get("end_time") or "").strip() or None
+    return [(raw_start_time, raw_end_time)]
 
 
 @teacher_required
@@ -1007,26 +1120,52 @@ def teacher_weekly_override_add(request):
             status=403,
         )
 
-    override = WeeklyOverride(
-        teacher=request.user.teacher_profile,
-        date=request.POST.get("date"),
-        start_time=request.POST.get("start_time"),
-        end_time=request.POST.get("end_time"),
-        is_available=True,
-    )
-
     try:
-        override.full_clean()
-        override.save()
-    except ValidationError as e:
-        return JsonResponse({"error": e.message_dict}, status=400)
+        is_available = _parse_bool_param(request.POST.get("is_available"), default=True)
+        replace_existing = _parse_bool_param(
+            request.POST.get("replace_existing"), default=False
+        )
+        target_dates = _parse_override_date_range(request.POST)
+        intervals = _parse_override_intervals(request.POST, is_available=is_available)
+    except ValueError as e:
+        return JsonResponse({"error": str(e)}, status=400)
 
+    teacher_profile = request.user.teacher_profile
+
+    created_overrides = []
+    try:
+        with transaction.atomic():
+            if replace_existing:
+                WeeklyOverride.objects.filter(
+                    teacher=teacher_profile,
+                    date__in=target_dates,
+                ).delete()
+
+            for target_date in target_dates:
+                for start_t, end_t in intervals:
+                    override = WeeklyOverride(
+                        teacher=teacher_profile,
+                        date=target_date,
+                        start_time=start_t,
+                        end_time=end_t,
+                        is_available=is_available,
+                    )
+                    override.full_clean()
+                    override.save()
+                    created_overrides.append(override)
+    except ValidationError as e:
+        err_text = " ".join(e.messages).lower()
+        payload = {"error": e.message_dict}
+        if "already exists" in err_text or "full-day off" in err_text:
+            payload["code"] = "override_conflict"
+        return JsonResponse(payload, status=400)
+
+    first_payload = _serialize_weekly_override(created_overrides[0])
     return JsonResponse(
         {
-            "id": override.id,
-            "date": override.date.isoformat(),
-            "start": override.start_time.strftime("%H:%M"),
-            "end": override.end_time.strftime("%H:%M"),
+            **first_payload,
+            "count": len(created_overrides),
+            "created": [_serialize_weekly_override(o) for o in created_overrides],
         }
     )
 
