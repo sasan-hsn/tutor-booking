@@ -477,3 +477,6 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
         self.assertIn(".fc-dayGridMonth-view .fc-daygrid-event", css)
         self.assertIn(".fc-day-selected", css)
         self.assertIn(".fc-daygrid-more-link", css)
+        self.assertIn(".fc-timeGridWeek-view > table.fc-scrollgrid", css)
+        self.assertIn("min-width: 680px;", css)
+        self.assertIn(".fc-timegrid-event .fc-event-main", css)

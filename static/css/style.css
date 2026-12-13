@@ -3770,9 +3770,8 @@ select.form-select::-ms-expand {
     width: 12px;
     height: 12px;
     border-radius: 3px;
-    background-color: rgba(var(--brand-primary-rgb), 0.18);
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.45);
-    border-left: 3px solid rgba(var(--brand-primary-rgb), 0.6);
+    background-color: rgba(var(--brand-primary-rgb), 0.14);
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.25);
     flex-shrink: 0;
 }
 
@@ -4254,8 +4253,8 @@ select.form-select::-ms-expand {
 .teacher-fullcalendar.fc .fc-bg-event.fc-availability-bg,
 .teacher-fullcalendar.fc .fc-availability-bg {
     opacity: 1 !important;
-    background-color: rgba(var(--brand-primary-rgb), 0.14) !important;
-    border-left: 3px solid rgba(var(--brand-primary-rgb), 0.35);
+    background-color: rgba(var(--brand-primary-rgb), 0.11) !important;
+    border: none !important;
 }
 
 .teacher-fullcalendar.fc .fc-booking-event {
@@ -4268,6 +4267,14 @@ select.form-select::-ms-expand {
     cursor: pointer;
     box-shadow: none;
     transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
+}
+
+.teacher-fullcalendar.fc .fc-timegrid-event,
+.teacher-fullcalendar.fc .fc-timegrid-event .fc-event-main,
+.teacher-fullcalendar.fc .fc-timegrid-event .fc-event-main-frame,
+.teacher-fullcalendar.fc .fc-booking-event .fc-event-main {
+    overflow: hidden;
+    min-width: 0;
 }
 
 .teacher-fullcalendar.fc .fc-booking-event:hover {
@@ -4286,7 +4293,9 @@ select.form-select::-ms-expand {
 .teacher-fullcalendar.fc .fc-booking-event .fc-event-time {
     flex: 0 0 auto;
     white-space: nowrap;
-    overflow: visible;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
 }
 
 .teacher-fullcalendar.fc .fc-booking-event .fc-event-title-container {
@@ -4600,6 +4609,15 @@ select.form-select::-ms-expand {
     .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-day-bottom,
     .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-more-link {
         display: none !important;
+    }
+
+    .teacher-fullcalendar.fc .fc-timeGridWeek-view {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .teacher-fullcalendar.fc .fc-timeGridWeek-view > table.fc-scrollgrid {
+        min-width: 680px;
     }
 
     .teacher-fullcalendar.fc .fc-list-event-title {
