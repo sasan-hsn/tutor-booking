@@ -1309,6 +1309,10 @@ function loadLessonDetailModal(url, modalEl, modalBodyEl, modalInstance) {
         });
 }
 
+if (typeof window !== 'undefined') {
+    window.loadLessonDetailModal = loadLessonDetailModal;
+}
+
 function initPendingRequestsStrip(doc = typeof document !== 'undefined' ? document : null) {
     const documentRef = doc || (typeof document !== 'undefined' ? document : null);
     if (!documentRef) return;
@@ -2766,7 +2770,7 @@ function initCalendarView() {
 
     // Calendar Booking / Agenda Card Click (Open modal)
     const modalEl = document.getElementById('lessonDetailModal');
-    if (modalEl) {
+    if (modalEl && typeof bootstrap !== 'undefined') {
         const modalBody = document.getElementById('lessonDetailModalBody');
         const urlTemplate = modalEl.dataset.url;
         const modalInstance = bootstrap.Modal.getOrCreateInstance(modalEl);
@@ -2774,6 +2778,9 @@ function initCalendarView() {
         document.addEventListener('click', (e) => {
             const row = e.target.closest('.calendar-booking-row, .calendar-agenda-card');
             if (!row) return;
+            if (typeof row.closest === 'function' && row.closest('#teacherMobileCalendarAgenda')) {
+                return;
+            }
 
             const bookingId = row.dataset.bookingId;
             if (!bookingId) return;
@@ -3265,6 +3272,7 @@ if (typeof module !== 'undefined' && module.exports) {
         initPendingRequestsStrip,
         initReviewStarPicker,
         initLessonDetailModalManager,
+        loadLessonDetailModal,
         initCalendarView,
         showAppToast,
         initTermsAcceptanceModal,

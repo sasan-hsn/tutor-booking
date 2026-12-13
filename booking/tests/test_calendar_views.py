@@ -357,6 +357,7 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
         self.assertEqual(response.status_code, 200)
         html = response.content.decode("utf-8")
         self.assertIn('class="teacher-calendar-header"', html)
+        self.assertIn('id="teacherMobileCalendarAgenda"', html)
         self.assertIn('id="showAvailabilityCheckbox"', html)
         self.assertIn("Show availability", html)
         self.assertIn('class="availability-swatch"', html)
@@ -364,6 +365,48 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
         self.assertNotIn("Disputing", html)
         self.assertIn('placeholder="Search students..."', html)
         self.assertNotIn("Search name, username, or email...", html)
+
+    def test_teacher_calendar_events_include_agenda_metadata(self):
+        self.teacher_user.timezone = "UTC"
+        self.teacher_user.save(update_fields=["timezone"])
+        now = timezone.now()
+        live_booking = Booking.objects.create(
+            student=self.student_user,
+            teacher=self.teacher,
+            start_at=now - timedelta(minutes=10),
+            end_at=now + timedelta(minutes=40),
+            lesson_type=Booking.LessonType.TRIAL,
+            duration_minutes=25,
+            status=Booking.Status.CONFIRMED,
+        )
+        disputing_booking = Booking.objects.create(
+            student=self.student_user,
+            teacher=self.teacher,
+            start_at=now + timedelta(days=1),
+            end_at=now + timedelta(days=1, minutes=50),
+            lesson_type=Booking.LessonType.REGULAR,
+            duration_minutes=50,
+            status=Booking.Status.DISPUTING,
+        )
+        start_str = (now - timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z")
+        end_str = (now + timedelta(days=3)).strftime("%Y-%m-%dT00:00:00Z")
+        resp = self.teacher_client.get(
+            reverse("booking:teacher_calendar_events"),
+            {"start": start_str, "end": end_str, "show_availability": "0"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        by_id = {e["extendedProps"]["bookingId"]: e for e in resp.json()}
+        self.assertTrue(by_id[live_booking.id]["extendedProps"]["isLive"])
+        self.assertEqual(
+            by_id[live_booking.id]["extendedProps"]["statusLabel"], "Confirmed"
+        )
+        self.assertEqual(
+            by_id[live_booking.id]["extendedProps"]["lessonTypeLabel"], "Trial Lesson"
+        )
+        self.assertFalse(by_id[disputing_booking.id]["extendedProps"]["isLive"])
+        self.assertEqual(
+            by_id[disputing_booking.id]["extendedProps"]["statusLabel"], "In Dispute"
+        )
 
     def test_events_respect_show_availability_parameter(self):
         self.teacher_user.timezone = "UTC"
@@ -432,3 +475,5 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
         self.assertIn(".fc-daygrid-day-frame", css)
         self.assertIn("min-height: 112px;", css)
         self.assertIn(".fc-dayGridMonth-view .fc-daygrid-event", css)
+        self.assertIn(".fc-day-selected", css)
+        self.assertIn(".fc-daygrid-more-link", css)

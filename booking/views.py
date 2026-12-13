@@ -1152,6 +1152,11 @@ def teacher_calendar_events(request):
         local_start = timezone.localtime(b.start_at, tz)
         local_end = timezone.localtime(b.end_at, tz)
         student_name = b.student.get_full_name() or b.student.username
+        status_label = (
+            "In Dispute"
+            if b.status == Booking.Status.DISPUTING
+            else b.get_status_display()
+        )
         events.append(
             {
                 "id": f"booking-{b.id}",
@@ -1162,10 +1167,13 @@ def teacher_calendar_events(request):
                 "extendedProps": {
                     "bookingId": b.id,
                     "status": b.status,
+                    "statusLabel": status_label,
                     "studentId": b.student_id,
                     "studentName": student_name,
                     "lessonType": b.lesson_type,
+                    "lessonTypeLabel": b.get_lesson_type_display(),
                     "durationMinutes": b.duration_minutes,
+                    "isLive": b.is_live,
                 },
             }
         )

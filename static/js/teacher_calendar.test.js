@@ -248,26 +248,175 @@ describe('TeacherCalendar Module', () => {
         }
     });
 
-    test('initTeacherCalendar switches mobile dayGridMonth day tap to timeGridDay and bounds timeGrid height', async () => {
+    test('initTeacherCalendar renders mobile dayGridMonth Selected-Day Agenda, handles day taps, and opens modal', async () => {
         const optionsSet = [];
-        const viewChanges = [];
+        const calendarListeners = {};
+        const agendaListeners = {};
+        let modalLoadedArgs = null;
+
+        function makeDayCell(dateStr) {
+            const set = new Set();
+            return {
+                dataset: { date: dateStr },
+                classList: {
+                    add: (...n) => n.forEach(c => set.add(c)),
+                    remove: (...n) => n.forEach(c => set.delete(c)),
+                    contains: (c) => set.has(c),
+                    toggle: (c, force) => {
+                        const add = force !== undefined ? Boolean(force) : !set.has(c);
+                        if (add) set.add(c);
+                        else set.delete(c);
+                    },
+                },
+            };
+        }
+
+        const day10Cell = makeDayCell('2026-12-10');
+        const day12Cell = makeDayCell('2026-12-12');
 
         const calendarEl = {
             dataset: {
                 eventsUrl: '/dashboard/teacher/calendar/events/',
                 nowIso: '2026-12-10T12:00:00',
             },
+            addEventListener(evt, fn) {
+                calendarListeners[evt] = fn;
+            },
+            querySelectorAll(sel) {
+                if (sel === '.fc-daygrid-day[data-date]') {
+                    return [day10Cell, day12Cell];
+                }
+                return [];
+            },
         };
+
+        function makeMockEl(tag) {
+            const cls = new Set();
+            const el = {
+                tagName: tag.toUpperCase(),
+                dataset: {},
+                children: [],
+                _className: '',
+                get className() { return this._className; },
+                set className(v) {
+                    this._className = v || '';
+                    cls.clear();
+                    this._className.split(/\s+/).filter(Boolean).forEach(n => cls.add(n));
+                },
+                _textContent: '',
+                get textContent() { return this._textContent; },
+                set textContent(v) { this._textContent = v; },
+                attributes: {},
+                classList: {
+                    add: (...names) => names.forEach(n => cls.add(n)),
+                    remove: (...names) => names.forEach(n => cls.delete(n)),
+                    contains: (n) => cls.has(n),
+                    toggle: (n, force) => {
+                        const add = force !== undefined ? Boolean(force) : !cls.has(n);
+                        if (add) cls.add(n);
+                        else cls.delete(n);
+                    },
+                },
+                setAttribute(k, v) { this.attributes[k] = v; },
+                appendChild(child) { this.children.push(child); return child; },
+                querySelectorAll(sel) {
+                    const out = [];
+                    const walk = (node) => {
+                        (node.children || []).forEach((ch) => {
+                            if (sel.startsWith('.') && ch.classList.contains(sel.slice(1))) out.push(ch);
+                            walk(ch);
+                        });
+                    };
+                    walk(this);
+                    return out;
+                },
+            };
+            return el;
+        }
+
+        const agendaEl = makeMockEl('div');
+        agendaEl.id = 'teacherMobileCalendarAgenda';
+        agendaEl.classList.add('d-none');
+        agendaEl.addEventListener = (evt, fn) => {
+            agendaListeners[evt] = fn;
+        };
+        Object.defineProperty(agendaEl, 'innerHTML', {
+            get() { return ''; },
+            set(v) { if (!v) agendaEl.children = []; },
+        });
+
+        const modalEl = { id: 'lessonDetailModal', dataset: { url: '/dashboard/teacher/lesson/0/' } };
+        const modalBody = { id: 'lessonDetailModalBody', innerHTML: '' };
 
         const prevDocument = global.document;
         const prevWindow = global.window;
         const prevFullCalendar = global.FullCalendar;
+        const prevBootstrap = global.bootstrap;
+        const prevFetch = global.fetch;
 
         try {
-            global.window = { innerWidth: 390, innerHeight: 844 };
+            global.window = {
+                innerWidth: 400,
+                innerHeight: 844,
+                loadLessonDetailModal: (url, mEl, mBody, mInst) => {
+                    modalLoadedArgs = { url, mEl, mBody, mInst };
+                },
+            };
+            global.bootstrap = {
+                Modal: {
+                    getOrCreateInstance: (el) => ({ _el: el, show() {} }),
+                },
+            };
+            global.fetch = async () => ({
+                ok: true,
+                json: async () => ([
+                    {
+                        id: 'avail-1',
+                        start: '2026-12-10T09:00:00',
+                        end: '2026-12-10T12:00:00',
+                        display: 'background',
+                        extendedProps: { kind: 'availability' },
+                    },
+                    {
+                        id: 'booking-51',
+                        title: 'Alice Student',
+                        start: '2026-12-10T11:35:00',
+                        end: '2026-12-10T12:25:00',
+                        extendedProps: {
+                            bookingId: 51,
+                            status: 'confirmed',
+                            statusLabel: 'Confirmed',
+                            studentName: 'Alice Student',
+                            lessonTypeLabel: 'Regular Lesson',
+                            durationMinutes: 50,
+                            isLive: true,
+                        },
+                    },
+                    {
+                        id: 'booking-52',
+                        title: 'Bob Student',
+                        start: '2026-12-12T15:00:00',
+                        end: '2026-12-12T15:25:00',
+                        extendedProps: {
+                            bookingId: 52,
+                            status: 'pending',
+                            statusLabel: 'Pending',
+                            studentName: 'Bob Student',
+                            lessonTypeLabel: 'Trial Lesson',
+                            durationMinutes: 25,
+                            isLive: false,
+                        },
+                    },
+                ]),
+            });
             global.document = {
+                createElement: makeMockEl,
                 getElementById(id) {
-                    return id === 'teacherFullCalendar' ? calendarEl : null;
+                    if (id === 'teacherFullCalendar') return calendarEl;
+                    if (id === 'teacherMobileCalendarAgenda') return agendaEl;
+                    if (id === 'lessonDetailModal') return modalEl;
+                    if (id === 'lessonDetailModalBody') return modalBody;
+                    return null;
                 },
                 addEventListener() {},
                 querySelectorAll() {
@@ -275,47 +424,95 @@ describe('TeacherCalendar Module', () => {
                 },
             };
             global.FullCalendar = {
-                Calendar: function (_el, _cfg) {
+                Calendar: function (_el, cfg) {
                     const callbacks = {};
-                    return {
-                        view: { type: 'timeGridDay' },
+                    const instance = {
+                        view: { type: 'dayGridMonth', currentStart: new Date('2026-12-01T00:00:00Z') },
                         setOption(k, v) {
                             callbacks[k] = v;
                             optionsSet.push([k, v]);
                         },
-                        changeView(viewName, dateStr) {
-                            viewChanges.push([viewName, dateStr]);
+                        changeView(viewName) {
+                            instance.view.type = viewName;
+                            if (callbacks.datesSet) callbacks.datesSet({ view: instance.view });
                         },
                         scrollToTime() {},
                         refetchEvents() {},
                         render() {
                             if (callbacks.datesSet) {
-                                callbacks.datesSet({ view: { type: 'timeGridDay' } });
+                                callbacks.datesSet({ view: instance.view });
                             }
-                            if (callbacks.dateClick) {
-                                callbacks.dateClick({
-                                    dateStr: '2026-12-14',
-                                    view: { type: 'dayGridMonth' },
-                                });
+                            if (cfg.events) {
+                                cfg.events(
+                                    { startStr: '2026-11-30T00:00:00Z', endStr: '2027-01-04T00:00:00Z' },
+                                    () => {},
+                                    () => {}
+                                );
                             }
                         },
                     };
+                    return instance;
                 },
             };
 
-            TeacherCalendar.initTeacherCalendar();
-            await new Promise((resolve) => setTimeout(resolve, 10));
+            const cal = TeacherCalendar.initTeacherCalendar();
+            await new Promise((resolve) => setTimeout(resolve, 15));
 
-            // Even on mobile, timeGridDay uses a bounded scrollable height (not 'auto')
+            // Today (Dec 10) is auto-selected and highlighted; agenda is visible with booking #51
+            assert.strictEqual(agendaEl.classList.contains('d-none'), false);
+            assert.strictEqual(day10Cell.classList.contains('fc-day-selected'), true);
+            assert.strictEqual(day12Cell.classList.contains('fc-day-selected'), false);
+            const dec10Cards = agendaEl.querySelectorAll('.calendar-agenda-card');
+            assert.strictEqual(dec10Cards.length, 1);
+            assert.strictEqual(dec10Cards[0].dataset.bookingId, '51');
+            assert.strictEqual(dec10Cards[0].dataset.isLive, 'true');
+
+            // Tapping anywhere on Dec 12 cell selects Dec 12 and renders booking #52
+            calendarListeners.click({
+                target: {
+                    closest(sel) {
+                        if (sel === '.fc-daygrid-day') return day12Cell;
+                        return null;
+                    },
+                },
+            });
+            assert.strictEqual(day12Cell.classList.contains('fc-day-selected'), true);
+            assert.strictEqual(day10Cell.classList.contains('fc-day-selected'), false);
+            const dec12Cards = agendaEl.querySelectorAll('.calendar-agenda-card');
+            assert.strictEqual(dec12Cards.length, 1);
+            assert.strictEqual(dec12Cards[0].dataset.bookingId, '52');
+
+            // Tapping agenda card opens #lessonDetailModal via shared loadLessonDetailModal
+            agendaListeners.click({
+                target: {
+                    closest(sel) {
+                        if (sel === '.calendar-agenda-card') return dec12Cards[0];
+                        return null;
+                    },
+                },
+            });
+            assert.strictEqual(modalLoadedArgs.url, '/dashboard/teacher/lesson/52/');
+            assert.strictEqual(modalLoadedArgs.mEl, modalEl);
+            assert.strictEqual(modalLoadedArgs.mBody, modalBody);
+
+            // Switching to listWeek hides the mobile month agenda container
+            cal.changeView('listWeek');
+            assert.strictEqual(agendaEl.classList.contains('d-none'), true);
+
+            // Switching to timeGridDay keeps agenda hidden and applies bounded scrollable height
+            cal.changeView('timeGridDay');
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            assert.strictEqual(agendaEl.classList.contains('d-none'), true);
             assert.strictEqual(
                 optionsSet.some(([k, v]) => k === 'height' && typeof v === 'number' && v >= 460),
                 true
             );
-            assert.deepStrictEqual(viewChanges, [['timeGridDay', '2026-12-14']]);
         } finally {
             global.document = prevDocument;
             global.window = prevWindow;
             global.FullCalendar = prevFullCalendar;
+            global.bootstrap = prevBootstrap;
+            global.fetch = prevFetch;
         }
     });
 });
