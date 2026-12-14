@@ -1,11 +1,11 @@
 {% extends 'landing_base.html' %}
-{% block meta_description %}{{ hero_subtext }}{% endblock %}
 {% load static %}
 {% load avatar_tags %}
 
-{% block title %}
-{% if teacher %}English with {{ teacher.display_name }} - Tutor Portfolio{% else %}Home - Tutor Portfolio{% endif %}
-{% endblock %}
+{% block title %}{{ seo_title|default:default_seo_title }}{% endblock %}
+{% block meta_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
+{% block og_title %}{{ seo_title|default:default_seo_title }}{% endblock %}
+{% block og_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
 
 {% block page_content %}
 {% if teacher %}
