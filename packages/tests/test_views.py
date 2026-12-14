@@ -950,3 +950,70 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
         self.assertNotIn("Extend Expiry", cancelled_row)
         self.assertNotIn("Refund Breakdown", cancelled_row)
         self.assertNotIn("No expiration", cancelled_row)
+
+    def test_browse_packages_modal_hides_single_lesson_card_and_shows_single_lesson_footer_link(
+        self,
+    ):
+        # Create an active package so emptyPackagesOffersSection is not shown,
+        # isolating #browsePackagesModal in the rendered response.
+        StudentPackage.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            teacher=self.teacher,
+            source_offer=self.standard_50,
+            title="5x 50m Active",
+            duration_minutes=50,
+            total_credits=5,
+            total_paid=Decimal("90.00"),
+            regular_unit_price_snapshot=Decimal("20.00"),
+            status=StudentPackage.Status.ACTIVE,
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+        res = self.student_client.get(reverse("packages:student_packages"))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode()
+
+        modal_start = html.index('id="browsePackagesModal"')
+        modal_end = html.index('id="cancelPackageModal"')
+        modal_html = html[modal_start:modal_end]
+
+        self.assertNotIn("Pay as you go", modal_html)
+        self.assertNotIn('data-checkout-single="regular_50"', modal_html)
+        self.assertIn("data-checkout-offer=", modal_html)
+        self.assertIn("Looking for a single lesson?", modal_html)
+        self.assertIn("Book 1 lesson", modal_html)
+        self.assertIn(reverse("booking:student_booking"), modal_html)
+        self.assertIn('<span class="text-nowrap">50 min</span>', modal_html)
+
+        # Storefront landing page still retains the 1 Lesson pay-as-you-go card
+        landing_res = self.student_client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(landing_res.status_code, 200)
+        landing_html = landing_res.content.decode()
+        self.assertIn("Pay as you go", landing_html)
+        self.assertIn('data-checkout-single="regular_50"', landing_html)
+
+    def test_disabled_cancel_package_button_uses_legible_styling_without_opacity_50(
+        self,
+    ):
+        StudentPackage.objects.create(
+            tenant=self.tenant,
+            student=self.student_user,
+            teacher=self.teacher,
+            source_offer=self.standard_50,
+            title="Locked Pack",
+            duration_minutes=50,
+            total_credits=5,
+            used_credits=0,
+            reserved_credits=5,
+            total_paid=Decimal("90.00"),
+            regular_unit_price_snapshot=Decimal("20.00"),
+            status=StudentPackage.Status.ACTIVE,
+            expires_at=timezone.now() + timedelta(days=30),
+        )
+        res = self.student_client.get(reverse("packages:student_packages"))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode()
+        btn_start = html.index("btn-open-cancel-package")
+        btn_snippet = html[max(0, btn_start - 120) : btn_start + 120]
+        self.assertIn("btn-outline-secondary", btn_snippet)
+        self.assertNotIn("opacity-50", btn_snippet)

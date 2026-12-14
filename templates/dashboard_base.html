@@ -13,15 +13,7 @@
         <!-- Mobile Header with Close Button -->
         <div class="offcanvas-header d-md-none">
             <a class="navbar-brand m-0" href="{% url 'portfolio:landing_page' %}">
-                {% if teacher %}
-                    English with {{ teacher.display_name }}
-                {% elif user.teacher_profile %}
-                    English with {{ user.teacher_profile.display_name }}
-                {% elif default_teacher %}
-                    English with {{ default_teacher.display_name }}
-                {% else %}
-                    Tutor Booking
-                {% endif %}
+                {{ brand_title }}
             </a>
             <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#sidebarOffcanvas" aria-label="Close"></button>
         </div>
@@ -29,15 +21,7 @@
         <!-- Desktop Sidebar Body -->
         <div class="offcanvas-body d-flex flex-column">
             <a class="navbar-brand m-0 d-none d-md-block mb-4" href="{% url 'portfolio:landing_page' %}">
-                {% if teacher %}
-                    English with {{ teacher.display_name }}
-                {% elif user.teacher_profile %}
-                    English with {{ user.teacher_profile.display_name }}
-                {% elif default_teacher %}
-                    English with {{ default_teacher.display_name }}
-                {% else %}
-                    Tutor Booking
-                {% endif %}
+                {{ brand_title }}
             </a>
 
             <nav class="sidebar-nav flex-grow-1">

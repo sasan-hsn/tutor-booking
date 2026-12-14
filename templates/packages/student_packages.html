@@ -107,7 +107,7 @@
 
                     {% if pkg.status == 'ACTIVE' %}
                     <button type="button"
-                        class="btn {% if not item.preview.can_cancel %}btn-outline-secondary opacity-50{% else %}btn-outline-danger{% endif %} btn-sm btn-open-cancel-package"
+                        class="btn {% if not item.preview.can_cancel %}btn-outline-secondary{% else %}btn-outline-danger{% endif %} btn-sm btn-open-cancel-package"
                         data-preview-url="{% url 'packages:student_package_clawback_preview' package_id=pkg.id %}"
                         data-cancel-url="{% url 'packages:student_package_cancel' package_id=pkg.id %}"
                         {% if not item.preview.can_cancel %}disabled aria-disabled="true" title="{{ item.preview.block_reason }}"{% endif %}>
@@ -147,19 +147,19 @@
                     <div class="card-body p-4 d-flex flex-column justify-content-between">
                         <div>
                             <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
-                                <h6 class="fw-bold mb-0">{{ card.offer.title }}</h6>
+                                <h6 class="fw-bold mb-0 package-card-title">{{ card.offer.title }}</h6>
                                 {% if card.discount_badge %}
                                 <span class="badge-offer-discount">{{ card.discount_badge }}</span>
                                 {% endif %}
                             </div>
-                            <p class="small rate-breakdown-text mb-2">{{ card.offer.lesson_count }} lessons &middot; {{ card.offer.duration_minutes }} min</p>
+                            <p class="small rate-breakdown-text mb-2">{{ card.offer.lesson_count }} lessons &middot; <span class="text-nowrap">{{ card.offer.duration_minutes }} min</span></p>
                             <div class="d-flex align-items-baseline gap-1 mb-1">
                                 <span class="fs-4 fw-bold text-primary-brand tabular-nums">{% if not card.is_exact_division %}~{% endif %}${{ card.unit_price|floatformat:2 }}</span>
-                                <span class="rate-breakdown-text small">/ lesson</span>
+                                <span class="rate-breakdown-text small text-nowrap">/ lesson</span>
                             </div>
                             <div class="small rate-breakdown-text tabular-nums mb-3">
-                                ${{ card.total_price|floatformat:2 }} total &middot;
-                                {% if card.offer.validity_days %}Valid {{ card.offer.validity_days }} days{% else %}No expiration{% endif %}
+                                <span class="text-nowrap">${{ card.total_price|floatformat:2 }} total</span> &middot;
+                                {% if card.offer.validity_days %}<span class="text-nowrap">Valid {{ card.offer.validity_days }} days</span>{% else %}<span class="text-nowrap">No expiration</span>{% endif %}
                             </div>
                         </div>
                         <button type="button" class="btn btn-primary w-100 storefront-cta-btn storefront-checkout-btn" data-checkout-offer="{{ card.offer.id }}">
@@ -216,19 +216,19 @@
                                     <div class="card-body p-4 d-flex flex-column justify-content-between">
                                         <div>
                                             <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
-                                                <h6 class="fw-bold mb-0">{{ card.offer.title }}</h6>
+                                                <h6 class="fw-bold mb-0 package-card-title">{{ card.offer.title }}</h6>
                                                 {% if card.discount_badge %}
                                                 <span class="badge-offer-discount">{{ card.discount_badge }}</span>
                                                 {% endif %}
                                             </div>
-                                            <p class="small rate-breakdown-text mb-2">{{ card.offer.lesson_count }} lessons &middot; {{ card.offer.duration_minutes }} min</p>
+                                            <p class="small rate-breakdown-text mb-2">{{ card.offer.lesson_count }} lessons &middot; <span class="text-nowrap">{{ card.offer.duration_minutes }} min</span></p>
                                             <div class="d-flex align-items-baseline gap-1 mb-1">
                                                 <span class="fs-4 fw-bold text-primary-brand tabular-nums">{% if not card.is_exact_division %}~{% endif %}${{ card.unit_price|floatformat:2 }}</span>
-                                                <span class="rate-breakdown-text small">/ lesson</span>
+                                                <span class="rate-breakdown-text small text-nowrap">/ lesson</span>
                                             </div>
                                             <div class="small rate-breakdown-text tabular-nums mb-3">
-                                                ${{ card.total_price|floatformat:2 }} total &middot;
-                                                {% if card.offer.validity_days %}Valid {{ card.offer.validity_days }} days{% else %}No expiration{% endif %}
+                                                <span class="text-nowrap">${{ card.total_price|floatformat:2 }} total</span> &middot;
+                                                {% if card.offer.validity_days %}<span class="text-nowrap">Valid {{ card.offer.validity_days }} days</span>{% else %}<span class="text-nowrap">No expiration</span>{% endif %}
                                             </div>
                                         </div>
                                         <button type="button" class="btn btn-primary w-100 storefront-cta-btn storefront-checkout-btn" data-checkout-offer="{{ card.offer.id }}">
@@ -252,12 +252,18 @@
                     </ul>
 
                     <div class="tab-content" id="browseModalRatesTabContent">
-                        {% include "portfolio/partials/_rates_tab_pane.html" with pane_id="browseModalPane50" tab_id="browseModalTab50" is_active=True duration_minutes=50 single_description="Standard comprehensive session" single_price=teacher.lesson_price single_option="regular_50" offer_cards=offers_50 %}
-                        {% include "portfolio/partials/_rates_tab_pane.html" with pane_id="browseModalPane25" tab_id="browseModalTab25" is_active=False duration_minutes=25 single_description="Focused practice session" single_price=teacher.lesson_price_25 single_option="regular_25" offer_cards=offers_25 %}
+                        {% include "portfolio/partials/_rates_tab_pane.html" with pane_id="browseModalPane50" tab_id="browseModalTab50" is_active=True duration_minutes=50 single_description="Standard comprehensive session" single_price=teacher.lesson_price single_option="regular_50" offer_cards=offers_50 hide_single_lesson=True %}
+                        {% include "portfolio/partials/_rates_tab_pane.html" with pane_id="browseModalPane25" tab_id="browseModalTab25" is_active=False duration_minutes=25 single_description="Focused practice session" single_price=teacher.lesson_price_25 single_option="regular_25" offer_cards=offers_25 hide_single_lesson=True %}
                     </div>
                 {% else %}
                     <p class="text-muted small mb-0">Package checkout is currently unavailable. Please contact your teacher or check back later.</p>
                 {% endif %}
+            </div>
+            <div class="modal-footer justify-content-between flex-wrap gap-2">
+                <a href="{% url 'booking:student_booking' %}" class="small text-muted text-decoration-none browse-single-lesson-link">
+                    Looking for a single lesson? <span class="text-primary-brand fw-semibold">Book 1 lesson &rarr;</span>
+                </a>
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Close</button>
             </div>
         </div>
     </div>

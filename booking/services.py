@@ -321,6 +321,17 @@ def get_eligible_lesson_options(teacher, student):
     return options
 
 
+def build_duration_package_badge(duration_packages: list[dict]) -> str:
+    """Summarize active packages for one duration into a single lesson-option badge."""
+    if not duration_packages:
+        return ""
+    if len(duration_packages) == 1:
+        return duration_packages[0]["badge_label"]
+    total_credits = sum(pkg["available_credits"] for pkg in duration_packages)
+    credits_word = "credit" if total_credits == 1 else "credits"
+    return f"{total_credits} {credits_word} left · {len(duration_packages)} packs"
+
+
 def get_student_booking_payment_sources(
     teacher,
     student,
@@ -427,8 +438,13 @@ def get_student_booking_payment_sources(
         else Decimal("0.00")
     )
     payments_enabled = bool(tenant is not None and tenant.payments_enabled)
+    badges_by_duration = {
+        dur: build_duration_package_badge(pkgs)
+        for dur, pkgs in packages_by_duration.items()
+    }
     return {
         "packages_by_duration": packages_by_duration,
+        "badges_by_duration": badges_by_duration,
         "payments_enabled": payments_enabled,
         "wallet_available_balance": f"{snapshot.available_balance:.2f}",
         "price_trial": f"{price_trial:.2f}",

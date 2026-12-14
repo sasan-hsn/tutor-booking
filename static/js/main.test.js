@@ -2241,4 +2241,95 @@ describe('PR-R2-06 Weekly Overrides Mini Month Calendar & Chronological List', (
     });
 });
 
+describe('Table Scroll Cues (initTableScrollCues)', () => {
+    test('toggles has-scroll-left/right on scroll, resize, shown.bs.tab, and tutor:tables-updated', () => {
+        const { initTableScrollCues } = require('./main.js');
+        assert.strictEqual(typeof initTableScrollCues, 'function');
+
+        const doc = new MockDocument();
+        const winListeners = {};
+        const win = {
+            addEventListener: (type, fn) => {
+                if (!winListeners[type]) winListeners[type] = [];
+                winListeners[type].push(fn);
+            },
+            dispatchEvent: (event) => {
+                (winListeners[event.type] || []).forEach((fn) => fn(event));
+            },
+        };
+
+        // Table inside hidden tab reports 0 width at initial load
+        const hiddenWrap = doc.createElement('div');
+        hiddenWrap.classList.add('table-responsive');
+        hiddenWrap.clientWidth = 0;
+        hiddenWrap.scrollWidth = 0;
+        hiddenWrap.scrollLeft = 0;
+        const hiddenTable = doc.createElement('table');
+        hiddenTable.classList.add('student-roster-table');
+        hiddenWrap.appendChild(hiddenTable);
+        doc.appendChild(hiddenWrap);
+
+        // Visible non-overflowing table
+        const fitWrap = doc.createElement('div');
+        fitWrap.classList.add('table-responsive');
+        fitWrap.clientWidth = 800;
+        fitWrap.scrollWidth = 800;
+        fitWrap.scrollLeft = 0;
+        const fitTable = doc.createElement('table');
+        fitTable.classList.add('student-roster-table');
+        fitWrap.appendChild(fitTable);
+        doc.appendChild(fitWrap);
+
+        initTableScrollCues(doc, win);
+
+        assert.strictEqual(hiddenWrap.classList.contains('has-scroll-left'), false);
+        assert.strictEqual(hiddenWrap.classList.contains('has-scroll-right'), false);
+        assert.strictEqual(fitWrap.classList.contains('has-scroll-left'), false);
+        assert.strictEqual(fitWrap.classList.contains('has-scroll-right'), false);
+
+        // Switching to the hidden tab reveals overflow
+        hiddenWrap.clientWidth = 360;
+        hiddenWrap.scrollWidth = 720;
+        hiddenWrap.scrollLeft = 0;
+        doc.dispatchEvent({ type: 'shown.bs.tab' });
+
+        assert.strictEqual(hiddenWrap.classList.contains('has-scroll-left'), false);
+        assert.strictEqual(hiddenWrap.classList.contains('has-scroll-right'), true);
+
+        // Scrolling mid-way enables both left and right cues
+        hiddenWrap.scrollLeft = 120;
+        hiddenWrap.dispatchEvent({ type: 'scroll' });
+        assert.strictEqual(hiddenWrap.classList.contains('has-scroll-left'), true);
+        assert.strictEqual(hiddenWrap.classList.contains('has-scroll-right'), true);
+
+        // Scrolling to far right hides right cue
+        hiddenWrap.scrollLeft = 360;
+        hiddenWrap.dispatchEvent({ type: 'scroll' });
+        assert.strictEqual(hiddenWrap.classList.contains('has-scroll-left'), true);
+        assert.strictEqual(hiddenWrap.classList.contains('has-scroll-right'), false);
+
+        // Viewport resize where table fits clears both cues
+        hiddenWrap.clientWidth = 720;
+        hiddenWrap.scrollLeft = 0;
+        win.dispatchEvent({ type: 'resize' });
+        assert.strictEqual(hiddenWrap.classList.contains('has-scroll-left'), false);
+        assert.strictEqual(hiddenWrap.classList.contains('has-scroll-right'), false);
+
+        // AJAX-injected table gets bound on tutor:tables-updated
+        const ajaxWrap = doc.createElement('div');
+        ajaxWrap.classList.add('table-responsive');
+        ajaxWrap.clientWidth = 340;
+        ajaxWrap.scrollWidth = 680;
+        ajaxWrap.scrollLeft = 0;
+        const ajaxTable = doc.createElement('table');
+        ajaxTable.classList.add('student-roster-table');
+        ajaxWrap.appendChild(ajaxTable);
+        doc.appendChild(ajaxWrap);
+
+        doc.dispatchEvent({ type: 'tutor:tables-updated' });
+        assert.strictEqual(ajaxWrap.classList.contains('has-scroll-right'), true);
+        assert.strictEqual(ajaxWrap.classList.contains('has-scroll-left'), false);
+    });
+});
+
 

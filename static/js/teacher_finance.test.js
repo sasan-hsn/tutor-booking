@@ -1226,4 +1226,89 @@ describe('Teacher Finance JS Controller', () => {
         assert.strictEqual(elements.declineClaimErrorAlert.textContent, 'Only pending top-up claims can be declined.');
         assert.strictEqual(elements.declineClaimErrorAlert.classList.contains('d-none'), false);
     });
+
+    test('restores active finance tab from URL query/hash and updates URL via replaceState without breaking claim_id precedence', () => {
+        const shownTabs = [];
+        const replacedUrls = [];
+
+        const financeWorkspaceTabs = new MockEl('UL', 'financeWorkspaceTabs');
+        const needsTab = new MockEl('BUTTON', 'financeNeedsActionTab');
+        needsTab.dataset = { tabKey: 'needs-action' };
+        const historyTab = new MockEl('BUTTON', 'financeHistoryTab');
+        historyTab.dataset = { tabKey: 'history' };
+        const settingsTab = new MockEl('BUTTON', 'financeSettingsTab');
+        settingsTab.dataset = { tabKey: 'settings' };
+
+        elements.financeWorkspaceTabs = financeWorkspaceTabs;
+        elements.financeNeedsActionTab = needsTab;
+        elements.financeHistoryTab = historyTab;
+        elements.financeSettingsTab = settingsTab;
+
+        global.window.bootstrap.Tab = {
+            getOrCreateInstance: (el) => ({
+                show: () => {
+                    shownTabs.push(el.id);
+                },
+            }),
+        };
+        global.window.location = {
+            pathname: '/payments/teacher/finance/',
+            search: '?tab=history',
+            hash: '',
+        };
+        global.window.history = {
+            replaceState: (_state, _title, url) => {
+                replacedUrls.push(url);
+            },
+        };
+
+        initTeacherFinance(mockDoc, global.window);
+        assert.deepStrictEqual(shownTabs, ['financeHistoryTab']);
+
+        // Switching to Settings updates ?tab=settings via replaceState
+        financeWorkspaceTabs.dispatchEvent({
+            type: 'shown.bs.tab',
+            target: settingsTab,
+        });
+        assert.strictEqual(replacedUrls[replacedUrls.length - 1], '/payments/teacher/finance/?tab=settings');
+
+        // Switching back to Needs Action removes ?tab
+        financeWorkspaceTabs.dispatchEvent({
+            type: 'shown.bs.tab',
+            target: needsTab,
+        });
+        assert.strictEqual(replacedUrls[replacedUrls.length - 1], '/payments/teacher/finance/');
+
+        // Hash fallback (#settings) activates financeSettingsTab
+        shownTabs.length = 0;
+        global.window.location = {
+            pathname: '/payments/teacher/finance/',
+            search: '',
+            hash: '#settings',
+        };
+        initTeacherFinance(mockDoc, global.window);
+        assert.deepStrictEqual(shownTabs, ['financeSettingsTab']);
+
+        // ?claim_id= still takes precedence over ?tab=history
+        shownTabs.length = 0;
+        const claimBtn = new MockEl('BUTTON');
+        claimBtn.dataset = {
+            orderId: '77',
+            studentId: '11',
+            amount: '30.00',
+            reference: 'ref77',
+            notes: 'claim 77',
+        };
+        elements.financeClaimsContainer.querySelector = (sel) => (
+            sel === '.btn-credit-deposit[data-order-id="77"]' ? claimBtn : null
+        );
+        global.window.location = {
+            pathname: '/payments/teacher/finance/',
+            search: '?tab=history&claim_id=77',
+            hash: '',
+        };
+        initTeacherFinance(mockDoc, global.window);
+        assert.strictEqual(shownTabs[shownTabs.length - 1], 'financeNeedsActionTab');
+        assert.strictEqual(modalShown, true);
+    });
 });

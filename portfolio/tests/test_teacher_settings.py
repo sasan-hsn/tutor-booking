@@ -675,3 +675,16 @@ class TeacherBookingSettingsViewMeetingLinkTests(RoleTestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Enter a valid URL")
+
+    def test_teacher_settings_header_renders_view_public_page_link_across_tabs(self):
+        landing_url = reverse("portfolio:landing_page")
+        for url_name in (
+            "portfolio:teacher_settings_account",
+            "portfolio:teacher_settings_portfolio",
+            "portfolio:teacher_settings_booking",
+        ):
+            with self.subTest(url_name=url_name):
+                response = self.teacher_client.get(reverse(url_name))
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, "View Public Page ↗")
+                self.assertContains(response, f'href="{landing_url}"')

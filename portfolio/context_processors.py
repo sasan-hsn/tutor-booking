@@ -3,8 +3,18 @@ import re
 from portfolio.models import TeacherProfile
 
 
+def _resolve_brand_title(teacher) -> str:
+    """Compute the public/dashboard brand title from the resolved teacher without extra queries."""
+    if teacher is None:
+        return "Tutor Booking"
+    name = (teacher.display_name or "").strip()
+    if not name and getattr(teacher, "user_id", None):
+        name = (teacher.user.first_name or "").strip()
+    return f"English with {name}" if name else "Tutor Booking"
+
+
 def global_teacher_context(request):
-    """Make the primary teacher and derived contact links accessible across all templates."""
+    """Make the primary teacher, brand title, and derived contact links accessible across all templates."""
     teacher = TeacherProfile.objects.select_related("user").first()
     whatsapp_link = ""
     if teacher and teacher.whatsapp_number:
@@ -13,5 +23,6 @@ def global_teacher_context(request):
             whatsapp_link = f"https://wa.me/{digits}"
     return {
         "default_teacher": teacher,
+        "brand_title": _resolve_brand_title(teacher),
         "whatsapp_link": whatsapp_link,
     }

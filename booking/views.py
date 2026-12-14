@@ -280,10 +280,10 @@ def student_booking(request):
         teacher, request.user, student_tz
     )
     pkgs_by_dur = booking_sources["packages_by_duration"]
+    badges_by_dur = booking_sources["badges_by_duration"]
     for opt in lesson_options:
         if opt["key"] in ("regular_25", "regular_50"):
-            dur_pkgs = pkgs_by_dur.get(str(opt["duration_minutes"]), [])
-            opt["package_badge"] = dur_pkgs[0]["badge_label"] if dur_pkgs else ""
+            opt["package_badge"] = badges_by_dur.get(str(opt["duration_minutes"]), "")
         else:
             opt["package_badge"] = ""
 

@@ -4143,6 +4143,131 @@ function initSettingsToasts(documentRef = typeof document !== 'undefined' ? docu
     return created;
 }
 
+function initTabUrlPersistence(options) {
+    const {
+        tabsContainer,
+        tabMap,
+        defaultKey,
+        windowRef,
+        skipRestore = false,
+        onActivateTab,
+    } = options || {};
+    const resolvedWin = windowRef || (typeof window !== 'undefined' ? window : null);
+    const locationRef = resolvedWin && resolvedWin.location ? resolvedWin.location : null;
+
+    function activate(tabEl) {
+        if (!tabEl) return;
+        if (typeof onActivateTab === 'function') {
+            onActivateTab(tabEl);
+            return;
+        }
+        if (
+            resolvedWin
+            && resolvedWin.bootstrap
+            && resolvedWin.bootstrap.Tab
+            && typeof resolvedWin.bootstrap.Tab.getOrCreateInstance === 'function'
+        ) {
+            const instance = resolvedWin.bootstrap.Tab.getOrCreateInstance(tabEl);
+            if (instance && typeof instance.show === 'function') {
+                instance.show();
+            }
+        }
+    }
+
+    if (!skipRestore && locationRef && tabMap) {
+        const params = new URLSearchParams(locationRef.search || '');
+        const rawTab = (params.get('tab') || '').trim().toLowerCase();
+        const rawHash = (locationRef.hash || '').replace(/^#/, '').trim().toLowerCase();
+        const requestedKey = rawTab || rawHash;
+        if (requestedKey && tabMap[requestedKey]) {
+            activate(tabMap[requestedKey]);
+        }
+    }
+
+    if (tabsContainer && typeof tabsContainer.addEventListener === 'function') {
+        tabsContainer.addEventListener('shown.bs.tab', (e) => {
+            const targetTab = e && e.target ? e.target : null;
+            if (
+                !targetTab
+                || !resolvedWin
+                || !resolvedWin.history
+                || typeof resolvedWin.history.replaceState !== 'function'
+                || !locationRef
+            ) {
+                return;
+            }
+            const tabKey = (targetTab.dataset && targetTab.dataset.tabKey) || '';
+            if (!tabKey) return;
+            const params = new URLSearchParams(locationRef.search || '');
+            if (tabKey === defaultKey) {
+                params.delete('tab');
+            } else {
+                params.set('tab', tabKey);
+            }
+            const queryString = params.toString();
+            const nextUrl = `${locationRef.pathname || ''}${queryString ? `?${queryString}` : ''}`;
+            resolvedWin.history.replaceState(null, '', nextUrl);
+        });
+    }
+}
+
+function updateTableScrollCueState(container) {
+    if (!container || !container.classList) return;
+    const clientWidth = Number(container.clientWidth || 0);
+    const scrollWidth = Number(container.scrollWidth || 0);
+    const scrollLeft = Number(container.scrollLeft || 0);
+
+    if (clientWidth <= 0 || scrollWidth <= clientWidth + 1) {
+        container.classList.remove('has-scroll-left', 'has-scroll-right');
+        return;
+    }
+
+    container.classList.toggle('has-scroll-left', scrollLeft > 1);
+    container.classList.toggle('has-scroll-right', scrollLeft + clientWidth < scrollWidth - 1);
+}
+
+function initTableScrollCues(
+    documentRef = typeof document !== 'undefined' ? document : null,
+    windowRef = typeof window !== 'undefined' ? window : null
+) {
+    if (!documentRef || typeof documentRef.querySelectorAll !== 'function') return [];
+
+    function bindAndRefresh() {
+        const containers = Array.from(documentRef.querySelectorAll('.table-responsive'));
+        const tracked = [];
+        containers.forEach((container) => {
+            const hasRosterTable = typeof container.querySelector === 'function'
+                && Boolean(container.querySelector('.student-roster-table'));
+            const hasExplicitScrollCueClass = container.classList
+                && container.classList.contains('teacher-table-scroll');
+            if (!hasRosterTable && !hasExplicitScrollCueClass) return;
+
+            if (container.dataset && container.dataset.scrollCueBound !== 'true') {
+                container.dataset.scrollCueBound = 'true';
+                if (typeof container.addEventListener === 'function') {
+                    container.addEventListener('scroll', () => {
+                        updateTableScrollCueState(container);
+                    }, { passive: true });
+                }
+            }
+            updateTableScrollCueState(container);
+            tracked.push(container);
+        });
+        return tracked;
+    }
+
+    const tracked = bindAndRefresh();
+
+    if (typeof documentRef.addEventListener === 'function') {
+        documentRef.addEventListener('shown.bs.tab', bindAndRefresh);
+        documentRef.addEventListener('tutor:tables-updated', bindAndRefresh);
+    }
+    if (windowRef && typeof windowRef.addEventListener === 'function') {
+        windowRef.addEventListener('resize', bindAndRefresh);
+    }
+    return tracked;
+}
+
 function initAutoOpenModals(documentRef = typeof document !== 'undefined' ? document : null, windowRef = typeof window !== 'undefined' ? window : null) {
     if (!documentRef || !windowRef || !windowRef.bootstrap || !windowRef.bootstrap.Modal) return;
     const modals = documentRef.querySelectorAll('.modal[data-auto-open-modal="true"]');
@@ -4176,6 +4301,14 @@ if (typeof document !== 'undefined') {
         initWalletBadgePopover();
         initSettingsToasts();
         initAutoOpenModals();
+        initTableScrollCues();
+    });
+}
+
+if (typeof window !== 'undefined') {
+    window.TutorApp = Object.assign(window.TutorApp || {}, {
+        initTabUrlPersistence,
+        initTableScrollCues,
     });
 }
 
@@ -4214,5 +4347,7 @@ if (typeof module !== 'undefined' && module.exports) {
         initAutoOpenModals,
         initScheduleModal,
         initOverrideScheduleModal,
+        initTabUrlPersistence,
+        initTableScrollCues,
     };
 }
