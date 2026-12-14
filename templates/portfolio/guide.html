@@ -1,11 +1,10 @@
 {% extends 'landing_base.html' %}
 {% load static %}
 
-{% block meta_description %}Step-by-step visual guide to booking 1-on-1 English lessons, adding funds via USDT (BEP-20) or directly with your teacher, and using Lesson Packages.{% endblock %}
-
-{% block title %}
-Visual Booking &amp; Payment Guide{% if teacher %} — English with {{ teacher.display_name }}{% endif %}
-{% endblock %}
+{% block title %}{{ seo_title|default:default_seo_title }}{% endblock %}
+{% block meta_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
+{% block og_title %}{{ seo_title|default:default_seo_title }}{% endblock %}
+{% block og_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
 
 {% block page_content %}
 <section class="guide-hero border-bottom">

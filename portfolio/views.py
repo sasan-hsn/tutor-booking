@@ -26,6 +26,7 @@ from .forms import (
     TeacherPortfolioSettingsForm,
 )
 from .models import Certificate, TeacherProfile
+from .seo import DEFAULT_SEO_DESCRIPTION, DEFAULT_SEO_TITLE
 
 _YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _YOUTUBE_HOSTS = {
@@ -115,6 +116,16 @@ def landing_page(request):
             show_trial_cta = True
 
     intro_youtube_id = extract_youtube_id(teacher.intro_video_url) if teacher else None
+    seo_title = (
+        f"English with {teacher.display_name} — 1-on-1 Online English Tutor"
+        if teacher
+        else DEFAULT_SEO_TITLE
+    )
+    seo_description = (
+        teacher.headline.strip()
+        if teacher and teacher.headline and teacher.headline.strip()
+        else DEFAULT_SEO_DESCRIPTION
+    )
 
     context = {
         "teacher": teacher,
@@ -125,6 +136,8 @@ def landing_page(request):
         "reviews": reviews,
         "show_trial_cta": show_trial_cta,
         "trial_is_free": trial_is_free,
+        "seo_title": seo_title,
+        "seo_description": seo_description,
         **storefront_ctx,
     }
     return render(request, "portfolio/home.html", context)
@@ -156,6 +169,15 @@ def visual_guide(request):
         else getattr(settings, "MIN_TOPUP_AMOUNT", Decimal("20.00"))
     )
     currency = tenant.default_currency if tenant is not None else "USD"
+    guide_brand = (
+        f"English with {teacher.display_name}" if teacher else "English with Mary"
+    )
+    seo_title = f"Visual Booking & Payment Guide — {guide_brand}"
+    seo_description = (
+        "Step-by-step visual guide to booking 1-on-1 English lessons, "
+        "adding funds via USDT (BEP-20) or directly with your teacher, "
+        "and using Lesson Packages."
+    )
 
     context = {
         "teacher": teacher,
@@ -169,6 +191,8 @@ def visual_guide(request):
         "min_topup_amount": min_topup_amount,
         "topup_expiry_hours": getattr(settings, "ORDER_EXPIRY_HOURS", 24),
         "currency": currency,
+        "seo_title": seo_title,
+        "seo_description": seo_description,
     }
     return render(request, "portfolio/guide.html", context)
 
