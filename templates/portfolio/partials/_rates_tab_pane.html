@@ -2,12 +2,12 @@
     <div class="row g-4">
         {% if not hide_single_lesson %}
         <div class="col-md-4">
-            <div class="card h-100 border-0 shadow-sm">
+            <div class="card h-100 package-rate-card border-0 shadow-sm">
                 <div class="card-body p-4 d-flex flex-column justify-content-between">
                     <div>
-                        <div class="d-flex align-items-center justify-content-between mb-2">
+                        <div class="d-flex align-items-start justify-content-between gap-2 mb-2">
                             <h5 class="fw-bold mb-0 package-card-title">1 Lesson</h5>
-                            <span class="badge text-bg-light border text-nowrap">{{ duration_minutes }} min</span>
+                            <span class="badge text-bg-light border text-nowrap flex-shrink-0">{{ duration_minutes }} min</span>
                         </div>
                         <p class="small rate-breakdown-text mb-3">{{ single_description }} &middot; <span class="text-nowrap">{{ duration_minutes }} min</span></p>
                         <div class="d-flex align-items-baseline gap-1 mb-1">
@@ -42,18 +42,16 @@
 
         {% for card in offer_cards %}
         <div class="{% if hide_single_lesson and offer_cards|length <= 2 %}col-md-6{% else %}col-md-4{% endif %}">
-            <div class="card h-100 {% if card.is_featured %}card-offer-featured shadow{% else %}border-0 shadow-sm{% endif %}">
+            <div class="card h-100 package-rate-card {% if card.is_featured %}card-offer-featured{% else %}border-0 shadow-sm{% endif %}">
+                {% if card.is_featured %}
+                <span class="badge-offer-featured">Best Value</span>
+                {% endif %}
                 <div class="card-body p-4 d-flex flex-column justify-content-between">
                     <div>
-                        {% if card.is_featured %}
-                        <div class="mb-2">
-                            <span class="badge-offer-featured">Best Value</span>
-                        </div>
-                        {% endif %}
-                        <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                        <div class="d-flex align-items-start justify-content-between gap-2 mb-2">
                             <h5 class="fw-bold mb-0 package-card-title">{{ card.offer.title }}</h5>
                             {% if card.discount_badge %}
-                            <span class="badge-offer-discount">{{ card.discount_badge }}</span>
+                            <span class="badge-offer-discount flex-shrink-0">{{ card.discount_badge }}</span>
                             {% endif %}
                         </div>
                         <p class="small rate-breakdown-text mb-3">
