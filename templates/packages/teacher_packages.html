@@ -17,6 +17,7 @@
     <li class="nav-item" role="presentation">
         <button class="nav-link {% if active_tab != 'students' %}active{% endif %}"
             id="teacherOffersTab"
+            data-tab-key="offers"
             data-bs-toggle="tab"
             data-bs-target="#teacherOffersPane"
             type="button"
@@ -29,6 +30,7 @@
     <li class="nav-item" role="presentation">
         <button class="nav-link {% if active_tab == 'students' %}active{% endif %}"
             id="teacherStudentPackagesTab"
+            data-tab-key="students"
             data-bs-toggle="tab"
             data-bs-target="#teacherStudentPackagesPane"
             type="button"
@@ -114,7 +116,7 @@
         <section aria-label="Custom Offers">
             <h2 class="section-heading mb-3">Custom &amp; Private Offers</h2>
             {% if custom_items %}
-            <div class="table-responsive">
+            <div class="table-responsive teacher-table-scroll">
                 <table class="student-roster-table" id="customOffersTable">
                     <thead>
                         <tr>
@@ -220,7 +222,7 @@
         </form>
 
         {% if student_package_rows %}
-        <div class="table-responsive">
+        <div class="table-responsive teacher-table-scroll">
             <table class="student-roster-table" id="teacherStudentPackagesTable">
                 <thead>
                     <tr>

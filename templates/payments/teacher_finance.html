@@ -21,46 +21,49 @@
 
 <ul class="nav sage-pill-tabs finance-pill-tabs mb-4" id="financeWorkspaceTabs" role="tablist">
     <li class="nav-item" role="presentation">
-        <button class="nav-link active"
+        <button class="nav-link {% if active_tab != 'history' and active_tab != 'settings' %}active{% endif %}"
             id="financeNeedsActionTab"
+            data-tab-key="needs-action"
             data-bs-toggle="tab"
             data-bs-target="#financeNeedsActionPane"
             type="button"
             role="tab"
             aria-controls="financeNeedsActionPane"
-            aria-selected="true">
+            aria-selected="{% if active_tab != 'history' and active_tab != 'settings' %}true{% else %}false{% endif %}">
             Needs Action
             <span class="badge rounded-pill {% if needs_action_count == 0 %}d-none{% endif %}" id="financeNeedsActionBadge">{{ needs_action_count }}</span>
         </button>
     </li>
     <li class="nav-item" role="presentation">
-        <button class="nav-link"
+        <button class="nav-link {% if active_tab == 'history' %}active{% endif %}"
             id="financeHistoryTab"
+            data-tab-key="history"
             data-bs-toggle="tab"
             data-bs-target="#financeHistoryPane"
             type="button"
             role="tab"
             aria-controls="financeHistoryPane"
-            aria-selected="false">
+            aria-selected="{% if active_tab == 'history' %}true{% else %}false{% endif %}">
             History &amp; Activity
         </button>
     </li>
     <li class="nav-item" role="presentation">
-        <button class="nav-link"
+        <button class="nav-link {% if active_tab == 'settings' %}active{% endif %}"
             id="financeSettingsTab"
+            data-tab-key="settings"
             data-bs-toggle="tab"
             data-bs-target="#financeSettingsPane"
             type="button"
             role="tab"
             aria-controls="financeSettingsPane"
-            aria-selected="false">
+            aria-selected="{% if active_tab == 'settings' %}true{% else %}false{% endif %}">
             Payment Settings
         </button>
     </li>
 </ul>
 
 <div class="tab-content" id="financeWorkspaceTabContent">
-    <div class="tab-pane fade show active" id="financeNeedsActionPane" role="tabpanel" aria-labelledby="financeNeedsActionTab" tabindex="0">
+    <div class="tab-pane fade {% if active_tab != 'history' and active_tab != 'settings' %}show active{% endif %}" id="financeNeedsActionPane" role="tabpanel" aria-labelledby="financeNeedsActionTab" tabindex="0">
         <section aria-label="Deposits Needing Review">
             <div id="financeCryptoReviewContainer">
                 {% include "payments/partials/_finance_crypto_review_queue.html" %}
@@ -91,7 +94,7 @@
         </div>
     </div>
 
-    <div class="tab-pane fade" id="financeHistoryPane" role="tabpanel" aria-labelledby="financeHistoryTab" tabindex="0">
+    <div class="tab-pane fade {% if active_tab == 'history' %}show active{% endif %}" id="financeHistoryPane" role="tabpanel" aria-labelledby="financeHistoryTab" tabindex="0">
         <section class="mb-4" aria-label="Activity History">
             <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
                 <h2 class="section-heading mb-0">Activity History</h2>
@@ -113,7 +116,7 @@
         </section>
     </div>
 
-    <div class="tab-pane fade" id="financeSettingsPane" role="tabpanel" aria-labelledby="financeSettingsTab" tabindex="0">
+    <div class="tab-pane fade {% if active_tab == 'settings' %}show active{% endif %}" id="financeSettingsPane" role="tabpanel" aria-labelledby="financeSettingsTab" tabindex="0">
         <section class="finance-settings-section mb-4" aria-label="Deposit Wallet Address">
             <div class="mb-3">
                 <h2 class="section-heading mb-1">Deposit Wallet Address</h2>

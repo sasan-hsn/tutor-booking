@@ -6,16 +6,11 @@
 <div class="d-flex flex-column min-vh-100">
 
     <!-- Sticky Navbar -->
-    {% with nav_teacher=teacher|default:default_teacher %}
     <nav class="navbar navbar-expand-lg navbar-custom sticky-top py-3">
         <div class="container max-w-5xl px-4 d-flex align-items-center justify-content-between">
             <!-- Zone 1: Brand -->
             <a class="navbar-brand m-0" href="{% url 'portfolio:landing_page' %}">
-                {% if nav_teacher %}
-                    English with {{ nav_teacher.display_name }}
-                {% else %}
-                    Tutor Booking
-                {% endif %}
+                {{ brand_title }}
             </a>
 
             <!-- Zone 2: Center Section Anchors (Desktop >= 992px) -->
@@ -101,11 +96,7 @@
     <div class="offcanvas offcanvas-end d-lg-none" tabindex="-1" id="landingNavOffcanvas" aria-labelledby="landingNavOffcanvasLabel">
         <div class="offcanvas-header border-bottom">
             <h5 class="offcanvas-title font-serif fw-semibold" id="landingNavOffcanvasLabel">
-                {% if nav_teacher %}
-                    English with {{ nav_teacher.display_name }}
-                {% else %}
-                    Tutor Booking
-                {% endif %}
+                {{ brand_title }}
             </h5>
             <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
         </div>
@@ -173,7 +164,6 @@
             </div>
         </div>
     </div>
-    {% endwith %}
 
     <!-- Main Content -->
     <main class="flex-grow-1">
@@ -188,11 +178,7 @@
             <div class="d-flex flex-column flex-md-row align-items-center justify-content-between gap-4 mb-4">
                 <div class="text-center text-md-start">
                     <span class="font-serif fw-semibold d-block">
-                        {% if footer_teacher %}
-                            English with {{ footer_teacher.display_name }}
-                        {% else %}
-                            Tutor Booking
-                        {% endif %}
+                        {{ brand_title }}
                     </span>
                 </div>
 
@@ -233,11 +219,7 @@
             <!-- Copyright -->
             <div class="text-center pt-4 border-top" style="border-color: var(--border-color) !important;">
                 <span class="text-xs text-muted" style="font-size: 0.75rem;">
-                    © {% now "Y" %} {% if footer_teacher %}
-                        English with {{ footer_teacher.display_name }}
-                    {% else %}
-                        Tutor Booking
-                    {% endif %} · All rights reserved
+                    © {% now "Y" %} {{ brand_title }} · All rights reserved
                 </span>
             </div>
         </div>

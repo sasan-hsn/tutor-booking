@@ -5,8 +5,10 @@ from zoneinfo import ZoneInfo
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.models import Tenant
 from accounts.tests.base import RoleTestCase
 from booking.models import Booking, RegularAvailability
+from packages.models import PackageOffer, StudentPackage
 
 
 class StudentBookingFlowTests(RoleTestCase):
@@ -256,3 +258,115 @@ class StudentBookingFlowTests(RoleTestCase):
         self.assertIn('id="mobileEmptyWeekState"', html)
         self.assertIn('id="mobileCheckNextWeekBtn"', html)
         self.assertIn("Check Next Week", html)
+
+    def test_multipack_credit_aggregation_badge_on_student_booking(self):
+        tenant = Tenant.objects.get(teacher_profile=self.teacher)
+        tenant.payments_enabled = True
+        tenant.save(update_fields=["payments_enabled"])
+        now = timezone.now()
+
+        offer_50 = PackageOffer.objects.filter(
+            tenant=tenant, duration_minutes=50
+        ).first() or PackageOffer.objects.create(
+            tenant=tenant,
+            teacher=self.teacher,
+            title="5x 50m Pack",
+            duration_minutes=50,
+            lesson_count=5,
+            pricing_mode=PackageOffer.PricingMode.PERCENT_DISCOUNT,
+            discount_percent=Decimal("10.00"),
+            validity_days=60,
+        )
+        offer_25 = PackageOffer.objects.filter(
+            tenant=tenant, duration_minutes=25
+        ).first() or PackageOffer.objects.create(
+            tenant=tenant,
+            teacher=self.teacher,
+            title="5x 25m Pack",
+            duration_minutes=25,
+            lesson_count=5,
+            pricing_mode=PackageOffer.PricingMode.PERCENT_DISCOUNT,
+            discount_percent=Decimal("10.00"),
+            validity_days=None,
+        )
+
+        # Pack 1: 5 total, 2 used, 1 reserved (held by pending booking) -> 2 available credits
+        StudentPackage.objects.create(
+            tenant=tenant,
+            student=self.student_user,
+            teacher=self.teacher,
+            source_offer=offer_50,
+            title="5x 50m Pack",
+            duration_minutes=50,
+            total_credits=5,
+            used_credits=2,
+            reserved_credits=1,
+            total_paid=Decimal("180.00"),
+            regular_unit_price_snapshot=Decimal("40.00"),
+            status=StudentPackage.Status.ACTIVE,
+            expires_at=now + timedelta(days=20),
+        )
+        # Pack 2: 10 total, 1 used, 0 reserved -> 9 available credits (2 + 9 = 11 total)
+        StudentPackage.objects.create(
+            tenant=tenant,
+            student=self.student_user,
+            teacher=self.teacher,
+            source_offer=offer_50,
+            title="10x 50m Pack",
+            duration_minutes=50,
+            total_credits=10,
+            used_credits=1,
+            reserved_credits=0,
+            total_paid=Decimal("340.00"),
+            regular_unit_price_snapshot=Decimal("40.00"),
+            status=StudentPackage.Status.ACTIVE,
+            expires_at=now + timedelta(days=40),
+        )
+        # Expired 50m pack should be excluded
+        StudentPackage.objects.create(
+            tenant=tenant,
+            student=self.student_user,
+            teacher=self.teacher,
+            source_offer=offer_50,
+            title="Expired 50m Pack",
+            duration_minutes=50,
+            total_credits=3,
+            used_credits=0,
+            reserved_credits=0,
+            total_paid=Decimal("100.00"),
+            regular_unit_price_snapshot=Decimal("40.00"),
+            status=StudentPackage.Status.ACTIVE,
+            expires_at=now - timedelta(days=1),
+        )
+        # Single 25m pack with 1 available credit should keep single-pack badge
+        StudentPackage.objects.create(
+            tenant=tenant,
+            student=self.student_user,
+            teacher=self.teacher,
+            source_offer=offer_25,
+            title="Single-Remaining 25m Pack",
+            duration_minutes=25,
+            total_credits=5,
+            used_credits=4,
+            reserved_credits=0,
+            total_paid=Decimal("90.00"),
+            regular_unit_price_snapshot=Decimal("22.00"),
+            status=StudentPackage.Status.ACTIVE,
+            expires_at=None,
+        )
+
+        response = self.student_client.get(reverse("booking:student_booking"))
+        self.assertEqual(response.status_code, 200)
+
+        options_by_key = {opt["key"]: opt for opt in response.context["lesson_options"]}
+        self.assertEqual(
+            options_by_key["regular_50"]["package_badge"],
+            "11 credits left · 2 packs",
+        )
+        self.assertEqual(
+            options_by_key["regular_25"]["package_badge"],
+            "1 credit left · No expiration",
+        )
+        html = response.content.decode()
+        self.assertIn("11 credits left · 2 packs", html)
+        self.assertIn("1 credit left · No expiration", html)

@@ -3228,6 +3228,27 @@ select.form-select::-ms-expand {
     border-bottom: none;
 }
 
+.table-responsive.has-scroll-left,
+.table-responsive.has-scroll-right {
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+}
+
+.table-responsive.has-scroll-right:not(.has-scroll-left) {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), rgba(0, 0, 0, 0.25) 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), rgba(0, 0, 0, 0.25) 100%);
+}
+
+.table-responsive.has-scroll-left:not(.has-scroll-right) {
+    -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.25) 0, #000 28px);
+    mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.25) 0, #000 28px);
+}
+
+.table-responsive.has-scroll-left.has-scroll-right {
+    -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.25) 0, #000 24px, #000 calc(100% - 28px), rgba(0, 0, 0, 0.25) 100%);
+    mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.25) 0, #000 24px, #000 calc(100% - 28px), rgba(0, 0, 0, 0.25) 100%);
+}
+
 .student-cell {
     display: flex;
     align-items: center;
@@ -6363,9 +6384,14 @@ details.finance-history-disclosure > summary {
     white-space: nowrap;
 }
 
+.package-card-title {
+    text-wrap: balance;
+}
+
 .rate-breakdown-text,
 .rate-reassurance-note {
     color: var(--slate-chip-text);
+    text-wrap: pretty;
 }
 
 .badge-offer-discount {
@@ -6881,7 +6907,10 @@ details.finance-history-disclosure > summary {
 .btn-open-cancel-package[aria-disabled="true"] {
     cursor: not-allowed;
     pointer-events: auto;
-    opacity: 0.55;
+    opacity: 1;
+    background-color: var(--bg-subtle);
+    border-color: var(--border-default);
+    color: var(--text-muted);
 }
 
 /* --------------------------------------------------------------------------

@@ -585,6 +585,15 @@ def teacher_finance_dashboard(request):
     context["manual_crypto_credit_form"] = ManualCryptoCreditForm()
     context["reject_crypto_form"] = RejectCryptoDepositForm()
     context["decline_claim_form"] = DeclineTopUpClaimForm()
+    raw_tab = (request.GET.get("tab") or "").strip().lower()
+    raw_claim_id = (request.GET.get("claim_id") or "").strip()
+    if raw_claim_id.isdigit():
+        active_tab = "needs-action"
+    elif raw_tab in ("history", "settings"):
+        active_tab = raw_tab
+    else:
+        active_tab = "needs-action"
+    context["active_tab"] = active_tab
     return render(request, "payments/teacher_finance.html", context)
 
 

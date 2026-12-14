@@ -307,4 +307,78 @@ describe('Teacher Packages JS Controller', () => {
         statusSelect.dispatchEvent({ type: 'change', target: statusSelect });
         assert.strictEqual(submitCount, 2);
     });
+
+    test('restores active Teacher Packages tab from URL query/hash and updates URL via replaceState', () => {
+        const doc = createMockDocument();
+        const shownTabs = [];
+        const replacedUrls = [];
+
+        const tabsList = createMockElement('ul', { id: 'teacherPackagesTabs' });
+        const offersTab = createMockElement('button', {
+            id: 'teacherOffersTab',
+            dataset: { tabKey: 'offers' },
+        });
+        const studentsTab = createMockElement('button', {
+            id: 'teacherStudentPackagesTab',
+            dataset: { tabKey: 'students' },
+        });
+        tabsList.appendChild(offersTab);
+        tabsList.appendChild(studentsTab);
+        doc.body.appendChild(tabsList);
+
+        const win = {
+            location: {
+                pathname: '/packages/teacher/',
+                search: '?tab=students',
+                hash: '',
+            },
+            history: {
+                replaceState: (_state, _title, url) => {
+                    replacedUrls.push(url);
+                },
+            },
+            bootstrap: {
+                Tab: {
+                    getOrCreateInstance: (el) => ({
+                        show: () => {
+                            shownTabs.push(el.id);
+                        },
+                    }),
+                },
+            },
+        };
+
+        TeacherPackages.initTeacherPackages(doc, win);
+        assert.deepStrictEqual(shownTabs, ['teacherStudentPackagesTab']);
+
+        tabsList.dispatchEvent({ type: 'shown.bs.tab', target: offersTab });
+        assert.strictEqual(replacedUrls[replacedUrls.length - 1], '/packages/teacher/');
+
+        tabsList.dispatchEvent({ type: 'shown.bs.tab', target: studentsTab });
+        assert.strictEqual(replacedUrls[replacedUrls.length - 1], '/packages/teacher/?tab=students');
+
+        // Hash #students also restores students tab on fresh mount
+        const doc2 = createMockDocument();
+        const tabsList2 = createMockElement('ul', { id: 'teacherPackagesTabs' });
+        const offersTab2 = createMockElement('button', {
+            id: 'teacherOffersTab',
+            dataset: { tabKey: 'offers' },
+        });
+        const studentsTab2 = createMockElement('button', {
+            id: 'teacherStudentPackagesTab',
+            dataset: { tabKey: 'students' },
+        });
+        tabsList2.appendChild(offersTab2);
+        tabsList2.appendChild(studentsTab2);
+        doc2.body.appendChild(tabsList2);
+
+        shownTabs.length = 0;
+        win.location = {
+            pathname: '/packages/teacher/',
+            search: '',
+            hash: '#students',
+        };
+        TeacherPackages.initTeacherPackages(doc2, win);
+        assert.deepStrictEqual(shownTabs, ['teacherStudentPackagesTab']);
+    });
 });

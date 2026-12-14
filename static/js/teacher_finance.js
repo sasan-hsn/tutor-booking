@@ -297,7 +297,7 @@
         }
     }
 
-    function applyFinanceHtmlUpdates(elements, data) {
+    function applyFinanceHtmlUpdates(elements, data, documentRef) {
         if (!data) return;
         if (elements.financeOverviewContainer && typeof data.overview_html === 'string') {
             elements.financeOverviewContainer.innerHTML = data.overview_html;
@@ -332,6 +332,10 @@
             updateAddressCountdowns(elements.financeReceivingAddressContainer);
         }
         syncNeedsActionState(elements, data);
+        const docRef = documentRef || (typeof document !== 'undefined' ? document : null);
+        if (docRef && typeof docRef.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+            docRef.dispatchEvent(new CustomEvent('tutor:tables-updated'));
+        }
     }
 
     async function postFinanceRequest(url, documentRef, body) {
@@ -399,7 +403,7 @@
                     return;
                 }
 
-                applyFinanceHtmlUpdates(elements, result.data);
+                applyFinanceHtmlUpdates(elements, result.data, documentRef);
                 toggleModal(modal, 'hide');
                 if (typeof onSuccess === 'function') {
                     onSuccess(result.data);
@@ -530,7 +534,7 @@
         try {
             const result = await postFinanceRequest(actionUrl, documentRef);
             if (result.ok) {
-                applyFinanceHtmlUpdates(elements, result.data);
+                applyFinanceHtmlUpdates(elements, result.data, documentRef);
                 showFinanceToast(
                     result.data.message || defaultSuccessMessage,
                     elements.notificationToastContainer,
@@ -587,6 +591,48 @@
         toggleModal(elements.manualTopupModal, 'show');
     }
 
+    function resolveTabUrlPersistence(win) {
+        const windowRef = win || (typeof window !== 'undefined' ? window : null);
+        if (windowRef && windowRef.TutorApp && typeof windowRef.TutorApp.initTabUrlPersistence === 'function') {
+            return windowRef.TutorApp.initTabUrlPersistence;
+        }
+        if (typeof require === 'function') {
+            try {
+                const mainMod = require('./main.js');
+                if (mainMod && typeof mainMod.initTabUrlPersistence === 'function') {
+                    return mainMod.initTabUrlPersistence;
+                }
+            } catch (_) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    function initFinanceTabPersistence(elements, win) {
+        const windowRef = win || (typeof window !== 'undefined' ? window : null);
+        const persistFn = resolveTabUrlPersistence(windowRef);
+        if (typeof persistFn !== 'function') return;
+
+        const search = (windowRef && windowRef.location && windowRef.location.search) || '';
+        const rawClaimId = (new URLSearchParams(search).get('claim_id') || '').trim();
+        persistFn({
+            tabsContainer: elements.financeWorkspaceTabs,
+            defaultKey: 'needs-action',
+            windowRef: windowRef,
+            skipRestore: /^\d+$/.test(rawClaimId),
+            onActivateTab: activateTab,
+            tabMap: {
+                'needs-action': elements.financeNeedsActionTab,
+                financeneedsactionpane: elements.financeNeedsActionTab,
+                history: elements.financeHistoryTab,
+                financehistorypane: elements.financeHistoryTab,
+                settings: elements.financeSettingsTab,
+                financesettingspane: elements.financeSettingsTab,
+            },
+        });
+    }
+
     function initTeacherFinance(doc, win) {
         const documentRef = doc || (typeof document !== 'undefined' ? document : null);
         if (!documentRef) return;
@@ -622,7 +668,10 @@
             resolveDisputeErrorAlert: documentRef.getElementById('resolveDisputeErrorAlert'),
             resolveDisputeSubmitBtn: documentRef.getElementById('resolveDisputeSubmitBtn'),
             financeOverviewContainer: documentRef.getElementById('financeOverviewContainer'),
+            financeWorkspaceTabs: documentRef.getElementById('financeWorkspaceTabs'),
             financeNeedsActionTab: documentRef.getElementById('financeNeedsActionTab'),
+            financeHistoryTab: documentRef.getElementById('financeHistoryTab'),
+            financeSettingsTab: documentRef.getElementById('financeSettingsTab'),
             financeNeedsActionBadge: documentRef.getElementById('financeNeedsActionBadge'),
             financeNeedsActionEmptyState: documentRef.getElementById('financeNeedsActionEmptyState'),
             financeCryptoReviewContainer: documentRef.getElementById('financeCryptoReviewContainer'),
@@ -698,6 +747,7 @@
             });
         }
 
+        initFinanceTabPersistence(elements, win);
         prefillClaimByIdFromQuery(elements, win);
 
         if (elements.financeClaimsContainer) {

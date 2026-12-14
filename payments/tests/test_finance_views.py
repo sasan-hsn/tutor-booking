@@ -284,6 +284,66 @@ class TeacherFinanceOverviewAndClaimsTests(RoleTestCase):
         self.assertNotContains(response, "Other tenant credit")
         self.assertNotContains(response, "500.00")
 
+    def test_overview_formats_large_and_round_usd_amounts_with_intcomma(self):
+        wallet = get_or_create_wallet(self.tenant, self.student_user)
+        credit_wallet(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("2092.80"),
+            idempotency_key="overview-intcomma-credit",
+            reference_id="ref_intcomma_2092",
+            description="Large manual credit",
+        )
+        reserve_funds(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("1000.00"),
+            idempotency_key="overview-intcomma-reserve",
+            reference_id="booking_intcomma_1000",
+            description="Large lesson hold",
+        )
+        now = timezone.now()
+        Booking.objects.create(
+            student=self.student_user,
+            teacher=self.teacher,
+            start_at=now + timedelta(days=2),
+            end_at=now + timedelta(days=2, minutes=50),
+            status=Booking.Status.CONFIRMED,
+            price=Decimal("1000.00"),
+            payment_status=Booking.PaymentStatus.RESERVED,
+            held_amount=Decimal("1000.00"),
+        )
+
+        response = self.teacher_client.get(reverse("payments:teacher_finance"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "$2,092.80")
+        self.assertContains(response, "$1,092.80")
+        self.assertContains(response, "$1,000.00")
+
+    def test_teacher_finance_respects_tab_query_param_and_claim_id_precedence(self):
+        history_res = self.teacher_client.get(
+            f"{reverse('payments:teacher_finance')}?tab=history"
+        )
+        self.assertEqual(history_res.status_code, 200)
+        self.assertEqual(history_res.context["active_tab"], "history")
+        self.assertContains(history_res, 'id="financeHistoryPane"')
+        self.assertContains(
+            history_res,
+            'id="financeHistoryTab"',
+        )
+
+        settings_res = self.teacher_client.get(
+            f"{reverse('payments:teacher_finance')}?tab=settings"
+        )
+        self.assertEqual(settings_res.status_code, 200)
+        self.assertEqual(settings_res.context["active_tab"], "settings")
+
+        claim_res = self.teacher_client.get(
+            f"{reverse('payments:teacher_finance')}?tab=history&claim_id=12"
+        )
+        self.assertEqual(claim_res.status_code, 200)
+        self.assertEqual(claim_res.context["active_tab"], "needs-action")
+
     def test_overview_isolates_package_balance_and_package_booking_holds(self):
         from zoneinfo import ZoneInfo
 

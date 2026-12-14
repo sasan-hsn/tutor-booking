@@ -1,3 +1,5 @@
+from unittest.mock import PropertyMock, patch
+
 from django.test import RequestFactory
 from django.urls import reverse
 
@@ -36,6 +38,44 @@ class GlobalTeacherContextTests(RoleTestCase):
         ctx = global_teacher_context(self.factory.get("/"))
         self.assertIsNone(ctx["default_teacher"])
         self.assertEqual(ctx["whatsapp_link"], "")
+        self.assertEqual(ctx["brand_title"], "Tutor Booking")
+
+    def test_brand_title_uses_teacher_display_name_with_single_query(self):
+        with self.assertNumQueries(1):
+            ctx = global_teacher_context(self.factory.get("/"))
+        self.assertEqual(
+            ctx["brand_title"], f"English with {self.teacher.display_name}"
+        )
+
+    def test_brand_title_falls_back_when_display_name_blank(self):
+        self.teacher_user.first_name = "Mary"
+        self.teacher_user.save(update_fields=["first_name"])
+
+        with patch.object(
+            TeacherProfile,
+            "display_name",
+            new_callable=PropertyMock,
+            return_value="   ",
+        ):
+            ctx = global_teacher_context(self.factory.get("/"))
+            self.assertEqual(ctx["brand_title"], "English with Mary")
+
+            self.teacher_user.first_name = "  "
+            self.teacher_user.save(update_fields=["first_name"])
+            ctx_empty = global_teacher_context(self.factory.get("/"))
+            self.assertEqual(ctx_empty["brand_title"], "Tutor Booking")
+
+    def test_brand_title_renders_across_landing_and_dashboard_bases(self):
+        expected = f"English with {self.teacher.display_name}"
+        landing_resp = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(landing_resp.status_code, 200)
+        self.assertEqual(landing_resp.context["brand_title"], expected)
+        self.assertContains(landing_resp, expected)
+
+        dash_resp = self.student_client.get(reverse("booking:student_dashboard"))
+        self.assertEqual(dash_resp.status_code, 200)
+        self.assertEqual(dash_resp.context["brand_title"], expected)
+        self.assertContains(dash_resp, expected)
 
 
 class FooterConsistencyTests(RoleTestCase):

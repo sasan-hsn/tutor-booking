@@ -386,8 +386,45 @@
             return true;
         }
 
+        function resolveTabUrlPersistence() {
+            if (windowRef && windowRef.TutorApp && typeof windowRef.TutorApp.initTabUrlPersistence === 'function') {
+                return windowRef.TutorApp.initTabUrlPersistence;
+            }
+            if (typeof require === 'function') {
+                try {
+                    const mainMod = require('./main.js');
+                    if (mainMod && typeof mainMod.initTabUrlPersistence === 'function') {
+                        return mainMod.initTabUrlPersistence;
+                    }
+                } catch (_) {
+                    return null;
+                }
+            }
+            return null;
+        }
+
+        function initPackagesTabPersistence() {
+            const persistFn = resolveTabUrlPersistence();
+            if (typeof persistFn !== 'function') return;
+
+            const offersTab = documentRef.getElementById('teacherOffersTab');
+            const studentsTab = documentRef.getElementById('teacherStudentPackagesTab');
+            persistFn({
+                tabsContainer: documentRef.getElementById('teacherPackagesTabs'),
+                defaultKey: 'offers',
+                windowRef: windowRef,
+                tabMap: {
+                    offers: offersTab,
+                    teacherofferspane: offersTab,
+                    students: studentsTab,
+                    teacherstudentpackagespane: studentsTab,
+                },
+            });
+        }
+
         initStandardTierDirtyTracking();
         initStudentPackagesAutoFilter();
+        initPackagesTabPersistence();
 
         async function toggleOfferActive(btn) {
             const url = btn.dataset ? btn.dataset.toggleUrl : '';
