@@ -109,7 +109,7 @@ LOCKOUT_TYPE_IP_CEILING = "ip_ceiling"
 
 
 def normalize_username(username: str | None) -> str:
-    """Normalize username by stripping leading/trailing whitespace and lowercasing."""
+    """Normalize login identifier (email or username) by stripping whitespace and lowercasing."""
     if not username:
         return ""
     return username.strip().lower()

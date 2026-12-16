@@ -42,7 +42,11 @@ from .tokens import (
     email_change_token_generator,
     email_verification_token_generator,
 )
-from .utils import get_safe_redirect_url
+from .utils import (
+    TIMEZONE_ALIASES,
+    get_safe_redirect_url,
+    resolve_login_rate_limit_identifier,
+)
 
 
 def student_signup(request):
@@ -66,18 +70,28 @@ def student_signup(request):
     else:
         form = StudentSignUpForm()
     return render(
-        request, "accounts/student_signup.html", {"form": form, "next": safe_next or ""}
+        request,
+        "accounts/student_signup.html",
+        {
+            "form": form,
+            "next": safe_next or "",
+            "timezone_aliases": TIMEZONE_ALIASES,
+        },
     )
 
 
 def user_login(request):
     next_url = request.POST.get("next") or request.GET.get("next")
+    safe_next = get_safe_redirect_url(request, next_url)
 
     if request.method == "POST":
         client_ip = get_client_ip(request)
         raw_username = request.POST.get("username", "")
+        rate_limit_identifier = resolve_login_rate_limit_identifier(raw_username)
 
-        is_allowed, retry_after = check_login_rate_limit(client_ip, raw_username)
+        is_allowed, retry_after = check_login_rate_limit(
+            client_ip, rate_limit_identifier
+        )
         if not is_allowed:
             form = StyledAuthenticationForm(
                 request, data=request.POST, rate_limited=True
@@ -91,7 +105,7 @@ def user_login(request):
             response = render(
                 request,
                 "accounts/login.html",
-                {"form": form, "next": next_url or ""},
+                {"form": form, "next": safe_next or ""},
                 status=429,
             )
             response["Retry-After"] = str(retry_after)
@@ -100,10 +114,9 @@ def user_login(request):
         form = StyledAuthenticationForm(request, data=request.POST)
         if form.is_valid():
             user = form.get_user()
-            reset_login_rate_limit(client_ip, raw_username)
+            reset_login_rate_limit(client_ip, rate_limit_identifier)
             login(request, user)
 
-            safe_next = get_safe_redirect_url(request, next_url)
             if safe_next:
                 try:
                     return redirect(safe_next)
@@ -114,11 +127,11 @@ def user_login(request):
                 return redirect("booking:teacher_dashboard")
             return redirect("booking:student_dashboard")
         else:
-            record_login_failure(client_ip, raw_username)
+            record_login_failure(client_ip, rate_limit_identifier)
     else:
         form = StyledAuthenticationForm()
     return render(
-        request, "accounts/login.html", {"form": form, "next": next_url or ""}
+        request, "accounts/login.html", {"form": form, "next": safe_next or ""}
     )
 
 

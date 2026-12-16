@@ -1,4 +1,6 @@
 from django import forms
+from django.contrib import auth
+from django.contrib.auth import password_validation
 from django.contrib.auth.forms import (
     AuthenticationForm,
     PasswordChangeForm,
@@ -7,9 +9,16 @@ from django.contrib.auth.forms import (
     UserCreationForm,
 )
 from django.db.models import Q
+from django.views.decorators.debug import sensitive_variables
 
 from .models import User
-from .utils import get_timezone_choices
+from .utils import (
+    generate_unique_student_username,
+    get_canonical_timezone_choices,
+    get_timezone_choices,
+    normalize_timezone_name,
+    resolve_login_username,
+)
 
 
 class EmailNormalizationAndUniquenessMixin:
@@ -29,34 +38,109 @@ class EmailNormalizationAndUniquenessMixin:
         return email
 
 
-def _configure_signup_form_fields(form):
+class NormalizedTimezoneSelect(forms.Select):
+    """Select widget that normalizes legacy IANA alias values on re-render."""
+
+    def format_value(self, value):
+        if isinstance(value, str) and value:
+            value = normalize_timezone_name(value)
+        return super().format_value(value)
+
+
+class NormalizedTimezoneChoiceField(forms.ChoiceField):
+    """ChoiceField that normalizes legacy IANA aliases and falls back safely to UTC."""
+
+    widget = NormalizedTimezoneSelect
+
+    def to_python(self, value):
+        return normalize_timezone_name(value)
+
+    def valid_value(self, value):
+        return value == normalize_timezone_name(value) and super().valid_value(value)
+
+
+_SIGNUP_FIELD_CONFIGS = {
+    "first_name": {
+        "label": "First name",
+        "attrs": {
+            "placeholder": "First name",
+            "autocomplete": "given-name",
+            "autofocus": True,
+        },
+    },
+    "last_name": {
+        "label": "Last name (optional)",
+        "attrs": {
+            "placeholder": "Last name (optional)",
+            "autocomplete": "family-name",
+        },
+    },
+    "username": {"attrs": {"placeholder": "e.g. sara_ahmadi — no spaces"}},
+    "email": {"attrs": {"placeholder": "name@example.com", "autocomplete": "email"}},
+    "password1": {"attrs": {"placeholder": "Create a password"}},
+    "password2": {
+        "label": "Confirm password",
+        "attrs": {"placeholder": "Re-enter your password"},
+    },
+}
+
+
+def _configure_signup_form_fields(form, timezone_choices_fn=get_timezone_choices):
     """Apply consistent widget classes, labels, and placeholders to signup forms."""
-    form.fields["timezone"].choices = [(tz, tz) for tz in get_timezone_choices()]
-    form.fields["username"].widget.attrs.update(
-        {"placeholder": "e.g. sara_ahmadi — no spaces"}
-    )
-    form.fields["email"].widget.attrs.update({"placeholder": "name@example.com"})
-    form.fields["password1"].widget.attrs.update({"placeholder": "Create a password"})
-    form.fields["password2"].label = "Confirm password"
-    form.fields["password2"].widget.attrs.update(
-        {"placeholder": "Re-enter your password"}
-    )
     for name, field in form.fields.items():
-        widget_class = "form-select" if name == "timezone" else "form-control"
-        field.widget.attrs.update({"class": widget_class})
+        if name == "timezone":
+            field.choices = [(tz, tz) for tz in timezone_choices_fn()]
+            field.widget.attrs.update({"class": "form-select"})
+            continue
+
+        config = _SIGNUP_FIELD_CONFIGS.get(name, {})
+        if "label" in config:
+            field.label = config["label"]
+        if "attrs" in config:
+            field.widget.attrs.update(config["attrs"])
+        field.widget.attrs.update({"class": "form-control"})
 
 
-class StudentSignUpForm(EmailNormalizationAndUniquenessMixin, UserCreationForm):
+class StudentSignUpForm(EmailNormalizationAndUniquenessMixin, forms.ModelForm):
+    first_name = forms.CharField(max_length=150, required=True)
+    last_name = forms.CharField(max_length=150, required=False)
     email = forms.EmailField(required=True)
-    timezone = forms.ChoiceField(choices=[], required=False)
+    password1 = forms.CharField(
+        label="Password",
+        strip=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
+    timezone = NormalizedTimezoneChoiceField(choices=[], required=False)
 
-    class Meta(UserCreationForm.Meta):
+    class Meta:
         model = User
-        fields = ("username", "email")
+        fields = ("first_name", "last_name", "email", "timezone")
+
+    field_order = ("first_name", "last_name", "email", "password1", "timezone")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        _configure_signup_form_fields(self)
+        _configure_signup_form_fields(
+            self, timezone_choices_fn=get_canonical_timezone_choices
+        )
+
+    def clean_first_name(self):
+        first_name = (self.cleaned_data.get("first_name") or "").strip()
+        if not first_name:
+            raise forms.ValidationError("Please enter your first name.")
+        return first_name
+
+    def clean_last_name(self):
+        return (self.cleaned_data.get("last_name") or "").strip()
+
+    def _post_clean(self):
+        super()._post_clean()
+        password1 = self.cleaned_data.get("password1")
+        if password1:
+            try:
+                password_validation.validate_password(password1, self.instance)
+            except forms.ValidationError as error:
+                self.add_error("password1", error)
 
     def save(self, commit=True):
         instance = super().save(commit=False)
@@ -64,6 +148,13 @@ class StudentSignUpForm(EmailNormalizationAndUniquenessMixin, UserCreationForm):
         tz = self.cleaned_data.get("timezone")
         if tz:
             instance.timezone = tz
+        if not instance.username:
+            instance.username = generate_unique_student_username(
+                first_name=self.cleaned_data.get("first_name", ""),
+                last_name=self.cleaned_data.get("last_name", ""),
+                email=self.cleaned_data.get("email", ""),
+            )
+        instance.set_password(self.cleaned_data["password1"])
         if commit:
             instance.save()
         return instance
@@ -73,8 +164,14 @@ class StyledAuthenticationForm(AuthenticationForm):
     def __init__(self, *args, rate_limited=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.rate_limited = rate_limited
+        self.fields["username"].label = "Email or Username"
+        self.fields["username"].max_length = 254
         self.fields["username"].widget.attrs.update(
-            {"placeholder": "Enter your username"}
+            {
+                "placeholder": "Enter your email or username",
+                "autocomplete": "username",
+                "maxlength": 254,
+            }
         )
         self.fields["password"].widget.attrs.update(
             {"placeholder": "Enter your password"}
@@ -82,10 +179,28 @@ class StyledAuthenticationForm(AuthenticationForm):
         for field in self.fields.values():
             field.widget.attrs.update({"class": "form-control"})
 
+    def get_invalid_login_error(self):
+        return forms.ValidationError(
+            self.error_messages["invalid_login"],
+            code="invalid_login",
+            params={"username": "email or username"},
+        )
+
+    @sensitive_variables()
     def clean(self):
         if self.rate_limited:
             return self.cleaned_data
-        return super().clean()
+        identifier = (self.cleaned_data.get("username") or "").strip()
+        password = self.cleaned_data.get("password")
+        if identifier and password:
+            auth_username = resolve_login_username(identifier)
+            self.user_cache = auth.authenticate(
+                self.request, username=auth_username, password=password
+            )
+            if self.user_cache is None:
+                raise self.get_invalid_login_error()
+            self.confirm_login_allowed(self.user_cache)
+        return self.cleaned_data
 
 
 class StyledPasswordResetForm(PasswordResetForm):

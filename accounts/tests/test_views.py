@@ -23,28 +23,71 @@ class SignupViewTestCase(TestCase):
         response = self.client.post(
             reverse("accounts:student_signup"),
             {
-                "username": "newstudent",
+                "first_name": "New",
+                "last_name": "Student",
                 "email": "newstudent@example.com",
                 "password1": "ComplexPass123",
-                "password2": "ComplexPass123",
+                "timezone": "Asia/Saigon",
             },
         )
-        self.assertEqual(response.wsgi_request.user.role, User.Role.STUDENT)
-        self.assertTrue(response.wsgi_request.user.is_authenticated)
+        user = response.wsgi_request.user
+        self.assertTrue(user.is_authenticated)
+        self.assertEqual(user.role, User.Role.STUDENT)
+        self.assertEqual(user.username, "new_student")
+        self.assertEqual(user.timezone, "Asia/Ho_Chi_Minh")
+        self.assertTrue(hasattr(user, "student_profile"))
 
     def test_signup_ignores_injected_role_field(self):
         self.client.post(
             reverse("accounts:student_signup"),
             {
-                "username": "sneakyuser",
+                "first_name": "Sneaky",
                 "email": "sneaky@example.com",
                 "password1": "ComplexPass123",
-                "password2": "ComplexPass123",
+                "timezone": "UTC",
                 "role": "teacher",
             },
         )
-        user = User.objects.get(username="sneakyuser")
+        user = User.objects.get(email="sneaky@example.com")
         self.assertEqual(user.role, User.Role.STUDENT)
+        self.assertEqual(user.username, "sneaky")
+
+    def test_signup_page_preserves_valid_next_in_login_link_and_drops_unsafe_next(
+        self,
+    ):
+        response = self.client.get(
+            reverse("accounts:student_signup"), {"next": "/packages/my/"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            f'href="{reverse("accounts:login")}?next=%2Fpackages%2Fmy%2F"',
+        )
+        self.assertContains(
+            response, '<input type="hidden" name="next" value="/packages/my/">'
+        )
+
+        unsafe_response = self.client.get(
+            reverse("accounts:student_signup"), {"next": "https://evil.com"}
+        )
+        self.assertEqual(unsafe_response.status_code, 200)
+        self.assertContains(unsafe_response, f'href="{reverse("accounts:login")}"')
+        self.assertNotContains(unsafe_response, "https://evil.com")
+
+    def test_signup_renders_streamlined_fields_and_timezone_pill_without_username_or_confirm(
+        self,
+    ):
+        response = self.client.get(reverse("accounts:student_signup"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="first_name"')
+        self.assertContains(response, 'name="last_name"')
+        self.assertContains(response, 'name="email"')
+        self.assertContains(response, 'name="password1"')
+        self.assertContains(response, 'name="timezone"')
+        self.assertContains(response, "data-timezone-pill")
+        self.assertContains(response, 'id="timezone-aliases-data"')
+        self.assertNotContains(response, 'name="username"')
+        self.assertNotContains(response, 'name="password2"')
 
 
 class LoginViewTestCase(TestCase):
@@ -84,6 +127,104 @@ class LoginViewTestCase(TestCase):
         self.assertTrue(response.wsgi_request.user.is_authenticated)
         self.assertEqual(response.wsgi_request.user.role, User.Role.TEACHER)
         self.assertRedirects(response, reverse("booking:teacher_dashboard"))
+
+    def test_student_and_teacher_can_login_with_case_insensitive_email(self):
+        student = User.objects.create_user(
+            username="sara_email_login",
+            email="sara.email@example.com",
+            password="testpass123",
+            role=User.Role.STUDENT,
+        )
+        teacher = User.objects.create_user(
+            username="teacher_email_login",
+            email="teacher.email@example.com",
+            password="testpass123",
+            role=User.Role.TEACHER,
+        )
+
+        resp_student = self.client.post(
+            reverse("accounts:login"),
+            {"username": "  Sara.Email@Example.COM ", "password": "testpass123"},
+        )
+        self.assertEqual(resp_student.wsgi_request.user, student)
+        self.assertRedirects(resp_student, reverse("booking:student_dashboard"))
+
+        self.client.logout()
+        resp_teacher = self.client.post(
+            reverse("accounts:login"),
+            {"username": "TEACHER.EMAIL@EXAMPLE.COM", "password": "testpass123"},
+        )
+        self.assertEqual(resp_teacher.wsgi_request.user, teacher)
+        self.assertRedirects(resp_teacher, reverse("booking:teacher_dashboard"))
+
+    def test_login_rate_limiting_normalizes_email_and_username_for_same_account(self):
+        User.objects.create_user(
+            username="sara_rate",
+            email="sara.rate@example.com",
+            password="testpass123",
+            role=User.Role.STUDENT,
+        )
+        for _ in range(3):
+            resp = self.client.post(
+                reverse("accounts:login"),
+                {"username": "  Sara.Rate@Example.COM ", "password": "wrong"},
+            )
+            self.assertEqual(resp.status_code, 200)
+        for _ in range(2):
+            resp = self.client.post(
+                reverse("accounts:login"),
+                {"username": "SARA_RATE", "password": "wrong"},
+            )
+            self.assertEqual(resp.status_code, 200)
+
+        with patch("django.contrib.auth.authenticate") as mock_auth:
+            locked = self.client.post(
+                reverse("accounts:login"),
+                {"username": "sara.rate@example.com", "password": "testpass123"},
+            )
+            self.assertEqual(locked.status_code, 429)
+            self.assertIn("Retry-After", locked.headers)
+            mock_auth.assert_not_called()
+
+    def test_login_rate_limiting_resets_after_email_login_success(self):
+        User.objects.create_user(
+            username="sara_reset",
+            email="sara.reset@example.com",
+            password="testpass123",
+            role=User.Role.STUDENT,
+        )
+        for _ in range(4):
+            self.client.post(
+                reverse("accounts:login"),
+                {"username": "sara.reset@example.com", "password": "wrong"},
+            )
+        success_resp = self.client.post(
+            reverse("accounts:login"),
+            {"username": "SARA.RESET@EXAMPLE.COM", "password": "testpass123"},
+        )
+        self.assertRedirects(success_resp, reverse("booking:student_dashboard"))
+        self.client.logout()
+
+        retry_resp = self.client.post(
+            reverse("accounts:login"),
+            {"username": "sara.reset@example.com", "password": "wrong"},
+        )
+        self.assertEqual(retry_resp.status_code, 200)
+
+    def test_login_preserves_valid_next_in_signup_link_and_drops_unsafe_next(self):
+        resp = self.client.get(reverse("accounts:login"), {"next": "/booking/"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(
+            resp, f'href="{reverse("accounts:student_signup")}?next=%2Fbooking%2F"'
+        )
+        self.assertContains(resp, '<input type="hidden" name="next" value="/booking/">')
+
+        unsafe_resp = self.client.get(
+            reverse("accounts:login"), {"next": "https://evil.com"}
+        )
+        self.assertEqual(unsafe_resp.status_code, 200)
+        self.assertContains(unsafe_resp, f'href="{reverse("accounts:student_signup")}"')
+        self.assertNotContains(unsafe_resp, "https://evil.com")
 
     def test_login_page_renders_clean_without_error_alert(self):
         response = self.client.get(reverse("accounts:login"))

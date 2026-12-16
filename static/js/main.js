@@ -30,20 +30,214 @@ function csrfFetch(url, options = {}) {
 /* --------------------------------------------------------------------------
    2. Auth & Timezone Utilities
    -------------------------------------------------------------------------- */
+function _loadTimezoneAliases() {
+    if (!document || typeof document.getElementById !== 'function') return {};
+    const dataEl = document.getElementById('timezone-aliases-data');
+    if (!dataEl || !dataEl.textContent) return {};
+    try {
+        const parsed = JSON.parse(dataEl.textContent);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (e) {
+        return {};
+    }
+}
+
+function normalizeBrowserTimezone(rawZone, availableValues = [], aliasMap = null) {
+    const validList = Array.from(availableValues || []).filter(Boolean);
+    const validSet = new Set(validList);
+    const aliases = aliasMap && typeof aliasMap === 'object' ? aliasMap : _loadTimezoneAliases();
+    const aliasLower = Object.fromEntries(
+        Object.entries(aliases).map(([k, v]) => [k.toLowerCase(), v])
+    );
+    const cleaned = typeof rawZone === 'string' ? rawZone.trim() : '';
+    if (cleaned) {
+        const mapped = aliases[cleaned] || aliasLower[cleaned.toLowerCase()] || cleaned;
+        if (validSet.has(mapped)) {
+            return mapped;
+        }
+        const matchedCase = validList.find(v => v.toLowerCase() === mapped.toLowerCase());
+        if (matchedCase) {
+            return matchedCase;
+        }
+    }
+    if (validSet.has('UTC')) {
+        return 'UTC';
+    }
+    return validList[0] || '';
+}
+
+function _detectInitialSignupTimezone(tzSelect, availableValues) {
+    let detectedRaw = '';
+    try {
+        detectedRaw = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    } catch (e) {
+        detectedRaw = '';
+    }
+    const canonical = normalizeBrowserTimezone(detectedRaw, availableValues);
+    if (canonical) {
+        tzSelect.value = canonical;
+    }
+}
+
+function initSignupTimezonePicker(fieldWrap, tzSelect, availableValues, hasPreselected) {
+    const pillRow = fieldWrap.querySelector('.tz-pill-row');
+    const pillPrefix = fieldWrap.querySelector('.tz-pill-prefix');
+    const pillLabel = fieldWrap.querySelector('.tz-pill-label');
+    const changeBtn = fieldWrap.querySelector('.tz-pill-change-btn');
+    const nativeWrap = fieldWrap.querySelector('.tz-native-wrap');
+    const panel = fieldWrap.querySelector('.tz-picker-panel');
+    const searchInput = fieldWrap.querySelector('.tz-picker-search');
+    const listEl = fieldWrap.querySelector('.tz-picker-list');
+
+    if (pillRow && pillLabel) {
+        pillRow.hidden = false;
+        if (nativeWrap) {
+            nativeWrap.hidden = true;
+        }
+        pillLabel.textContent = tzSelect.value || 'UTC';
+        if (pillPrefix) {
+            pillPrefix.textContent = hasPreselected ? 'Selected:' : 'Detected:';
+        }
+    }
+
+    if (!panel || !searchInput || !listEl || !changeBtn) return;
+
+    let isOpen = false;
+
+    const closePanel = ({ returnFocus = false } = {}) => {
+        isOpen = false;
+        panel.hidden = true;
+        changeBtn.setAttribute('aria-expanded', 'false');
+        if (returnFocus && typeof changeBtn.focus === 'function') {
+            changeBtn.focus();
+        }
+    };
+
+    const selectTimezone = (tzValue) => {
+        if (!tzValue) return;
+        tzSelect.value = tzValue;
+        if (pillLabel) {
+            pillLabel.textContent = tzValue;
+        }
+        if (pillPrefix) {
+            pillPrefix.textContent = 'Selected:';
+        }
+        if (typeof tzSelect.dispatchEvent === 'function') {
+            if (typeof Event === 'function') {
+                tzSelect.dispatchEvent(new Event('change', { bubbles: true }));
+            } else {
+                tzSelect.dispatchEvent({ type: 'change' });
+            }
+        }
+        closePanel({ returnFocus: true });
+    };
+
+    const renderList = (query = '') => {
+        const tokens = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+        listEl.innerHTML = '';
+
+        const matches = availableValues.filter((tz) => {
+            if (tokens.length === 0) return true;
+            const norm = tz.toLowerCase();
+            const spaced = norm.replace(/_/g, ' ');
+            return tokens.every((token) => norm.includes(token) || spaced.includes(token));
+        });
+
+        if (matches.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'tz-picker-empty';
+            empty.textContent = 'No matching timezones found.';
+            listEl.appendChild(empty);
+            return;
+        }
+
+        matches.forEach((tz) => {
+            const itemBtn = document.createElement('button');
+            itemBtn.type = 'button';
+            itemBtn.className = 'tz-picker-option';
+            if (tz === tzSelect.value) {
+                itemBtn.classList.add('is-selected');
+            }
+            itemBtn.setAttribute('role', 'option');
+            itemBtn.setAttribute('aria-selected', tz === tzSelect.value ? 'true' : 'false');
+            itemBtn.dataset.timezoneValue = tz;
+            itemBtn.textContent = tz;
+            itemBtn.addEventListener('click', (e) => {
+                if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+                selectTimezone(tz);
+            });
+            listEl.appendChild(itemBtn);
+        });
+    };
+
+    const openPanel = () => {
+        isOpen = true;
+        panel.hidden = false;
+        changeBtn.setAttribute('aria-expanded', 'true');
+        searchInput.value = '';
+        renderList('');
+        if (typeof searchInput.focus === 'function') {
+            searchInput.focus();
+        }
+    };
+
+    changeBtn.addEventListener('click', (e) => {
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+        if (isOpen) {
+            closePanel();
+        } else {
+            openPanel();
+        }
+    });
+
+    searchInput.addEventListener('input', () => {
+        renderList(searchInput.value);
+    });
+
+    searchInput.addEventListener('keydown', (e) => {
+        if (!e) return;
+        if (e.key === 'Escape') {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            closePanel({ returnFocus: true });
+        } else if (e.key === 'Enter') {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            const firstOption = listEl.querySelector('.tz-picker-option');
+            if (firstOption && firstOption.dataset.timezoneValue) {
+                selectTimezone(firstOption.dataset.timezoneValue);
+            }
+        }
+    });
+
+    if (typeof document.addEventListener === 'function') {
+        document.addEventListener('click', (e) => {
+            if (!isOpen || !e || !e.target) return;
+            if (typeof fieldWrap.contains === 'function' && !fieldWrap.contains(e.target)) {
+                closePanel();
+            }
+        });
+    }
+}
+
 function initSignupTimezoneDetection() {
     const tzSelect = document.querySelector('#signupForm select[name="timezone"]');
-    if (!tzSelect) return;
+    if (!tzSelect || tzSelect.dataset.tzInitialized === 'true') return;
+    tzSelect.dataset.tzInitialized = 'true';
 
     const options = [...(tzSelect.options || [])];
+    const availableValues = options.map(opt => opt.value).filter(Boolean);
     const hasPreselected = options.some(
         opt => (opt.defaultSelected || (typeof opt.hasAttribute === 'function' && opt.hasAttribute('selected'))) && opt.value
     );
-    if (hasPreselected) return;
 
-    const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const hasOption = options.some(opt => opt.value === detected);
-    if (hasOption) {
-        tzSelect.value = detected;
+    if (!hasPreselected) {
+        _detectInitialSignupTimezone(tzSelect, availableValues);
+    }
+
+    const fieldWrap = typeof tzSelect.closest === 'function'
+        ? tzSelect.closest('.tz-timezone-field')
+        : null;
+    if (fieldWrap) {
+        initSignupTimezonePicker(fieldWrap, tzSelect, availableValues, hasPreselected);
     }
 }
 
@@ -4363,6 +4557,7 @@ if (typeof module !== 'undefined' && module.exports) {
         initWeekNav,
         initPasswordToggles,
         initSignupTimezoneDetection,
+        normalizeBrowserTimezone,
         initYouTubeFacades,
         initCancellationHashModal,
         initSettingsToasts,
