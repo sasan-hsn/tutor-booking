@@ -11,6 +11,7 @@ from accounts.legal import (
     load_terms_markdown,
     render_terms_html,
 )
+from packages.services import build_payment_fallback_chat_url, get_dust_threshold
 from payments.services import (
     build_topup_order_payload,
     get_active_crypto_receiving_address,
@@ -124,6 +125,15 @@ def student_wallet(request):
         "terms_html": render_terms_html(load_terms_markdown()),
         "topup_has_active_address": active_address is not None,
         "topup_min_amount": topup_min_amount,
+        "dust_threshold": get_dust_threshold(),
+        "payment_fallback_chat_url": build_payment_fallback_chat_url(
+            request.user,
+            (
+                getattr(snapshot.tenant, "teacher_profile", None)
+                if snapshot.tenant is not None
+                else None
+            ),
+        ),
         "topup_expiry_hours": getattr(settings, "ORDER_EXPIRY_HOURS", 24),
         "topup_active_order_data": topup_active_order_data,
         "ingestion_enabled": ingestion_enabled,

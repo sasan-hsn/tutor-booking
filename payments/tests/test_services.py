@@ -577,16 +577,31 @@ class ProcessManualTopupTests(TestCase):
         self.assertEqual(order.status, Order.Status.PENDING)
         self.assertIsNone(order.completed_at)
 
-    def test_process_manual_topup_below_min_amount_raises_validation_error(self):
+    def test_process_manual_topup_allows_verified_amount_at_or_above_dust_threshold(
+        self,
+    ):
         self.tenant.min_topup_amount = Decimal("20.00")
         self.tenant.save(update_fields=["min_topup_amount"])
 
+        payment = process_manual_topup(
+            tenant=self.tenant,
+            student=self.student_user,
+            amount=Decimal("15.00"),
+            reference_id="receipt_single_15",
+            admin_user=self.admin_user,
+        )
+        self.assertEqual(payment.status, Payment.Status.COMPLETED)
+        wallet = Wallet.objects.get(tenant=self.tenant, user=self.student_user)
+        self.assertEqual(wallet.settled_balance, Decimal("15.00"))
+        self.assertEqual(wallet.available_balance, Decimal("15.00"))
+
+    def test_process_manual_topup_below_dust_threshold_raises_validation_error(self):
         with self.assertRaises(ValidationError):
             process_manual_topup(
                 tenant=self.tenant,
                 student=self.student_user,
-                amount=Decimal("15.00"),
-                reference_id="receipt_low",
+                amount=Decimal("0.99"),
+                reference_id="receipt_dust",
                 admin_user=self.admin_user,
             )
 

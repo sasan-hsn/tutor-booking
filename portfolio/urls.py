@@ -7,6 +7,8 @@ app_name = "portfolio"
 urlpatterns = [
     path("", views.landing_page, name="landing_page"),
     path("guide/", views.visual_guide, name="visual_guide"),
+    path("terms/", views.terms_of_service, name="terms_of_service"),
+    path("privacy/", views.privacy_policy, name="privacy_policy"),
     path(
         "teacher/settings/account/",
         views.teacher_settings_account,

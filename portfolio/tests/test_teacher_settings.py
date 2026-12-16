@@ -688,3 +688,72 @@ class TeacherBookingSettingsViewMeetingLinkTests(RoleTestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertContains(response, "View Public Page ↗")
                 self.assertContains(response, f'href="{landing_url}"')
+
+
+class TeacherIntroVideoAspectSettingsTests(RoleTestCase):
+    """Ensure intro_video_aspect field persists via Portfolio Settings safely."""
+
+    def setUp(self):
+        super().setUp()
+        self.teacher = self.teacher_user.teacher_profile
+
+    def test_teacher_profile_intro_video_aspect_defaults_to_auto(self):
+        self.assertEqual(
+            self.teacher.intro_video_aspect,
+            self.teacher.VideoAspect.AUTO,
+        )
+
+    def test_portfolio_settings_renders_intro_video_aspect_selector(self):
+        response = self.teacher_client.get(
+            reverse("portfolio:teacher_settings_portfolio")
+        )
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn('name="intro_video_aspect"', html)
+        self.assertIn('value="auto"', html)
+        self.assertIn('value="landscape"', html)
+        self.assertIn('value="portrait"', html)
+
+    def test_portfolio_settings_post_updates_intro_video_aspect(self):
+        for aspect in (
+            self.teacher.VideoAspect.PORTRAIT,
+            self.teacher.VideoAspect.LANDSCAPE,
+            self.teacher.VideoAspect.AUTO,
+        ):
+            with self.subTest(aspect=aspect):
+                response = self.teacher_client.post(
+                    reverse("portfolio:teacher_settings_portfolio"),
+                    {
+                        "headline": "Updated headline",
+                        "bio": "Updated bio",
+                        "teaching_philosophy": "Updated philosophy",
+                        "intro_video_url": "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+                        "intro_video_aspect": aspect,
+                        "contact_email": "mary@example.com",
+                    },
+                )
+                self.assertEqual(response.status_code, 302)
+                self.teacher.refresh_from_db()
+                self.assertEqual(self.teacher.intro_video_aspect, aspect)
+
+    def test_portfolio_settings_post_without_intro_video_aspect_preserves_existing(
+        self,
+    ):
+        self.teacher.intro_video_aspect = self.teacher.VideoAspect.PORTRAIT
+        self.teacher.save(update_fields=["intro_video_aspect"])
+
+        response = self.teacher_client.post(
+            reverse("portfolio:teacher_settings_portfolio"),
+            {
+                "headline": "Backwards compat headline",
+                "bio": "Backwards compat bio",
+                "teaching_philosophy": "Backwards compat philosophy",
+                "contact_email": "mary@example.com",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.teacher.refresh_from_db()
+        self.assertEqual(
+            self.teacher.intro_video_aspect,
+            self.teacher.VideoAspect.PORTRAIT,
+        )

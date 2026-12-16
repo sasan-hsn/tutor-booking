@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Optional
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -78,10 +79,14 @@ class ResolvedOfferPrice:
     is_exact_division: bool
 
 
-def _dust_threshold() -> Decimal:
-    return Decimal(str(getattr(settings, "DUST_THRESHOLD", Decimal("1.00")))).quantize(
-        Decimal("0.01")
-    )
+def get_dust_threshold() -> Decimal:
+    """Delegate single-source-of-truth dust floor to payments.services."""
+    from payments.services import get_dust_threshold as _get_dust_threshold
+
+    return _get_dust_threshold()
+
+
+_dust_threshold = get_dust_threshold
 
 
 def get_teacher_base_rate(
@@ -573,6 +578,25 @@ def validate_manual_topup_offer_eligibility(
             "Selected private package offer is not available for this student."
         )
     return resolve_offer_price(target_offer)
+
+
+def list_resolvable_manual_topup_offers(
+    tenant: Optional[Tenant],
+) -> list[tuple[PackageOffer, ResolvedOfferPrice]]:
+    """Return active tenant offers paired with resolved prices, skipping unpriced rates."""
+    if tenant is None:
+        return []
+    offers = PackageOffer.objects.filter(tenant=tenant, is_active=True).order_by(
+        "visibility", "duration_minutes", "lesson_count", "title"
+    )
+    resolved_offers: list[tuple[PackageOffer, ResolvedOfferPrice]] = []
+    for offer in offers:
+        try:
+            resolved = resolve_offer_price(offer)
+        except ValidationError:
+            continue
+        resolved_offers.append((offer, resolved))
+    return resolved_offers
 
 
 def _spec_from_offer(
@@ -1225,6 +1249,33 @@ def _mark_featured_offer(cards: list[dict]) -> None:
     best["is_featured"] = True
 
 
+def build_payment_fallback_chat_url(
+    user,
+    teacher: Optional["TeacherProfile"],
+) -> str:
+    """Return a prefilled Conversation start URL for students needing alternative payment help."""
+    from django.contrib.auth import get_user_model
+
+    User = get_user_model()
+    if (
+        not user
+        or not getattr(user, "is_authenticated", False)
+        or getattr(user, "role", None) != User.Role.STUDENT
+        or teacher is None
+        or getattr(teacher, "user", None) is None
+    ):
+        return ""
+    draft_message = (
+        f"Hi {teacher.display_name}, I'd like to coordinate an alternative payment "
+        "method for a lesson or wallet top-up."
+    )
+    start_url = reverse(
+        "chat:start_conversation",
+        kwargs={"username": teacher.user.username},
+    )
+    return f"{start_url}?{urlencode({'draft': draft_message})}"
+
+
 def build_storefront_offer_context(
     request,
     *,
@@ -1319,6 +1370,12 @@ def build_storefront_offer_context(
             ),
         }
 
+    min_topup_amount = (
+        tenant.min_topup_amount
+        if tenant is not None
+        else getattr(settings, "MIN_TOPUP_AMOUNT", Decimal("20.00"))
+    )
+
     return {
         "payments_enabled": payments_enabled,
         "storefront_checkout_enabled": storefront_checkout_enabled,
@@ -1328,5 +1385,11 @@ def build_storefront_offer_context(
         "private_offers": private_offers,
         "auto_buy_offer_id": auto_buy_offer_id,
         "auto_buy_single": auto_buy_single,
+        "min_topup_amount": min_topup_amount,
+        "topup_min_amount": checkout_context.get("topup_min_amount", min_topup_amount),
+        "dust_threshold": get_dust_threshold(),
+        "payment_fallback_chat_url": build_payment_fallback_chat_url(
+            request.user, teacher
+        ),
         **checkout_context,
     }

@@ -1,0 +1,41 @@
+<div class="modal fade" id="cancellationPolicyModal" tabindex="-1" aria-labelledby="cancellationPolicyModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title d-flex align-items-center gap-2" id="cancellationPolicyModalLabel">
+                    <i class="bi bi-shield-check text-primary-brand" aria-hidden="true"></i>
+                    <span>Cancellation &amp; Protection Policy</span>
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">
+                    Clear, student-friendly protection for both pay-as-you-go lessons and packages:
+                </p>
+                <div class="terms-quick-summary rounded p-3">
+                    <ul class="list-unstyled small mb-0 d-flex flex-column gap-2">
+                        <li>
+                            <strong>24+ hours notice:</strong> Cancel or reschedule more than 24 hours before lesson start for a full credit or wallet refund.
+                        </li>
+                        <li>
+                            <strong>Under 24 hours notice:</strong> Late cancellations and student no-shows forfeit the lesson fee to protect reserved teaching time.
+                        </li>
+                        <li>
+                            <strong>Teacher cancellation:</strong> If your teacher cancels or declines, 100% is refunded automatically (plus a 7-day grace window if using an expired package).
+                        </li>
+                        <li>
+                            <strong>48-hour dispute window:</strong> After a lesson completes, you have 48 hours to open a dispute if something went wrong; valid claims refund to your wallet.
+                        </li>
+                        <li>
+                            <strong>Packages &amp; unused credit:</strong> Unused wallet balance stays ready for future bookings, and active unexpired packages with zero open bookings can be self-cancelled (completed lessons are billed at the standard single rate).
+                        </li>
+                    </ul>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn-minimal" data-bs-dismiss="modal">Close</button>
+                <a href="{% url 'portfolio:terms_of_service' %}#cancellation-policy" class="btn-accent text-decoration-none">Read Full Terms</a>
+            </div>
+        </div>
+    </div>
+</div>

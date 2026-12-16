@@ -202,14 +202,24 @@
                     </div>
 
                     <div class="mb-3">
+                        <label for="{{ form.target_offer.id_for_label }}" class="form-label fw-semibold">
+                            {{ form.target_offer.label }}
+                        </label>
+                        {{ form.target_offer }}
+                        <div class="form-text text-muted d-none tabular-nums" id="manualTopupOfferHint"></div>
+                    </div>
+
+                    <div class="mb-3">
                         <label for="{{ form.amount.id_for_label }}" class="form-label fw-semibold">
                             Amount ({{ tenant.default_currency }})
                         </label>
                         {{ form.amount }}
-                        <div class="form-text">
-                            Minimum top-up: ${{ tenant.min_topup_amount|floatformat:2 }} {{ tenant.default_currency }}
+                        <div class="form-text tabular-nums">
+                            Minimum verified amount: ${{ dust_threshold|default:"1.00"|floatformat:2 }} {{ tenant.default_currency }} (single lessons, package shortfalls, or wallet balance).
                         </div>
                     </div>
+
+                    {{ manual_topup_offer_data|json_script:"manualTopupOfferData" }}
 
                     <div class="mb-3">
                         <label for="{{ form.reference_id.id_for_label }}" class="form-label fw-semibold">

@@ -18,6 +18,11 @@
     {% block og_url_tag %}{% if canonical_url %}<meta property="og:url" content="{% block og_url %}{{ canonical_url }}{% endblock %}">{% endif %}{% endblock %}
     {% block og_image_tag %}{% if og_image_url %}<meta property="og:image" content="{% block og_image %}{{ og_image_url }}{% endblock %}">{% endif %}{% endblock %}
 
+    <!-- Favicons -->
+    <link rel="icon" type="image/svg+xml" href="{% static 'images/favicon.svg' %}">
+    <link rel="icon" type="image/png" sizes="32x32" href="{% static 'images/favicon-32x32.png' %}">
+    <link rel="apple-touch-icon" sizes="180x180" href="{% static 'images/apple-touch-icon.png' %}">
+
     <!-- Style CSS -->
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
     {% block extra_css %}{% endblock %}

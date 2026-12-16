@@ -1,6 +1,7 @@
 import json
 from datetime import timedelta
 from decimal import Decimal
+from urllib.parse import parse_qs, urlparse
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -85,6 +86,54 @@ class ChatViewsIntegrationTests(TestCase):
             "chat:conversation_detail", kwargs={"conversation_id": conv.id}
         )
         self.assertRedirects(response, expected_url)
+
+    def test_start_conversation_preserves_encoded_draft_and_prefills_composer(self):
+        self.client.force_login(self.student)
+        url = reverse(
+            "chat:start_conversation",
+            kwargs={"username": self.teacher.username},
+        )
+        draft_text = "Hi Mary, I'd like to coordinate another payment method."
+        response = self.client.get(url, {"draft": draft_text})
+        self.assertEqual(response.status_code, 302)
+
+        conv = Conversation.objects.get(student=self.student, teacher=self.teacher)
+        expected_base = reverse(
+            "chat:conversation_detail", kwargs={"conversation_id": conv.id}
+        )
+        parsed = urlparse(response.url)
+        self.assertEqual(parsed.path, expected_base)
+        self.assertEqual(parse_qs(parsed.query).get("draft"), [draft_text])
+
+        detail_res = self.client.get(response.url)
+        self.assertEqual(detail_res.status_code, 200)
+        self.assertContains(
+            detail_res,
+            "Hi Mary, I&#x27;d like to coordinate another payment method.",
+        )
+
+    def test_start_conversation_ignores_blank_draft_query_param(self):
+        self.client.force_login(self.student)
+        url = reverse(
+            "chat:start_conversation",
+            kwargs={"username": self.teacher.username},
+        )
+        response = self.client.get(url, {"draft": "   "})
+        conv = Conversation.objects.get(student=self.student, teacher=self.teacher)
+        expected_url = reverse(
+            "chat:conversation_detail", kwargs={"conversation_id": conv.id}
+        )
+        self.assertRedirects(response, expected_url)
+
+    def test_conversation_detail_html_escapes_malicious_draft_text(self):
+        conv = Conversation.objects.create(student=self.student, teacher=self.teacher)
+        url = reverse("chat:conversation_detail", kwargs={"conversation_id": conv.id})
+        self.client.force_login(self.student)
+        response = self.client.get(url, {"draft": "<script>alert(1)</script>Hello"})
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertNotIn("<script>alert(1)</script>", html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;Hello", html)
 
     def test_start_conversation_teacher_to_student_creates_and_redirects(self):
         self.client.force_login(self.teacher)

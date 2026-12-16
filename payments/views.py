@@ -25,6 +25,8 @@ from accounts.legal import get_default_tenant
 from accounts.models import Tenant
 from booking.models import Booking
 from booking.services import DisputeConflictError, resolve_dispute
+from packages.models import PackageOffer
+from packages.services import list_resolvable_manual_topup_offers
 from payments.exceptions import (
     ClaimRateLimitError,
     CryptoReviewConflictError,
@@ -80,6 +82,7 @@ from payments.services import (
     create_topup_order,
     decline_topup_claim,
     get_active_pending_order,
+    get_dust_threshold,
     get_order_attempts_remaining,
     get_payout_by_raw_token,
     get_student_payout_sections,
@@ -558,7 +561,23 @@ def _build_finance_context(tenant: Tenant, teacher, viewer_tz: ZoneInfo) -> dict
         "needs_action_subline": needs_action_subline,
         "active_receiving_address": active_receiving_address,
         "pending_receiving_address": pending_receiving_address,
+        "dust_threshold": get_dust_threshold(),
+        "manual_topup_offer_data": _build_manual_topup_offer_data(tenant),
     }
+
+
+def _build_manual_topup_offer_data(tenant: Tenant) -> dict:
+    """Build lightweight active offer price metadata for the Manual Top-Up modal."""
+    offer_data = {}
+    for offer, resolved in list_resolvable_manual_topup_offers(tenant):
+        offer_data[str(offer.id)] = {
+            "id": offer.id,
+            "title": offer.title,
+            "total_price": f"{resolved.total_price:.2f}",
+            "currency": tenant.default_currency,
+            "is_private": offer.visibility == PackageOffer.Visibility.PRIVATE,
+        }
+    return offer_data
 
 
 def _first_form_error(form) -> str:
@@ -616,6 +635,7 @@ def manual_topup(request):
 
     cleaned = form.cleaned_data
     student = cleaned["student"]
+    target_offer = cleaned.get("target_offer")
     amount = cleaned["amount"]
     reference_id = cleaned["reference_id"]
     notes = cleaned.get("notes", "")
@@ -630,6 +650,7 @@ def manual_topup(request):
             admin_user=request.user,
             notes=notes,
             idempotency_key=idempotency_key,
+            target_offer=target_offer,
         )
     except IntegrityError:
         existing = Payment.objects.filter(
@@ -657,14 +678,24 @@ def manual_topup(request):
         )
 
     student_name = get_user_display_name(student)
+    student_package_id = (payment.raw_metadata or {}).get("student_package_id")
+    extra = {"payment_id": payment.id}
+    if student_package_id is not None:
+        extra["student_package_id"] = student_package_id
+        message = (
+            f"Credited ${payment.net_amount:.2f} {payment.currency} to "
+            f"{student_name} and activated package."
+        )
+    else:
+        message = (
+            f"Credited ${payment.net_amount:.2f} {payment.currency} to {student_name}."
+        )
     return _build_finance_action_response(
         request,
         tenant,
         teacher,
-        message=(
-            f"Credited ${payment.net_amount:.2f} {payment.currency} to {student_name}."
-        ),
-        extra={"payment_id": payment.id},
+        message=message,
+        extra=extra,
         partial_keys=("overview_html", "ledger_html", "claims_html"),
     )
 

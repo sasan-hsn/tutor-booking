@@ -98,3 +98,40 @@ class LandingNavbarAndOffcanvasTests(RoleTestCase):
 
         for label in ["Dashboard", "Calendar", "Students", "Settings", "Log out"]:
             self.assertContains(response, label)
+
+    def test_favicon_and_apple_touch_icon_render_across_public_and_dashboard_layouts(
+        self,
+    ):
+        cases = [
+            (self.client, "portfolio:landing_page"),
+            (self.client, "portfolio:visual_guide"),
+            (self.client, "accounts:login"),
+            (self.student_client, "booking:student_dashboard"),
+            (self.teacher_client, "booking:teacher_dashboard"),
+        ]
+        for client, url_name in cases:
+            with self.subTest(url_name=url_name):
+                response = client.get(reverse(url_name))
+                self.assertEqual(response.status_code, 200)
+                html = response.content.decode("utf-8")
+                self.assertIn('rel="icon"', html)
+                self.assertIn("images/favicon.svg", html)
+                self.assertIn("images/favicon-32x32.png", html)
+                self.assertIn('rel="apple-touch-icon"', html)
+                self.assertIn("images/apple-touch-icon.png", html)
+
+    def test_visual_guide_appears_in_both_desktop_navbar_and_mobile_offcanvas(self):
+        response = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+        guide_url = reverse("portfolio:visual_guide")
+
+        offcanvas_start = html.index('id="landingNavOffcanvas"')
+        main_start = html.index("<main ")
+        desktop_nav_html = html[:offcanvas_start]
+        offcanvas_html = html[offcanvas_start:main_start]
+
+        self.assertIn(f'href="{guide_url}"', desktop_nav_html)
+        self.assertIn("Visual Guide", desktop_nav_html)
+        self.assertIn(f'href="{guide_url}"', offcanvas_html)
+        self.assertIn("Visual Guide", offcanvas_html)

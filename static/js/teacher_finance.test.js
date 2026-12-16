@@ -88,6 +88,9 @@ describe('Teacher Finance JS Controller', () => {
             manualTopupForm: new MockEl('FORM', 'manualTopupForm'),
             manualTopupStudent: new MockEl('SELECT', 'manualTopupStudent'),
             manualTopupAmount: new MockEl('INPUT', 'manualTopupAmount'),
+            manualTopupTargetOffer: new MockEl('SELECT', 'manualTopupTargetOffer'),
+            manualTopupOfferHint: new MockEl('DIV', 'manualTopupOfferHint'),
+            manualTopupOfferData: { textContent: JSON.stringify({ '12': { title: '5-Lesson Pack', total_price: '95.00', currency: 'USD' } }) },
             manualTopupReference: new MockEl('INPUT', 'manualTopupReference'),
             manualTopupNotes: new MockEl('TEXTAREA', 'manualTopupNotes'),
             manualTopupIdempotencyKey: new MockEl('INPUT', 'manualTopupIdempotencyKey'),
@@ -1310,5 +1313,28 @@ describe('Teacher Finance JS Controller', () => {
         initTeacherFinance(mockDoc, global.window);
         assert.strictEqual(shownTabs[shownTabs.length - 1], 'financeNeedsActionTab');
         assert.strictEqual(modalShown, true);
+    });
+
+    test('target_offer select displays offer hint, auto-fills blank amount, and resets cleanly', () => {
+        elements.manualTopupOfferHint.classList.add('d-none');
+        initTeacherFinance(mockDoc, global.window);
+
+        // Choosing offer with blank amount populates offer price & reveals hint
+        elements.manualTopupTargetOffer.value = '12';
+        elements.manualTopupTargetOffer.dispatchEvent({ type: 'change' });
+        assert.strictEqual(elements.manualTopupAmount.value, '95.00');
+        assert.strictEqual(elements.manualTopupOfferHint.classList.contains('d-none'), false);
+        assert.match(elements.manualTopupOfferHint.textContent, /95\.00/);
+
+        // Reset clears target offer and hides hint
+        resetManualTopupForm(elements);
+        assert.strictEqual(elements.manualTopupTargetOffer.value, '');
+        assert.strictEqual(elements.manualTopupOfferHint.classList.contains('d-none'), true);
+
+        // Choosing offer when amount already set does not overwrite typed/claimed amount
+        elements.manualTopupAmount.value = '15.00';
+        elements.manualTopupTargetOffer.value = '12';
+        elements.manualTopupTargetOffer.dispatchEvent({ type: 'change' });
+        assert.strictEqual(elements.manualTopupAmount.value, '15.00');
     });
 });

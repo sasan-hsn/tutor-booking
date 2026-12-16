@@ -40,12 +40,24 @@
                     {% endif %}
                 </div>
 
-                <div class="mb-4">
-                    <label for="{{ form.intro_video_url.id_for_label }}" class="form-label">{{ form.intro_video_url.label }}</label>
-                    {{ form.intro_video_url }}
-                    {% if form.intro_video_url.errors %}
-                    <div class="text-danger small mt-1">{{ form.intro_video_url.errors }}</div>
-                    {% endif %}
+                <div class="row g-3 mb-4">
+                    <div class="col-md-8">
+                        <label for="{{ form.intro_video_url.id_for_label }}" class="form-label">{{ form.intro_video_url.label }}</label>
+                        {{ form.intro_video_url }}
+                        {% if form.intro_video_url.errors %}
+                        <div class="text-danger small mt-1">{{ form.intro_video_url.errors }}</div>
+                        {% endif %}
+                    </div>
+                    <div class="col-md-4">
+                        <label for="{{ form.intro_video_aspect.id_for_label }}" class="form-label">{{ form.intro_video_aspect.label }}</label>
+                        {{ form.intro_video_aspect }}
+                        {% if form.intro_video_aspect.help_text %}
+                        <div class="form-text">{{ form.intro_video_aspect.help_text }}</div>
+                        {% endif %}
+                        {% if form.intro_video_aspect.errors %}
+                        <div class="text-danger small mt-1">{{ form.intro_video_aspect.errors }}</div>
+                        {% endif %}
+                    </div>
                 </div>
 
                 <div>

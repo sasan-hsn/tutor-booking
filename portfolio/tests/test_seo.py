@@ -32,6 +32,8 @@ class SitemapTests(TestCase):
             [
                 "https://englishwithmary.ir/",
                 "https://englishwithmary.ir/guide/",
+                "https://englishwithmary.ir/terms/",
+                "https://englishwithmary.ir/privacy/",
             ],
         )
 
@@ -62,6 +64,8 @@ class SitemapTests(TestCase):
         self.assertNotIn("example.com", body)
         self.assertIn("<loc>https://englishwithmary.ir/</loc>", body)
         self.assertIn("<loc>https://englishwithmary.ir/guide/</loc>", body)
+        self.assertIn("<loc>https://englishwithmary.ir/terms/</loc>", body)
+        self.assertIn("<loc>https://englishwithmary.ir/privacy/</loc>", body)
 
 
 class RobotsTxtTests(TestCase):
@@ -303,3 +307,38 @@ class PublicSeoMetaTagsTests(RoleTestCase):
             '<meta property="og:image" content="https://englishwithmary.ir/static/images/custom.png">',
             rendered,
         )
+
+
+class LegalPagesSEOTests(RoleTestCase):
+    """Public /terms/ and /privacy/ pages render editorial HTML with SEO tags."""
+
+    def setUp(self):
+        super().setUp()
+        self.teacher = self.teacher_user.teacher_profile
+        self.teacher.contact_email = "mary@example.com"
+        self.teacher.save(update_fields=["contact_email"])
+
+    def test_terms_page_renders_200_with_editorial_article_and_anchors(self):
+        response = self.client.get(reverse("portfolio:terms_of_service"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn("legal-article-card", html)
+        self.assertIn("legal-prose", html)
+        self.assertIn('id="cancellation-policy"', html)
+        self.assertIn('id="refund-policy"', html)
+        self.assertIn('id="packages"', html)
+        self.assertIn("Terms of Service", html)
+        self.assertIn('<link rel="canonical"', html)
+
+    def test_privacy_page_renders_200_with_dynamic_brand_and_contact_email(self):
+        response = self.client.get(reverse("portfolio:privacy_policy"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn("legal-article-card", html)
+        self.assertIn("legal-prose", html)
+        self.assertIn("Privacy Policy", html)
+        self.assertIn(f"English with {self.teacher.display_name}", html)
+        self.assertIn("mary@example.com", html)
+        self.assertIn("visitor_id", html)
+        self.assertIn("180", html)
+        self.assertIn('<link rel="canonical"', html)

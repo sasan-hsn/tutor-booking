@@ -62,13 +62,16 @@ class LegalTermsDocumentTests(SimpleTestCase):
         ]
         if "*.md" in lines or "**/*.md" in lines or "docs/" in lines:
             self.assertIn("!docs/legal/terms-of-service.md", lines)
+            self.assertIn("!docs/legal/privacy-policy.md", lines)
             md_idx = max(
                 idx
                 for idx, line in enumerate(lines)
                 if line in {"*.md", "**/*.md", "docs/"}
             )
             allow_idx = lines.index("!docs/legal/terms-of-service.md")
+            privacy_allow_idx = lines.index("!docs/legal/privacy-policy.md")
             self.assertGreater(allow_idx, md_idx)
+            self.assertGreater(privacy_allow_idx, md_idx)
 
     def test_terms_version_matches_settings(self):
         from accounts.legal import extract_terms_version, load_terms_markdown
@@ -202,3 +205,49 @@ class RenderTermsHtmlTests(SimpleTestCase):
         self.assertNotIn("##", rendered)
         self.assertNotIn("**", rendered)
         self.assertNotIn("`", rendered)
+
+    def test_render_terms_html_emits_expected_section_anchors(self):
+        from accounts.legal import load_terms_markdown, render_terms_html
+
+        rendered = render_terms_html(load_terms_markdown())
+        self.assertIn('id="cancellation-policy"', rendered)
+        self.assertIn('id="refund-policy"', rendered)
+        self.assertIn('id="packages"', rendered)
+
+    def test_privacy_document_loads_from_base_dir_and_discloses_accurate_stack(self):
+        from accounts.legal import (
+            get_privacy_document_path,
+            load_privacy_markdown,
+            render_privacy_html,
+        )
+
+        expected_path = settings.BASE_DIR / "docs" / "legal" / "privacy-policy.md"
+        self.assertEqual(get_privacy_document_path(), expected_path)
+        self.assertTrue(expected_path.is_file())
+
+        markdown_text = load_privacy_markdown()
+        self.assertIn("Privacy Policy", markdown_text)
+
+        rendered = render_privacy_html(
+            brand_title="English with Mary",
+            contact_email="mary@example.com",
+        )
+        validator = _HTMLStructureValidator()
+        validator.feed(rendered)
+        validator.close()
+
+        self.assertEqual(validator.errors, [])
+        self.assertNotIn("##", rendered)
+        self.assertNotIn("**", rendered)
+        self.assertNotIn("`", rendered)
+
+        self.assertIn("English with Mary", rendered)
+        self.assertIn("mary@example.com", rendered)
+        self.assertIn("PostgreSQL", rendered)
+        self.assertIn("session", rendered.lower())
+        self.assertIn("csrf", rendered.lower())
+        self.assertIn("Brevo", rendered)
+        self.assertIn("Sentry", rendered)
+        self.assertIn("YouTube", rendered)
+        self.assertIn("visitor_id", rendered)
+        self.assertIn("180", rendered)

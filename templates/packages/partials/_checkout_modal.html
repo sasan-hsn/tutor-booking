@@ -54,9 +54,9 @@
 
                     <div id="checkoutPartialBalanceNote" class="alert alert-info d-none small py-2 px-3 mb-3" role="note"></div>
 
-                    <div id="checkoutDustFloorNote" class="alert alert-info d-none small py-2 px-3 mb-3" role="note">
+                    <div id="checkoutDustFloorNote" class="alert alert-info d-none small py-2 px-3 mb-3 tabular-nums" role="note">
                         <i class="bi bi-info-circle me-1"></i>
-                        Your remaining balance needed is under $1.00. Because crypto transfers have a <strong>$1.00 minimum crypto transfer</strong>, this checkout will request $1.00 and keep the extra cents in your Available Balance.
+                        Your remaining balance needed is under ${{ dust_threshold|default:"1.00"|floatformat:2 }}. Because crypto transfers have a <strong>${{ dust_threshold|default:"1.00"|floatformat:2 }} minimum crypto transfer</strong>, this checkout will request ${{ dust_threshold|default:"1.00"|floatformat:2 }} and keep the extra cents in your Available Balance.
                     </div>
 
                     <div id="checkoutQuickFill20Box" class="alert alert-light border d-none small py-2 px-3 mb-0">
@@ -67,6 +67,12 @@
                         <button type="button" class="btn btn-sm btn-outline-sage w-100" id="checkoutQuickFill20Btn">
                             Deposit $20.00 instead (buy + keep remainder in wallet)
                         </button>
+                    </div>
+
+                    <div class="form-text text-muted mt-3 mb-0 tabular-nums" id="checkoutPaymentGuidanceNote">
+                        Instant USDT (BEP-20) checkout offers our best direct rate and pays only your exact remaining balance (${{ dust_threshold|default:"1.00"|floatformat:2 }} crypto transfer minimum; the ${{ topup_min_amount|default:"20.00"|floatformat:2 }} minimum applies only to general wallet top-ups).
+                        Prefer another payment method?
+                        <a href="{% if payment_fallback_chat_url %}{{ payment_fallback_chat_url }}{% else %}{% url 'chat:inbox' %}{% endif %}" class="fw-semibold">Message the teacher to coordinate an alternative</a>.
                     </div>
                 </div>
 

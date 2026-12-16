@@ -113,6 +113,26 @@ function initYouTubeFacades() {
     });
 }
 
+function initCancellationHashModal() {
+    if (
+        typeof window === 'undefined' ||
+        !window.location ||
+        window.location.hash !== '#cancellation-policy'
+    ) {
+        return false;
+    }
+    const modalEl = document.getElementById('cancellationPolicyModal');
+    if (!modalEl || typeof bootstrap === 'undefined' || !bootstrap.Modal) {
+        return false;
+    }
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    if (modal && typeof modal.show === 'function') {
+        modal.show();
+        return true;
+    }
+    return false;
+}
+
 /* --------------------------------------------------------------------------
    3. UI Components (Horizontal Scroll & Carousels)
    -------------------------------------------------------------------------- */
@@ -4284,6 +4304,7 @@ if (typeof document !== 'undefined') {
         initSignupTimezoneDetection();
         initPasswordToggles();
         initYouTubeFacades();
+        initCancellationHashModal();
         initLessonCardsScroll();
         initWeekNav();
         initTermsAcceptanceModal();
@@ -4343,6 +4364,7 @@ if (typeof module !== 'undefined' && module.exports) {
         initPasswordToggles,
         initSignupTimezoneDetection,
         initYouTubeFacades,
+        initCancellationHashModal,
         initSettingsToasts,
         initAutoOpenModals,
         initScheduleModal,

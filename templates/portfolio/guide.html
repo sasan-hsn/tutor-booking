@@ -196,7 +196,7 @@
                                 <div>
                                     <div class="fw-semibold">Choose your amount</div>
                                     <p class="text-muted small mb-0 tabular-nums">
-                                        Click <strong>Add Funds</strong> in your Wallet, pick a quick chip or enter at least <strong>${{ min_topup_amount|floatformat:2 }} {{ currency }}</strong>, and press <strong>Continue</strong> to open a {{ topup_expiry_hours }}-hour <strong>Top-Up Order</strong>.
+                                        Click <strong>Add Funds</strong> in your Wallet, pick a quick chip or enter at least <strong>${{ min_topup_amount|floatformat:2 }} {{ currency }}</strong>, and press <strong>Continue</strong> to open a {{ topup_expiry_hours }}-hour <strong>Top-Up Order</strong>. The ${{ min_topup_amount|floatformat:2 }} minimum applies only to general wallet top-ups—direct single-lesson and package checkouts start at <strong>${{ dust_threshold|default:"1.00"|floatformat:2 }} {{ currency }}</strong> for the exact price due.
                                     </p>
                                 </div>
                             </li>
@@ -233,15 +233,17 @@
                             <div class="d-flex align-items-start gap-2">
                                 <i class="bi bi-chat-dots-fill text-primary-brand mt-1 flex-shrink-0" aria-hidden="true"></i>
                                 <div class="small">
-                                    <strong>Need help with your USDT transfer or manual confirmation?</strong>
+                                    <strong>Need help with USDT or prefer another payment method?</strong>
                                     <span class="text-muted d-block mt-1">
-                                        All self-serve top-ups use <strong>USDT on BNB Smart Chain (BEP-20)</strong>. If your exchange sent an internal transfer without a TXID, use <strong>Submit manual confirmation</strong> (a <strong>Payment Claim</strong>) on your Top-Up Order—or message your teacher in
-                                        {% if user.is_authenticated %}
-                                        <a href="{% url 'chat:inbox' %}" class="fw-semibold">Messages</a>
+                                        All self-serve checkouts and top-ups use <strong>USDT on BNB Smart Chain (BEP-20)</strong> for our best direct rate. If your exchange sent an internal transfer without a TXID, use <strong>Submit manual confirmation</strong> (a <strong>Payment Claim</strong>) on your Top-Up Order. Prefer another payment method?
+                                        {% if is_student and payment_fallback_chat_url %}
+                                        <a href="{{ payment_fallback_chat_url }}" class="fw-semibold">Message the teacher to coordinate an alternative</a>
+                                        {% elif user.is_authenticated %}
+                                        <a href="{% url 'chat:inbox' %}" class="fw-semibold">Message the teacher to coordinate an alternative</a>
                                         {% else %}
-                                        Messages
+                                        <a href="#contact" class="fw-semibold">Message the teacher to coordinate an alternative</a>
                                         {% endif %}
-                                        when direct coordination or a <strong>Manual Top-Up</strong> is needed.
+                                        via direct coordination or a <strong>Manual Top-Up</strong>.
                                     </span>
                                 </div>
                             </div>
@@ -259,7 +261,7 @@
                                     <span class="guide-flow-icon"><i class="bi bi-cash-stack" aria-hidden="true"></i></span>
                                     <div class="min-w-0">
                                         <div class="small fw-semibold">1. Enter Amount</div>
-                                        <div class="text-muted tabular-nums guide-diagram-meta">Min ${{ min_topup_amount|floatformat:2 }} {{ currency }} · Valid {{ topup_expiry_hours }}h</div>
+                                        <div class="text-muted tabular-nums guide-diagram-meta">Wallet min ${{ min_topup_amount|floatformat:2 }} {{ currency }} (Checkouts ${{ dust_threshold|default:"1.00"|floatformat:2 }}+) · Valid {{ topup_expiry_hours }}h</div>
                                     </div>
                                 </div>
                                 <div class="guide-flow-row is-highlight">

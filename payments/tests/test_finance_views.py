@@ -789,13 +789,13 @@ class ManualTopUpViewTests(RoleTestCase):
         self.assertFalse(conflicting.json()["success"])
         self.assertEqual(Payment.objects.filter(tenant=self.tenant).count(), 1)
 
-    def test_manual_topup_below_min_amount_rejected(self):
+    def test_manual_topup_below_dust_threshold_rejected(self):
         url = reverse("payments:manual_topup")
         response = self.teacher_client.post(
             url,
             {
                 "student": self.student_user.id,
-                "amount": "10.00",
+                "amount": "0.99",
                 "reference_id": "LOW_AMT_001",
                 "idempotency_key": "44444444-4444-4444-8444-444444444444",
             },
@@ -805,6 +805,23 @@ class ManualTopUpViewTests(RoleTestCase):
         self.assertFalse(data["success"])
         self.assertIn("amount", data["errors"])
         self.assertFalse(Payment.objects.filter(tenant=self.tenant).exists())
+
+    def test_manual_topup_allows_verified_amount_at_or_above_dust_threshold(self):
+        url = reverse("payments:manual_topup")
+        response = self.teacher_client.post(
+            url,
+            {
+                "student": self.student_user.id,
+                "amount": "15.00",
+                "reference_id": "SINGLE_LESSON_15",
+                "idempotency_key": "44444444-4444-4444-8444-444444444445",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertTrue(data["success"])
+        wallet = Wallet.objects.get(tenant=self.tenant, user=self.student_user)
+        self.assertEqual(wallet.settled_balance, Decimal("15.00"))
 
     def test_manual_topup_for_claimed_order_completes_order(self):
         now = timezone.now()

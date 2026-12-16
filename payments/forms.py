@@ -9,14 +9,22 @@ from django.utils import timezone
 
 from accounts.models import get_default_min_topup_amount
 from booking.models import Booking
+from packages.models import PackageOffer
+from packages.services import (
+    list_resolvable_manual_topup_offers,
+    resolve_offer_price,
+    validate_manual_topup_offer_eligibility,
+)
 from payments.models import Payment
 from payments.services import (
     DUPLICATE_PAYOUT_EXTERNAL_REF_ERROR,
     build_manual_external_id,
+    get_dust_threshold,
     get_user_display_name,
     has_duplicate_payout_external_ref,
     validate_bep20_address,
 )
+from wallet.models import Wallet
 
 User = get_user_model()
 
@@ -74,6 +82,31 @@ class StudentChoiceField(forms.ModelChoiceField):
         return display
 
 
+class ManualTopUpOfferChoiceField(forms.ModelChoiceField):
+    """Displays active PackageOffer title, lesson details, and resolved price."""
+
+    def __init__(self, *args, resolved_prices=None, **kwargs):
+        self.resolved_prices = resolved_prices or {}
+        super().__init__(*args, **kwargs)
+
+    def label_from_instance(self, obj):
+        visibility_tag = (
+            " [Private]" if obj.visibility == PackageOffer.Visibility.PRIVATE else ""
+        )
+        resolved = self.resolved_prices.get(obj.id)
+        if resolved is None:
+            try:
+                resolved = resolve_offer_price(obj)
+            except ValidationError:
+                resolved = None
+        price_suffix = f" (${resolved.total_price:.2f})" if resolved is not None else ""
+        return (
+            f"{obj.title}{visibility_tag} — "
+            f"{obj.lesson_count}x {obj.duration_minutes}m"
+            f"{price_suffix}"
+        )
+
+
 class ManualTopUpForm(forms.Form):
     """Validates teacher-initiated manual top-up submissions."""
 
@@ -89,6 +122,18 @@ class ManualTopUpForm(forms.Form):
             }
         ),
     )
+    target_offer = ManualTopUpOfferChoiceField(
+        queryset=PackageOffer.objects.none(),
+        required=False,
+        empty_label="Wallet balance only (or single lesson)",
+        label="Activate Lesson Package (Optional)",
+        widget=forms.Select(
+            attrs={
+                "class": "form-select",
+                "id": "manualTopupTargetOffer",
+            }
+        ),
+    )
     amount = forms.DecimalField(
         max_digits=10,
         decimal_places=2,
@@ -97,7 +142,7 @@ class ManualTopUpForm(forms.Form):
                 "class": "form-control",
                 "id": "manualTopupAmount",
                 "step": "0.01",
-                "placeholder": "20.00",
+                "placeholder": "15.00",
                 "required": True,
             }
         ),
@@ -142,13 +187,34 @@ class ManualTopUpForm(forms.Form):
             is_staff=False,
             is_superuser=False,
         ).order_by("first_name", "last_name", "username")
-        self.fields["amount"].widget.attrs["min"] = f"{self._min_topup_amount():.2f}"
+        if tenant is not None:
+            resolvables = list_resolvable_manual_topup_offers(tenant)
+            resolvable_ids = [offer.id for offer, _ in resolvables]
+            self.fields["target_offer"].resolved_prices = {
+                offer.id: resolved for offer, resolved in resolvables
+            }
+            self.fields["target_offer"].queryset = PackageOffer.objects.filter(
+                id__in=resolvable_ids
+            ).order_by("visibility", "duration_minutes", "lesson_count", "title")
+        self.fields["amount"].widget.attrs["min"] = f"{self._dust_threshold():.2f}"
+
+    def _dust_threshold(self) -> Decimal:
+        return get_dust_threshold()
 
     def _min_topup_amount(self) -> Decimal:
         return _resolve_min_topup_amount(self.tenant)
 
     def clean_amount(self) -> Decimal:
-        return _validate_min_topup_amount(self.cleaned_data["amount"], self.tenant)
+        amount = self.cleaned_data["amount"]
+        dust_floor = self._dust_threshold()
+        currency = self.tenant.default_currency if self.tenant is not None else "USD"
+        if amount <= Decimal("0.00"):
+            raise ValidationError("Amount must be greater than zero.")
+        if amount < dust_floor:
+            raise ValidationError(
+                f"Amount must be at least ${dust_floor:.2f} {currency}."
+            )
+        return amount
 
     def clean_reference_id(self) -> str:
         ref = (self.cleaned_data.get("reference_id") or "").strip()
@@ -176,6 +242,44 @@ class ManualTopUpForm(forms.Form):
                 ).first()
                 if conflicting is not None:
                     self.add_error("reference_id", DUPLICATE_IDEMPOTENCY_ERROR)
+
+        target_offer = cleaned_data.get("target_offer")
+        student = cleaned_data.get("student")
+        amount = cleaned_data.get("amount")
+        if target_offer is not None and student is not None and self.tenant is not None:
+            try:
+                resolved = validate_manual_topup_offer_eligibility(
+                    tenant=self.tenant,
+                    student=student,
+                    target_offer=target_offer,
+                )
+            except ValidationError as exc:
+                self.add_error("target_offer", exc)
+            else:
+                wallet = Wallet.objects.filter(tenant=self.tenant, user=student).first()
+                if wallet is not None and wallet.is_frozen:
+                    self.add_error(
+                        None,
+                        "Student wallet is currently frozen and cannot activate a package.",
+                    )
+                elif amount is not None:
+                    available = (
+                        wallet.available_balance
+                        if wallet is not None
+                        else Decimal("0.00")
+                    )
+                    if available + amount < resolved.total_price:
+                        shortfall = (resolved.total_price - available).quantize(
+                            Decimal("0.01")
+                        )
+                        self.add_error(
+                            "amount",
+                            (
+                                f"Student available balance (${available:.2f}) plus top-up "
+                                f"(${amount:.2f}) is below the ${resolved.total_price:.2f} "
+                                f"package price (at least ${shortfall:.2f} needed)."
+                            ),
+                        )
 
         return cleaned_data
 

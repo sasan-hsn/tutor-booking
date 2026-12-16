@@ -1,0 +1,47 @@
+{% extends 'landing_base.html' %}
+
+{% block title %}{{ seo_title|default:default_seo_title }}{% endblock %}
+{% block meta_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
+{% block og_title %}{{ seo_title|default:default_seo_title }}{% endblock %}
+{% block og_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
+
+{% block page_content %}
+<section class="legal-hero border-bottom">
+    <div class="container max-w-5xl px-4 py-5">
+        <div class="d-flex flex-column gap-3">
+            <div>
+                <a href="{% url 'portfolio:landing_page' %}" class="nav-link-custom small fw-semibold text-decoration-none d-inline-flex align-items-center gap-1">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                    <span>Back to Home</span>
+                </a>
+            </div>
+            <div>
+                <span class="guide-eyebrow mb-2">{{ document_eyebrow }}</span>
+                <h1 class="fw-bold mb-2">{{ document_title }}</h1>
+                <p class="text-muted mb-3" style="max-width: 42rem;">{{ document_subtitle }}</p>
+                <div class="d-flex flex-wrap align-items-center gap-3">
+                    {% if document_meta %}
+                    <span class="legal-meta-pill">{{ document_meta }}</span>
+                    {% endif %}
+                    {% if other_legal_url %}
+                    <a href="{{ other_legal_url }}" class="nav-link-custom small fw-semibold text-decoration-none d-inline-flex align-items-center gap-1">
+                        <span>{{ other_legal_label }}</span>
+                        <span aria-hidden="true">&rarr;</span>
+                    </a>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="legal-body-section py-4 py-md-5">
+    <div class="container max-w-5xl px-4">
+        <article class="legal-article-card p-4 p-md-5 mx-auto">
+            <div class="legal-prose">
+                {{ document_html }}
+            </div>
+        </article>
+    </div>
+</section>
+{% endblock %}

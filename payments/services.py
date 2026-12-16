@@ -69,10 +69,14 @@ ACTIVE_ORDER_LOCKING_PAYMENT_STATUSES = (
 )
 
 
-def _dust_threshold() -> Decimal:
+def get_dust_threshold() -> Decimal:
+    """Return the configured minimum single crypto/verified transfer floor."""
     return Decimal(str(getattr(settings, "DUST_THRESHOLD", Decimal("1.00")))).quantize(
         Decimal("0.01")
     )
+
+
+_dust_threshold = get_dust_threshold
 
 
 def _validate_topup_amount(
@@ -1579,16 +1583,18 @@ def process_manual_topup(
     """
     from packages.services import validate_manual_topup_offer_eligibility
 
+    _validate_topup_amount(
+        tenant,
+        amount,
+        tenant.default_currency,
+        bypass_min_topup=True,
+    )
     if target_offer is not None:
-        if not isinstance(amount, Decimal) or amount <= Decimal("0.00"):
-            raise ValidationError("Amount must be greater than zero.")
         validate_manual_topup_offer_eligibility(
             tenant=tenant,
             student=student,
             target_offer=target_offer,
         )
-    else:
-        _validate_topup_amount(tenant, amount, tenant.default_currency)
 
     if not reference_id or not reference_id.strip():
         raise ValidationError("Reference ID cannot be empty.")

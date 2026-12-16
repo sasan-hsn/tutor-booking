@@ -72,14 +72,57 @@
         }
     }
 
+    function getManualTopupOfferMap(elements) {
+        if (!elements.manualTopupOfferData || !elements.manualTopupOfferData.textContent) {
+            return {};
+        }
+        try {
+            const parsed = JSON.parse(elements.manualTopupOfferData.textContent);
+            return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch (err) {
+            return {};
+        }
+    }
+
+    function syncManualTopupOfferSelection(elements, options) {
+        const selectedId = elements.manualTopupTargetOffer
+            ? String(elements.manualTopupTargetOffer.value || '')
+            : '';
+        const offerMap = getManualTopupOfferMap(elements);
+        const offer = selectedId ? offerMap[selectedId] : null;
+        if (!offer) {
+            if (elements.manualTopupOfferHint) {
+                elements.manualTopupOfferHint.textContent = '';
+                elements.manualTopupOfferHint.classList.add('d-none');
+            }
+            return;
+        }
+        if (elements.manualTopupOfferHint) {
+            elements.manualTopupOfferHint.textContent = (
+                `Package total: $${offer.total_price} ${offer.currency} — activates automatically when wallet balance + top-up reaches $${offer.total_price}.`
+            );
+            elements.manualTopupOfferHint.classList.remove('d-none');
+        }
+        if (
+            options
+            && options.autoFillAmount
+            && elements.manualTopupAmount
+            && !String(elements.manualTopupAmount.value || '').trim()
+        ) {
+            elements.manualTopupAmount.value = String(offer.total_price || '');
+        }
+    }
+
     function setFormValues(elements, values) {
         if (elements.manualTopupStudent) elements.manualTopupStudent.value = String(values.studentId || '');
+        if (elements.manualTopupTargetOffer) elements.manualTopupTargetOffer.value = String(values.targetOfferId || '');
         if (elements.manualTopupAmount) elements.manualTopupAmount.value = String(values.amount || '');
         if (elements.manualTopupReference) elements.manualTopupReference.value = String(values.reference || '');
         if (elements.manualTopupNotes) elements.manualTopupNotes.value = String(values.notes || '');
         if (elements.manualTopupIdempotencyKey) {
             elements.manualTopupIdempotencyKey.value = generateIdempotencyToken();
         }
+        syncManualTopupOfferSelection(elements, { autoFillAmount: false });
         clearErrorAlert(elements.manualTopupErrorAlert);
     }
 
@@ -642,6 +685,9 @@
             manualTopupModal: documentRef.getElementById('manualTopupModal'),
             manualTopupForm: documentRef.getElementById('manualTopupForm'),
             manualTopupStudent: documentRef.getElementById('manualTopupStudent'),
+            manualTopupTargetOffer: documentRef.getElementById('manualTopupTargetOffer'),
+            manualTopupOfferHint: documentRef.getElementById('manualTopupOfferHint'),
+            manualTopupOfferData: documentRef.getElementById('manualTopupOfferData'),
             manualTopupAmount: documentRef.getElementById('manualTopupAmount'),
             manualTopupReference: documentRef.getElementById('manualTopupReference'),
             manualTopupNotes: documentRef.getElementById('manualTopupNotes'),
@@ -744,6 +790,12 @@
         if (elements.openManualTopupBtn) {
             elements.openManualTopupBtn.addEventListener('click', function () {
                 resetManualTopupForm(elements);
+            });
+        }
+
+        if (elements.manualTopupTargetOffer) {
+            elements.manualTopupTargetOffer.addEventListener('change', function () {
+                syncManualTopupOfferSelection(elements, { autoFillAmount: true });
             });
         }
 

@@ -442,10 +442,15 @@ class StudentWalletDashboardViewTests(RoleTestCase):
         self.assertEqual(response.status_code, 200)
         html = response.content.decode("utf-8")
         self.assertNotIn("coming soon", html.lower())
-        self.assertIn("Don't use USDT?", html)
-        self.assertIn("Message your teacher", html)
-        self.assertIn("to add balance directly.", html)
-        self.assertIn(reverse("chat:inbox"), html)
+        self.assertNotIn("Don't use USDT?", html)
+        self.assertIn("Prefer another payment method?", html)
+        self.assertIn("Message the teacher to coordinate an alternative", html)
+        start_url = reverse(
+            "chat:start_conversation",
+            kwargs={"username": self.teacher_user.username},
+        )
+        self.assertIn(f'href="{start_url}?draft=', html)
+        self.assertIn("$1.00", html)
         self.assertIn("1. Confirm network", html)
         self.assertIn("2. Send exact amount", html)
         self.assertIn("3. Verify transfer", html)

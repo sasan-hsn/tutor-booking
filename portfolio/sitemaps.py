@@ -12,13 +12,22 @@ class StaticViewSitemap(Sitemap):
     changefreq = "weekly"
 
     def items(self):
-        return ["portfolio:landing_page", "portfolio:visual_guide"]
+        return [
+            "portfolio:landing_page",
+            "portfolio:visual_guide",
+            "portfolio:terms_of_service",
+            "portfolio:privacy_policy",
+        ]
 
     def location(self, item):
         return reverse(item)
 
     def priority(self, item):
-        return 1.0 if item == "portfolio:landing_page" else 0.8
+        if item == "portfolio:landing_page":
+            return 1.0
+        if item == "portfolio:visual_guide":
+            return 0.8
+        return 0.5
 
     def get_urls(self, page=1, site=None, protocol=None):
         host = site.domain if site is not None else None

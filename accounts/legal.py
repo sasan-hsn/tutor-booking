@@ -24,6 +24,42 @@ def load_terms_markdown() -> str:
     return get_terms_document_path().read_text(encoding="utf-8")
 
 
+def get_privacy_document_path() -> Path:
+    """Return the absolute path to the platform Privacy Policy Markdown file."""
+    return Path(settings.BASE_DIR) / "docs" / "legal" / "privacy-policy.md"
+
+
+def load_privacy_markdown() -> str:
+    """Load and return the raw Markdown text of the Privacy Policy document."""
+    return get_privacy_document_path().read_text(encoding="utf-8")
+
+
+def _slugify_heading_anchor(
+    heading_text: str,
+    seen_anchors: set[str],
+    *,
+    use_terms_anchors: bool = True,
+) -> str:
+    """Resolve deterministic semantic or slugified anchor IDs for h2 headings."""
+    lowered = heading_text.lower()
+    if use_terms_anchors and "cancellation policy" in lowered:
+        base = "cancellation-policy"
+    elif use_terms_anchors and "refund" in lowered and "payout policy" in lowered:
+        base = "refund-policy"
+    elif use_terms_anchors and "lesson packages" in lowered:
+        base = "packages"
+    else:
+        base = re.sub(r"[^a-z0-9]+", "-", lowered).strip("-") or "section"
+
+    candidate = base
+    suffix = 2
+    while candidate in seen_anchors:
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    seen_anchors.add(candidate)
+    return candidate
+
+
 def extract_terms_version(markdown_text: str) -> str:
     """Extract the Version identifier from the Terms of Service header."""
     match = _VERSION_PATTERN.search(markdown_text)
@@ -45,11 +81,16 @@ def _render_inline(text: str) -> str:
     return "".join(rendered_parts)
 
 
-def render_terms_html(markdown_text: str) -> SafeString:
-    """Safely render flat Markdown text into escaped HTML for modal display."""
+def render_legal_markdown_html(
+    markdown_text: str,
+    *,
+    use_terms_anchors: bool = True,
+) -> SafeString:
+    """Safely render flat legal Markdown text into escaped HTML with anchored headings."""
     blocks: list[str] = []
     paragraph_lines: list[str] = []
     list_items: list[str] = []
+    seen_anchors: set[str] = set()
 
     def flush_paragraph() -> None:
         if paragraph_lines:
@@ -83,8 +124,17 @@ def render_terms_html(markdown_text: str) -> SafeString:
         if heading_match:
             flush_all()
             level = len(heading_match.group(1))
-            text = _render_inline(heading_match.group(2).strip())
-            blocks.append(f"<h{level}>{text}</h{level}>")
+            raw_heading = heading_match.group(2).strip()
+            text = _render_inline(raw_heading)
+            if level == 2:
+                anchor_id = _slugify_heading_anchor(
+                    raw_heading,
+                    seen_anchors,
+                    use_terms_anchors=use_terms_anchors,
+                )
+                blocks.append(f'<h2 id="{anchor_id}">{text}</h2>')
+            else:
+                blocks.append(f"<h{level}>{text}</h{level}>")
             continue
 
         if line.startswith("- "):
@@ -97,6 +147,37 @@ def render_terms_html(markdown_text: str) -> SafeString:
 
     flush_all()
     return mark_safe("\n".join(blocks))
+
+
+def render_terms_html(markdown_text: str) -> SafeString:
+    """Safely render Terms of Service Markdown into HTML with policy anchors."""
+    return render_legal_markdown_html(markdown_text, use_terms_anchors=True)
+
+
+def render_privacy_html(
+    *,
+    brand_title: str = "Our Tutoring Platform",
+    contact_email: str = "",
+) -> SafeString:
+    """Render the Privacy Policy Markdown with dynamic tenant branding and contact info."""
+    clean_brand = (
+        (brand_title or "Our Tutoring Platform")
+        .strip()
+        .replace("`", "'")
+        .replace("**", "")
+    )
+    clean_email = (contact_email or "").strip().replace("`", "'").replace("**", "")
+    contact_info = (
+        f"email at {clean_email}"
+        if clean_email
+        else "the contact options listed in the footer"
+    )
+    markdown_text = (
+        load_privacy_markdown()
+        .replace("[[BRAND_TITLE]]", clean_brand)
+        .replace("[[CONTACT_INFO]]", contact_info)
+    )
+    return render_legal_markdown_html(markdown_text, use_terms_anchors=False)
 
 
 def get_default_tenant(*, teacher=None):

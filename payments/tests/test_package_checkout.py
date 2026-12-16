@@ -1163,16 +1163,95 @@ class ManualTopUpOfferIntegrationTests(TestCase):
         )
         self.private_offer.eligible_students.add(self.student)
 
-    def test_teacher_finance_omits_target_offer_ui_and_manual_topup_form_excludes_field(
+    def test_teacher_finance_exposes_optional_target_offer_and_validates_offer_constraints(
         self,
     ):
         from payments.forms import ManualTopUpForm
 
         resp = self.teacher_client.get(reverse("payments:teacher_finance"))
         self.assertEqual(resp.status_code, 200)
-        self.assertNotContains(resp, "manualTopupTargetOffer")
-        self.assertNotContains(resp, "manualTopupOfferData")
-        self.assertNotIn("target_offer", ManualTopUpForm(tenant=self.tenant).fields)
+        self.assertContains(resp, 'id="manualTopupTargetOffer"')
+        self.assertContains(resp, 'id="manualTopupOfferData"')
+        self.assertIn("target_offer", ManualTopUpForm(tenant=self.tenant).fields)
+
+        # General verified single-lesson coordination ($5.00 >= $1.00) valid without target_offer
+        valid_form = ManualTopUpForm(
+            data={
+                "student": str(self.student.id),
+                "amount": "5.00",
+                "reference_id": "form-single-5",
+            },
+            tenant=self.tenant,
+        )
+        self.assertTrue(valid_form.is_valid(), valid_form.errors)
+
+        # Under $1.00 rejected
+        dust_form = ManualTopUpForm(
+            data={
+                "student": str(self.student.id),
+                "amount": "0.99",
+                "reference_id": "form-dust-99",
+            },
+            tenant=self.tenant,
+        )
+        self.assertFalse(dust_form.is_valid())
+        self.assertIn("amount", dust_form.errors)
+
+        # Insufficient combined balance rejected cleanly in POST
+        low_res = self.teacher_client.post(
+            reverse("payments:manual_topup"),
+            {
+                "student": str(self.other_student.id),
+                "target_offer": str(self.public_offer.id),
+                "amount": "10.00",
+                "reference_id": "low-combined-10",
+                "idempotency_key": "00000000-0000-4000-8000-000000000501",
+            },
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(low_res.status_code, 400)
+        self.assertIn("amount", low_res.json()["errors"])
+
+        # Unauthorized PRIVATE offer rejected in POST
+        priv_res = self.teacher_client.post(
+            reverse("payments:manual_topup"),
+            {
+                "student": str(self.other_student.id),
+                "target_offer": str(self.private_offer.id),
+                "amount": "30.00",
+                "reference_id": "unauth-priv-30",
+                "idempotency_key": "00000000-0000-4000-8000-000000000502",
+            },
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(priv_res.status_code, 400)
+        self.assertIn("target_offer", priv_res.json()["errors"])
+
+        # Authorized offer + full amount activates package atomically
+        with self.captureOnCommitCallbacks(execute=True):
+            ok_res = self.teacher_client.post(
+                reverse("payments:manual_topup"),
+                {
+                    "student": str(self.student.id),
+                    "target_offer": str(self.public_offer.id),
+                    "amount": "95.00",
+                    "reference_id": "full-pack-95",
+                    "idempotency_key": "00000000-0000-4000-8000-000000000503",
+                },
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+        self.assertEqual(ok_res.status_code, 200)
+        payload = ok_res.json()
+        self.assertTrue(payload["success"])
+        self.assertIsNotNone(payload.get("student_package_id"))
+        self.assertTrue(
+            StudentPackage.objects.filter(
+                id=payload["student_package_id"],
+                tenant=self.tenant,
+                student=self.student,
+                source_offer=self.public_offer,
+            ).exists()
+        )
 
     def test_manual_topup_service_exact_shortfall_below_min_topup(self):
         from payments.services import process_manual_topup

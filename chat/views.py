@@ -1,5 +1,6 @@
 import json
 import logging
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
@@ -141,6 +142,11 @@ def _get_teacher_inbox_items(teacher_user, active_conversation=None, limit=None)
     return inbox_items
 
 
+def _extract_draft_param(request) -> str:
+    """Extract and cap optional initial composer draft query text."""
+    return (request.GET.get("draft") or "").strip()[:500]
+
+
 def _render_conversation_detail(request, conversation):
     """
     Shared renderer for conversation timeline.
@@ -202,6 +208,7 @@ def _render_conversation_detail(request, conversation):
             request.user, active_conversation=conversation
         )
 
+    draft_message = _extract_draft_param(request)
     context = {
         "conversation": conversation,
         "counterpart": counterpart,
@@ -214,6 +221,7 @@ def _render_conversation_detail(request, conversation):
         "upcoming_booking": upcoming_booking,
         "conversations": conversations,
         "active_conversation": conversation,
+        "draft_message": draft_message,
     }
     return render(request, "chat/conversation_detail.html", context)
 
@@ -326,7 +334,14 @@ def start_conversation(request, username):
         logger.warning("Conversation creation validation failed: %s", exc)
         return HttpResponseForbidden("Cannot create conversation.")
 
-    return redirect("chat:conversation_detail", conversation_id=conversation.id)
+    draft = _extract_draft_param(request)
+    target_url = reverse(
+        "chat:conversation_detail",
+        kwargs={"conversation_id": conversation.id},
+    )
+    if draft:
+        return redirect(f"{target_url}?{urlencode({'draft': draft})}")
+    return redirect(target_url)
 
 
 @login_required

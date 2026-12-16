@@ -79,3 +79,28 @@ class VisualGuideViewTests(RoleTestCase):
         self.assertContains(response, "How to Book a Lesson")
         self.assertContains(response, "How to Add Funds")
         self.assertContains(response, "How Lesson Packages &amp; Credits Work")
+
+    def test_guide_clarifies_min_topup_scoping_dust_floor_and_draft_fallback(self):
+        self.tenant.min_topup_amount = Decimal("24.00")
+        self.tenant.save(update_fields=["min_topup_amount"])
+        start_url = reverse(
+            "chat:start_conversation",
+            kwargs={"username": self.teacher_user.username},
+        )
+
+        guest_res = self.client.get(reverse("portfolio:visual_guide"))
+        self.assertEqual(guest_res.status_code, 200)
+        guest_html = guest_res.content.decode()
+        self.assertIn("$24.00", guest_html)
+        self.assertIn("$1.00", guest_html)
+        self.assertIn("best direct rate", guest_html.lower())
+        self.assertIn("Prefer another payment method?", guest_html)
+        self.assertIn("Message the teacher to coordinate an alternative", guest_html)
+        self.assertIn('href="#contact"', guest_html)
+        self.assertNotIn("paypal", guest_html.lower())
+
+        student_res = self.student_client.get(reverse("portfolio:visual_guide"))
+        self.assertEqual(student_res.status_code, 200)
+        student_html = student_res.content.decode()
+        self.assertIn(f'href="{start_url}?draft=', student_html)
+        self.assertIn("Message the teacher to coordinate an alternative", student_html)

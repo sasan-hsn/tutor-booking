@@ -13,4 +13,5 @@ media/
 *.md
 !docs/legal/
 !docs/legal/terms-of-service.md
+!docs/legal/privacy-policy.md
 .github/

@@ -626,23 +626,25 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
         self.assertEqual(prev_res.status_code, 200)
         self.assertEqual(prev_res.json()["refund_amount"], "95.00")
 
-    def test_teacher_finance_renders_clean_manual_topup_form_without_target_offer_ui(
+    def test_teacher_finance_renders_manual_topup_target_offer_and_credits_sub_topup_amount(
         self,
     ):
         res = self.teacher_client.get(reverse("payments:teacher_finance"))
         self.assertEqual(res.status_code, 200)
         html = res.content.decode()
         self.assertIn('id="manualTopupForm"', html)
-        self.assertNotIn('id="manualTopupTargetOffer"', html)
-        self.assertNotIn('id="manualTopupOfferData"', html)
+        self.assertIn('id="manualTopupTargetOffer"', html)
+        self.assertIn('id="manualTopupOfferData"', html)
+        self.assertIn("$1.00", html)
 
+        # Single-lesson verified amount below $20 min_topup_amount succeeds cleanly
         ajax_res = self.teacher_client.post(
             reverse("payments:manual_topup"),
             {
                 "student": str(self.student_user.id),
-                "amount": "25.00",
+                "amount": "15.00",
                 "reference_id": "refresh-bal-check",
-                "notes": "Cash deposit",
+                "notes": "Direct lesson coordination",
                 "idempotency_key": "00000000-0000-4000-8000-000000000123",
             },
             HTTP_X_REQUESTED_WITH="XMLHttpRequest",
@@ -650,7 +652,36 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
         self.assertEqual(ajax_res.status_code, 200)
         ajax_payload = ajax_res.json()
         self.assertTrue(ajax_payload["success"])
-        self.assertNotIn("manual_topup_offer_data", ajax_payload)
+        self.assertIsNone(ajax_payload.get("student_package_id"))
+
+        # Selecting target_offer activates package directly when combined balance covers offer
+        wallet = get_or_create_wallet(
+            tenant=self.tenant, user=self.student_user, currency="USD"
+        )
+        credit_wallet(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("75.00"),
+            idempotency_key="seed-ui-75",
+            reference_id="seed-ui-75",
+            description="Seed 75",
+        )
+        pkg_res = self.teacher_client.post(
+            reverse("payments:manual_topup"),
+            {
+                "student": str(self.student_user.id),
+                "target_offer": str(self.standard_50.id),
+                "amount": "5.00",
+                "reference_id": "pkg-shortfall-5",
+                "notes": "Remainder for 5-pack",
+                "idempotency_key": "00000000-0000-4000-8000-000000000124",
+            },
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(pkg_res.status_code, 200)
+        pkg_payload = pkg_res.json()
+        self.assertTrue(pkg_payload["success"])
+        self.assertIsNotNone(pkg_payload.get("student_package_id"))
 
     def test_eligible_students_picker_excludes_admin_and_uses_list_markup(self):
         from packages.forms import CustomPackageOfferForm
@@ -1017,3 +1048,19 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
         btn_snippet = html[max(0, btn_start - 120) : btn_start + 120]
         self.assertIn("btn-outline-secondary", btn_snippet)
         self.assertNotIn("opacity-50", btn_snippet)
+
+    def test_checkout_modal_displays_scoping_note_and_payment_fallback_with_draft(self):
+        start_url = reverse(
+            "chat:start_conversation",
+            kwargs={"username": self.teacher_user.username},
+        )
+        res = self.student_client.get(reverse("packages:student_packages"))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode()
+        self.assertIn('id="packageCheckoutModal"', html)
+        self.assertIn("$20.00", html)
+        self.assertIn("$1.00", html)
+        self.assertIn("best direct rate", html.lower())
+        self.assertIn("Prefer another payment method?", html)
+        self.assertIn("Message the teacher to coordinate an alternative", html)
+        self.assertIn(f'href="{start_url}?draft=', html)

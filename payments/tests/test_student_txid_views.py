@@ -584,8 +584,16 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
         self.assertContains(resp, "Payment Method")
         self.assertContains(resp, "USDT (BNB Smart Chain &middot; BEP-20)")
         self.assertNotContains(resp, "coming soon")
-        self.assertContains(resp, "Don't use USDT?")
-        self.assertContains(resp, f'href="{reverse("chat:inbox")}"')
+        self.assertNotContains(resp, "Don't use USDT?")
+        self.assertContains(resp, "Prefer another payment method?")
+        self.assertContains(resp, "Message the teacher to coordinate an alternative")
+        start_url = reverse(
+            "chat:start_conversation",
+            kwargs={"username": self.teacher_user.username},
+        )
+        self.assertContains(resp, f'href="{start_url}?draft=')
+        self.assertContains(resp, "$1.00")
+        self.assertContains(resp, "Best direct rate")
         self.assertContains(resp, 'id="topUpModalLabel">Add Funds</h5>')
         self.assertNotContains(resp, "Add Funds (USDT BEP-20)")
         self.assertContains(resp, "Amount (USD)")

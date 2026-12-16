@@ -17,7 +17,19 @@ class TeacherProfile(models.Model):
     )
     bio = models.TextField(blank=True, default="")
     teaching_philosophy = models.TextField(blank=True, default="")
+
+    class VideoAspect(models.TextChoices):
+        AUTO = "auto", "Auto-detect (YouTube Shorts -> portrait)"
+        LANDSCAPE = "landscape", "Landscape (16:9)"
+        PORTRAIT = "portrait", "Portrait (9:16)"
+
     intro_video_url = models.URLField(max_length=500, blank=True, default="")
+    intro_video_aspect = models.CharField(
+        max_length=16,
+        choices=VideoAspect.choices,
+        default=VideoAspect.AUTO,
+        db_default=VideoAspect.AUTO,
+    )
     meeting_link = models.URLField(
         max_length=500,
         blank=True,

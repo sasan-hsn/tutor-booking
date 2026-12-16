@@ -641,6 +641,39 @@ describe('YouTube Facade', () => {
         );
         assert.ok(iframe.hasAttribute('allowfullscreen'));
     });
+
+    test('clicking facade button inside video-wrapper-portrait preserves portrait wrapper class', () => {
+        const { initYouTubeFacades } = require('./main.js');
+        const wrapper = new MockElement('div');
+        wrapper.className = 'video-wrapper video-wrapper-portrait';
+
+        const btn = new MockElement('button');
+        btn.className = 'video-facade-btn';
+        btn.dataset.youtubeId = 'abc123shorts';
+        btn.setAttribute('aria-label', 'Play intro video');
+        wrapper.appendChild(btn);
+
+        const doc = new MockDocument();
+        doc.querySelectorAll = (selector) => {
+            if (selector === '.video-facade-btn[data-youtube-id]') return [btn];
+            return [];
+        };
+        global.document = doc;
+
+        initYouTubeFacades();
+        btn.dispatchEvent({ type: 'click' });
+
+        const iframe = wrapper.children.find(c => c.tagName === 'IFRAME');
+        assert.ok(iframe, 'Expected an iframe to be injected into portrait .video-wrapper');
+        assert.ok(
+            wrapper.className.includes('video-wrapper-portrait'),
+            'Portrait wrapper class must remain intact after replacing button with iframe'
+        );
+        assert.strictEqual(
+            iframe.getAttribute('src'),
+            'https://www.youtube.com/embed/abc123shorts?autoplay=1&rel=0'
+        );
+    });
 });
 
 describe('Booking Week Sync & Mobile Day Strip', () => {
@@ -2329,6 +2362,60 @@ describe('Table Scroll Cues (initTableScrollCues)', () => {
         doc.dispatchEvent({ type: 'tutor:tables-updated' });
         assert.strictEqual(ajaxWrap.classList.contains('has-scroll-right'), true);
         assert.strictEqual(ajaxWrap.classList.contains('has-scroll-left'), false);
+    });
+});
+
+describe('Cancellation Policy Hash Modal (initCancellationHashModal)', () => {
+    let originalWindow;
+    let originalBootstrap;
+
+    beforeEach(() => {
+        originalWindow = global.window;
+        originalBootstrap = global.bootstrap;
+    });
+
+    afterEach(() => {
+        global.window = originalWindow;
+        global.bootstrap = originalBootstrap;
+    });
+
+    test('opens #cancellationPolicyModal when URL hash is #cancellation-policy', () => {
+        const { initCancellationHashModal } = require('./main.js');
+        let shownModal = null;
+        const modalEl = new MockElement('div');
+        modalEl.id = 'cancellationPolicyModal';
+
+        const doc = new MockDocument();
+        doc.getElementById = (id) => (id === 'cancellationPolicyModal' ? modalEl : null);
+        global.document = doc;
+        global.window = { location: { hash: '#cancellation-policy' } };
+        global.bootstrap = {
+            Modal: {
+                getOrCreateInstance(el) {
+                    return { show() { shownModal = el; } };
+                },
+            },
+        };
+
+        assert.strictEqual(initCancellationHashModal(), true);
+        assert.strictEqual(shownModal, modalEl);
+    });
+
+    test('returns false cleanly when hash is absent or modal element is missing', () => {
+        const { initCancellationHashModal } = require('./main.js');
+        const doc = new MockDocument();
+        doc.getElementById = () => null;
+        global.document = doc;
+        global.window = { location: { hash: '#rates' } };
+        global.bootstrap = {
+            Modal: {
+                getOrCreateInstance() {
+                    throw new Error('Should not open');
+                },
+            },
+        };
+
+        assert.strictEqual(initCancellationHashModal(), false);
     });
 });
 

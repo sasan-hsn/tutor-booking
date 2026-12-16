@@ -8,16 +8,27 @@ from django.contrib.auth import update_session_auth_hash
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
 
 from accounts.decorators import teacher_required
 from accounts.forms import StyledPasswordChangeForm
-from accounts.legal import get_default_tenant
+from accounts.legal import (
+    extract_terms_version,
+    get_default_tenant,
+    load_terms_markdown,
+    render_privacy_html,
+    render_terms_html,
+)
 from accounts.tasks import safe_send_email_change_emails
 from booking.models import Review
 from booking.services import is_trial_eligible
-from packages.services import build_storefront_offer_context
+from packages.services import (
+    build_payment_fallback_chat_url,
+    build_storefront_offer_context,
+    get_dust_threshold,
+)
 
 from .forms import (
     CertificateForm,
@@ -39,26 +50,77 @@ _YOUTUBE_HOSTS = {
 }
 
 
-def extract_youtube_id(url: str | None) -> str | None:
-    """Extract an 11-char YouTube video ID from watch, youtu.be, embed, or shorts URLs."""
+def _parse_youtube_url_parts(url: str | None) -> tuple[str, list[str], str, str]:
+    """Parse normalized (host, path_parts, raw_path, query) for YouTube URLs."""
     if not url or not isinstance(url, str):
-        return None
+        return "", [], "", ""
     parsed = urlparse(url.strip())
     host = (parsed.hostname or "").lower()
     path_parts = [part for part in parsed.path.split("/") if part]
+    return host, path_parts, parsed.path, parsed.query
+
+
+def extract_youtube_id(url: str | None) -> str | None:
+    """Extract an 11-char YouTube video ID from watch, youtu.be, embed, or shorts URLs."""
+    host, path_parts, raw_path, query = _parse_youtube_url_parts(url)
+    if not host:
+        return None
 
     candidate = None
     if host in ("youtu.be", "www.youtu.be"):
         candidate = path_parts[0] if path_parts else None
     elif host in _YOUTUBE_HOSTS:
-        if parsed.path == "/watch" or (path_parts and path_parts[0] == "watch"):
-            candidate = parse_qs(parsed.query).get("v", [None])[0]
+        if raw_path == "/watch" or (path_parts and path_parts[0] == "watch"):
+            candidate = parse_qs(query).get("v", [None])[0]
         elif len(path_parts) >= 2 and path_parts[0] in ("embed", "shorts"):
             candidate = path_parts[1]
 
     if candidate and _YOUTUBE_ID_RE.match(candidate):
         return candidate
     return None
+
+
+def is_youtube_shorts_url(url: str | None) -> bool:
+    """Return True when url points to a YouTube Shorts video on an allowed YouTube host."""
+    host, path_parts, _, _ = _parse_youtube_url_parts(url)
+    if host not in _YOUTUBE_HOSTS:
+        return False
+    return (
+        len(path_parts) >= 2
+        and path_parts[0] == "shorts"
+        and bool(_YOUTUBE_ID_RE.match(path_parts[1]))
+    )
+
+
+def resolve_intro_video_aspect(teacher) -> str:
+    """Resolve portrait or landscape orientation for the teacher's intro video."""
+    if not teacher:
+        return TeacherProfile.VideoAspect.LANDSCAPE
+    if teacher.intro_video_aspect == TeacherProfile.VideoAspect.PORTRAIT:
+        return TeacherProfile.VideoAspect.PORTRAIT
+    if teacher.intro_video_aspect == TeacherProfile.VideoAspect.LANDSCAPE:
+        return TeacherProfile.VideoAspect.LANDSCAPE
+    if is_youtube_shorts_url(teacher.intro_video_url):
+        return TeacherProfile.VideoAspect.PORTRAIT
+    return TeacherProfile.VideoAspect.LANDSCAPE
+
+
+def resolve_meeting_platform_label(meeting_link: str | None) -> str:
+    """Derive a safe live meeting platform label from the configured meeting_link hostname."""
+    if not meeting_link or not isinstance(meeting_link, str):
+        return "live video"
+    try:
+        parsed = urlparse(meeting_link.strip())
+    except ValueError:
+        return "live video"
+    if parsed.scheme not in ("http", "https"):
+        return "live video"
+    host = (parsed.hostname or "").lower()
+    if host == "meet.google.com":
+        return "Google Meet"
+    if host == "zoom.us" or host.endswith(".zoom.us"):
+        return "Zoom"
+    return "live video"
 
 
 def _get_approved_reviews(teacher):
@@ -116,6 +178,12 @@ def landing_page(request):
             show_trial_cta = True
 
     intro_youtube_id = extract_youtube_id(teacher.intro_video_url) if teacher else None
+    is_portrait_intro_video = (
+        resolve_intro_video_aspect(teacher) == TeacherProfile.VideoAspect.PORTRAIT
+    )
+    meeting_platform_label = resolve_meeting_platform_label(
+        teacher.meeting_link if teacher else ""
+    )
     seo_title = (
         f"English with {teacher.display_name} — 1-on-1 Online English Tutor"
         if teacher
@@ -133,6 +201,8 @@ def landing_page(request):
         "certificates": certificates,
         "hero_subtext": hero_subtext,
         "intro_youtube_id": intro_youtube_id,
+        "is_portrait_intro_video": is_portrait_intro_video,
+        "meeting_platform_label": meeting_platform_label,
         "reviews": reviews,
         "show_trial_cta": show_trial_cta,
         "trial_is_free": trial_is_free,
@@ -189,12 +259,85 @@ def visual_guide(request):
         "trial_is_free": trial_is_free,
         "trial_price": trial_price,
         "min_topup_amount": min_topup_amount,
+        "dust_threshold": get_dust_threshold(),
         "topup_expiry_hours": getattr(settings, "ORDER_EXPIRY_HOURS", 24),
         "currency": currency,
+        "is_student": bool(
+            request.user.is_authenticated
+            and getattr(request.user, "role", None) == request.user.Role.STUDENT
+        ),
+        "payment_fallback_chat_url": build_payment_fallback_chat_url(
+            request.user, teacher
+        ),
         "seo_title": seo_title,
         "seo_description": seo_description,
     }
     return render(request, "portfolio/guide.html", context)
+
+
+def _get_legal_brand_and_contact():
+    """Return (brand_title, contact_email) from the active TeacherProfile."""
+    teacher = TeacherProfile.objects.select_related("user").first()
+    brand_title = (
+        f"English with {teacher.display_name}" if teacher else DEFAULT_SEO_TITLE
+    )
+    contact_email = (
+        teacher.contact_email.strip() if teacher and teacher.contact_email else ""
+    )
+    return brand_title, contact_email
+
+
+@require_GET
+def terms_of_service(request):
+    """Render the public Terms of Service & Financial Policy editorial page."""
+    brand_title, _ = _get_legal_brand_and_contact()
+    terms_markdown = load_terms_markdown()
+    context = {
+        "document_eyebrow": "Legal & Policies",
+        "document_title": "Terms of Service & Financial Policy",
+        "document_subtitle": (
+            "Rules covering prepaid wallet credits, 24-hour lesson cancellations, "
+            "48-hour dispute protection, lesson packages, and BEP-20 deposits."
+        ),
+        "document_meta": f"Version {extract_terms_version(terms_markdown)}",
+        "document_html": render_terms_html(terms_markdown),
+        "other_legal_label": "Read Privacy Policy",
+        "other_legal_url": reverse("portfolio:privacy_policy"),
+        "seo_title": f"Terms of Service — {brand_title}",
+        "seo_description": (
+            f"Terms of Service and financial policy for {brand_title}, including "
+            "24-hour cancellation rules, wallet credit protection, and lesson packages."
+        ),
+    }
+    return render(request, "portfolio/legal_document.html", context)
+
+
+@require_GET
+def privacy_policy(request):
+    """Render the public Privacy Policy editorial page."""
+    brand_title, contact_email = _get_legal_brand_and_contact()
+    context = {
+        "document_eyebrow": "Legal & Privacy",
+        "document_title": "Privacy Policy",
+        "document_subtitle": (
+            "How account details, lesson records, essential security cookies, "
+            "and anonymous first-party analytics are handled."
+        ),
+        "document_meta": "First-party analytics retention: 180 days",
+        "document_html": render_privacy_html(
+            brand_title=brand_title,
+            contact_email=contact_email,
+        ),
+        "other_legal_label": "Read Terms of Service",
+        "other_legal_url": reverse("portfolio:terms_of_service"),
+        "seo_title": f"Privacy Policy — {brand_title}",
+        "seo_description": (
+            f"Privacy policy for {brand_title} explaining PostgreSQL account storage, "
+            "session and CSRF cookies, Brevo transactional emails, Sentry monitoring, "
+            "and 180-day anonymous analytics retention."
+        ),
+    }
+    return render(request, "portfolio/legal_document.html", context)
 
 
 def _build_teacher_account_context(

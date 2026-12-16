@@ -362,6 +362,22 @@ class LandingPageHeroAndHowItWorksTests(RoleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Go to Dashboard")
 
+    def test_hero_defines_max_w_5xl_and_single_row_cta_group_markup(self):
+        from pathlib import Path
+
+        from django.conf import settings
+
+        css = (Path(settings.BASE_DIR) / "static" / "css" / "style.css").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(".max-w-5xl", css)
+        self.assertIn(".hero-cta-group", css)
+
+        response = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+        self.assertIn("hero-cta-group", html)
+
 
 class LandingPageTestimonialsTests(RoleTestCase):
     def setUp(self):
@@ -453,3 +469,161 @@ class LandingPageRatesPolishTests(RoleTestCase):
         self.assertIn("rate-reassurance-note", html)
         self.assertIn("trial-cta-actions", html)
         self.assertIn("trial-cta-btn", html)
+
+
+class LandingPageVideoAspectAndPlatformTests(RoleTestCase):
+    """Landing page portrait 9:16 intro video and Step 3 meeting platform labels."""
+
+    def setUp(self):
+        super().setUp()
+        self.teacher = self.teacher_user.teacher_profile
+
+    def test_is_youtube_shorts_url_detects_shorts_hosts_and_rejects_spoofs(self):
+        from portfolio.views import is_youtube_shorts_url
+
+        self.assertTrue(
+            is_youtube_shorts_url("https://www.youtube.com/shorts/dQw4w9WgXcQ")
+        )
+        self.assertTrue(
+            is_youtube_shorts_url(
+                "https://youtube.com/shorts/dQw4w9WgXcQ?feature=share"
+            )
+        )
+        self.assertTrue(
+            is_youtube_shorts_url("https://m.youtube.com/shorts/dQw4w9WgXcQ")
+        )
+        self.assertFalse(
+            is_youtube_shorts_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        )
+        self.assertFalse(
+            is_youtube_shorts_url("https://evil.com/youtube.com/shorts/dQw4w9WgXcQ")
+        )
+        self.assertFalse(is_youtube_shorts_url(""))
+
+    def test_shorts_url_with_auto_aspect_renders_portrait_video_wrapper(self):
+        self.teacher.intro_video_url = "https://www.youtube.com/shorts/dQw4w9WgXcQ"
+        self.teacher.intro_video_aspect = self.teacher.VideoAspect.AUTO
+        self.teacher.save(update_fields=["intro_video_url", "intro_video_aspect"])
+
+        response = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+
+        self.assertIn("video-wrapper-portrait", html)
+        self.assertIn('data-youtube-id="dQw4w9WgXcQ"', html)
+
+    def test_landscape_watch_url_with_auto_aspect_omits_portrait_wrapper(self):
+        self.teacher.intro_video_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        self.teacher.intro_video_aspect = self.teacher.VideoAspect.AUTO
+        self.teacher.save(update_fields=["intro_video_url", "intro_video_aspect"])
+
+        response = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+
+        self.assertIn("video-wrapper", html)
+        self.assertNotIn("video-wrapper-portrait", html)
+
+    def test_explicit_portrait_and_landscape_aspect_overrides(self):
+        self.teacher.intro_video_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        self.teacher.intro_video_aspect = self.teacher.VideoAspect.PORTRAIT
+        self.teacher.save(update_fields=["intro_video_url", "intro_video_aspect"])
+
+        html_portrait = self.client.get(
+            reverse("portfolio:landing_page")
+        ).content.decode()
+        self.assertIn("video-wrapper-portrait", html_portrait)
+
+        self.teacher.intro_video_url = "https://www.youtube.com/shorts/dQw4w9WgXcQ"
+        self.teacher.intro_video_aspect = self.teacher.VideoAspect.LANDSCAPE
+        self.teacher.save(update_fields=["intro_video_url", "intro_video_aspect"])
+
+        html_landscape = self.client.get(
+            reverse("portfolio:landing_page")
+        ).content.decode()
+        self.assertNotIn("video-wrapper-portrait", html_landscape)
+
+    def test_how_it_works_step3_renders_meeting_platform_safely(self):
+        cases = [
+            ("https://meet.google.com/abc-defg-hij", "Google Meet session"),
+            ("https://us02web.zoom.us/j/1234567890", "Zoom session"),
+            ("https://zoom.us/j/1234567890", "Zoom session"),
+            ("https://evil.com/meet.google.com/fake", "live video session"),
+            ("https://example.com/zoom.us/room", "live video session"),
+            ("", "live video session"),
+        ]
+        for meeting_url, expected_phrase in cases:
+            with self.subTest(meeting_url=meeting_url):
+                self.teacher.meeting_link = meeting_url
+                self.teacher.save(update_fields=["meeting_link"])
+                response = self.client.get(reverse("portfolio:landing_page"))
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, expected_phrase)
+
+
+class LandingPageCancellationModalTests(RoleTestCase):
+    """Ensure Lesson Rates cancellation policy link opens #cancellationPolicyModal."""
+
+    def test_cancellation_policy_trigger_and_modal_render_for_visitor_and_student(self):
+        terms_anchor_url = (
+            f"{reverse('portfolio:terms_of_service')}#cancellation-policy"
+        )
+        for client in (self.client, self.student_client):
+            with self.subTest(authenticated=client is self.student_client):
+                response = client.get(reverse("portfolio:landing_page"))
+                self.assertEqual(response.status_code, 200)
+                html = response.content.decode()
+                self.assertIn('data-bs-target="#cancellationPolicyModal"', html)
+                self.assertIn('id="cancellationPolicyModal"', html)
+                self.assertIn("24 hours", html)
+                self.assertIn("48 hours", html)
+                self.assertIn(f'href="{terms_anchor_url}"', html)
+
+
+class LandingPagePaymentTransparencyTests(RoleTestCase):
+    """Ensure #rates highlights USDT BEP-20, dynamic minimums, and calm payment fallback."""
+
+    def setUp(self):
+        super().setUp()
+        self.teacher = self.teacher_user.teacher_profile
+        self.teacher.lesson_price = Decimal("38.00")
+        self.teacher.lesson_price_25 = Decimal("19.00")
+        self.teacher.save(update_fields=["lesson_price", "lesson_price_25"])
+        self.tenant = Tenant.objects.get(teacher_profile=self.teacher)
+        self.tenant.min_topup_amount = Decimal("25.00")
+        self.tenant.save(update_fields=["min_topup_amount"])
+
+    def test_rates_transparency_strip_shows_dynamic_minimums_no_paypal_and_visitor_contact(
+        self,
+    ):
+        response = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+
+        self.assertIn("rates-payment-strip", html)
+        self.assertIn("USDT (BEP-20)", html)
+        self.assertIn("best direct rate", html.lower())
+        self.assertIn("$25.00", html)
+        self.assertIn("$1.00", html)
+        self.assertNotIn("$20.00", html)
+        self.assertNotIn("paypal", html.lower())
+        self.assertIn("Prefer another payment method?", html)
+        self.assertIn(
+            'href="#contact"',
+            html[html.index("Prefer another payment method?") :],
+        )
+        self.assertIn("Message the teacher to coordinate an alternative", html)
+
+    def test_rates_fallback_links_signed_in_student_to_start_conversation_with_draft(
+        self,
+    ):
+        start_url = reverse(
+            "chat:start_conversation",
+            kwargs={"username": self.teacher_user.username},
+        )
+        response = self.student_client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn("Prefer another payment method?", html)
+        self.assertIn(f'href="{start_url}?draft=', html)
+        self.assertIn("Message the teacher to coordinate an alternative", html)

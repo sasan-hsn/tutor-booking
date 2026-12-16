@@ -14,18 +14,19 @@
             </a>
 
             <!-- Zone 2: Center Section Anchors (Desktop >= 992px) -->
-            <div class="d-none d-lg-flex align-items-center gap-4">
+            <div class="d-none d-lg-flex align-items-center gap-3">
                 <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#about">About</a>
                 <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#how-it-works">How it Works</a>
                 <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#rates">Lesson Rates</a>
                 {% if reviews %}
                 <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#testimonials">Testimonials</a>
                 {% endif %}
+                <a class="nav-link-custom" href="{% url 'portfolio:visual_guide' %}">Visual Guide</a>
                 <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#contact">Contact</a>
             </div>
 
             <!-- Zone 3: Right Role Controls (Desktop >= 992px) -->
-            <div class="d-none d-lg-flex align-items-center gap-4">
+            <div class="d-none d-lg-flex align-items-center gap-3">
                 {% if user.is_authenticated %}
                     {% if user.teacher_profile %}
                     <a href="{% url 'booking:teacher_dashboard' %}" class="btn-signup fw-bold text-decoration-none">Dashboard</a>
@@ -108,6 +109,7 @@
                 {% if reviews %}
                 <a class="nav-link-custom py-2" href="{% url 'portfolio:landing_page' %}#testimonials">Testimonials</a>
                 {% endif %}
+                <a class="nav-link-custom py-2" href="{% url 'portfolio:visual_guide' %}">Visual Guide</a>
                 <a class="nav-link-custom py-2" href="{% url 'portfolio:landing_page' %}#contact">Contact</a>
             </nav>
 
@@ -187,6 +189,8 @@
                     <a href="{% url 'portfolio:landing_page' %}#how-it-works" class="nav-link-custom small">How it Works</a>
                     <a href="{% url 'portfolio:landing_page' %}#rates" class="nav-link-custom small">Lesson Rates</a>
                     <a href="{% url 'portfolio:visual_guide' %}" class="nav-link-custom small">Visual Guide</a>
+                    <a href="{% url 'portfolio:terms_of_service' %}" class="nav-link-custom small">Terms</a>
+                    <a href="{% url 'portfolio:privacy_policy' %}" class="nav-link-custom small">Privacy</a>
                     <a href="{% url 'portfolio:landing_page' %}#contact" class="nav-link-custom small">Contact</a>
                 </nav>
 

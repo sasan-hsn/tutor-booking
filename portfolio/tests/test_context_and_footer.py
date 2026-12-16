@@ -123,3 +123,19 @@ class FooterConsistencyTests(RoleTestCase):
                 self.assertNotContains(response, "https://wa.me/")
                 self.assertNotContains(response, 'aria-label="WhatsApp"')
                 self.assertContains(response, 'href="mailto:tutor@example.com"')
+
+    def test_footer_renders_terms_and_privacy_links_across_public_and_auth_pages(self):
+        terms_url = reverse("portfolio:terms_of_service")
+        privacy_url = reverse("portfolio:privacy_policy")
+        for url in [
+            reverse("portfolio:landing_page"),
+            reverse("portfolio:visual_guide"),
+            terms_url,
+            privacy_url,
+            reverse("accounts:login"),
+        ]:
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, f'href="{terms_url}"')
+                self.assertContains(response, f'href="{privacy_url}"')

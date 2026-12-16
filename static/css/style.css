@@ -712,6 +712,41 @@ select.form-select::-ms-expand {
     transition: color 0.2s ease;
 }
 
+.navbar-custom .nav-link-custom,
+.navbar-custom .btn-login,
+.navbar-custom .btn-signup {
+    white-space: nowrap;
+}
+
+.max-w-5xl {
+    max-width: 64rem;
+}
+
+.hero-cta-group .btn-accent {
+    padding: 0.78rem 1.85rem;
+    font-size: 1.05rem;
+    white-space: nowrap;
+}
+
+.hero-cta-group .btn-hero-secondary {
+    padding: 0.78rem 1.5rem;
+    font-size: 0.98rem;
+    white-space: nowrap;
+}
+
+@media (max-width: 575.98px) {
+    .hero-cta-group {
+        flex-direction: column;
+        align-items: stretch !important;
+    }
+
+    .hero-cta-group .btn-accent,
+    .hero-cta-group .btn-hero-secondary {
+        width: 100%;
+        text-align: center;
+    }
+}
+
 .nav-link-custom:hover {
     color: var(--primary-blue);
 }
@@ -833,6 +868,21 @@ select.form-select::-ms-expand {
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-lg);
     background-color: #000;
+}
+
+.video-wrapper.video-wrapper-portrait {
+    max-width: 300px;
+    width: 100%;
+    margin-inline: auto;
+    padding-bottom: 0;
+    height: auto;
+    aspect-ratio: 9 / 16;
+}
+
+@media (max-width: 575.98px) {
+    .video-wrapper.video-wrapper-portrait {
+        max-width: 280px;
+    }
 }
 
 .video-wrapper iframe,
@@ -7404,5 +7454,127 @@ details.finance-history-disclosure > summary {
     flex-shrink: 0;
     margin-top: 0.08rem;
 }
+
+/* Editorial Legal Pages (/terms/ and /privacy/) */
+.legal-hero {
+    background: linear-gradient(180deg, var(--brand-primary-soft) 0%, var(--bg-canvas) 100%);
+    border-color: var(--border-default) !important;
+}
+
+.legal-meta-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.28rem 0.75rem;
+    border-radius: var(--radius-full);
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    font-weight: 500;
+}
+
+.legal-article-card {
+    max-width: 820px;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+}
+
+.legal-prose {
+    max-width: 70ch;
+    margin-inline: auto;
+    color: var(--text-main);
+    font-size: 0.98rem;
+    line-height: 1.72;
+}
+
+.legal-prose > h1:first-child {
+    display: none;
+}
+
+.legal-prose h2 {
+    font-size: 1.25rem;
+    font-weight: 700;
+    margin-top: 2rem;
+    margin-bottom: 0.75rem;
+    color: var(--text-main);
+    scroll-margin-top: 88px;
+}
+
+.legal-prose h3 {
+    font-size: 1.05rem;
+    font-weight: 600;
+    margin-top: 1.25rem;
+    margin-bottom: 0.5rem;
+    color: var(--text-main);
+}
+
+.legal-prose p {
+    margin-bottom: 1rem;
+    color: var(--text-main);
+}
+
+.legal-prose ul {
+    padding-left: 1.35rem;
+    margin-bottom: 1.15rem;
+}
+
+.legal-prose li {
+    margin-bottom: 0.55rem;
+    color: var(--text-main);
+}
+
+.legal-prose hr {
+    margin: 1.5rem 0;
+    border-color: var(--border-default);
+    opacity: 1;
+}
+
+.legal-prose code {
+    font-size: 0.875em;
+    padding: 0.12rem 0.35rem;
+    border-radius: var(--radius-xs);
+    background-color: var(--brand-primary-soft);
+    color: var(--text-main);
+}
+
+@media (max-width: 575.98px) {
+    .legal-article-card {
+        padding: 1.25rem !important;
+    }
+
+    .legal-prose {
+        font-size: 0.95rem;
+        line-height: 1.65;
+    }
+}
+
+/* Calm Storefront Payment Transparency Strip */
+.rates-payment-strip {
+    max-width: 760px;
+    margin-inline: auto;
+    padding: 0.9rem 1.15rem;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--brand-primary-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+}
+
+.rates-payment-title {
+    color: var(--text-main);
+}
+
+.rates-fallback-link {
+    color: var(--brand-primary-hover);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.rates-fallback-link:hover {
+    color: var(--brand-primary);
+}
+
+
 
 

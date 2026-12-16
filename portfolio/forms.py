@@ -105,6 +105,16 @@ class TeacherPortfolioSettingsForm(forms.ModelForm):
         help_text="A large photo shown at the top of your public page.",
         widget=forms.FileInput(attrs={"class": "form-control"}),
     )
+    intro_video_aspect = forms.ChoiceField(
+        choices=TeacherProfile.VideoAspect.choices,
+        required=False,
+        label="Intro Video Orientation",
+        help_text=(
+            "Auto-detect renders YouTube Shorts vertically (9:16) "
+            "and standard embeds in widescreen (16:9)."
+        ),
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
 
     class Meta:
         model = TeacherProfile
@@ -113,6 +123,7 @@ class TeacherPortfolioSettingsForm(forms.ModelForm):
             "bio",
             "teaching_philosophy",
             "intro_video_url",
+            "intro_video_aspect",
             "hero_image",
             "contact_email",
             "whatsapp_number",
@@ -131,6 +142,14 @@ class TeacherPortfolioSettingsForm(forms.ModelForm):
             "telegram_username": forms.TextInput(attrs={"class": "form-control"}),
             "instagram_username": forms.TextInput(attrs={"class": "form-control"}),
         }
+
+    def clean_intro_video_aspect(self):
+        value = self.cleaned_data.get("intro_video_aspect")
+        if not value:
+            if self.instance and self.instance.intro_video_aspect:
+                return self.instance.intro_video_aspect
+            return TeacherProfile.VideoAspect.AUTO
+        return value
 
 
 class CertificateForm(forms.ModelForm):

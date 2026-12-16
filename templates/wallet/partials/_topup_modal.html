@@ -80,7 +80,7 @@
                                 <span class="input-group-text">{{ wallet_snapshot.currency }}</span>
                             </div>
                             <div class="form-text mt-1 tabular-nums">
-                                Minimum top-up: ${{ topup_min_amount|floatformat:2 }} {{ wallet_snapshot.currency }}. Orders remain valid for {{ topup_expiry_hours }} hours.
+                                General wallet top-ups start at ${{ topup_min_amount|floatformat:2 }} {{ wallet_snapshot.currency }} (direct lesson and package checkouts start at ${{ dust_threshold|default:"1.00"|floatformat:2 }} {{ wallet_snapshot.currency }}). Orders remain valid for {{ topup_expiry_hours }} hours.
                             </div>
                         </div>
 
@@ -96,13 +96,14 @@
                                 <label class="payment-method-card mb-0" for="paymentMethodUsdtBep20">
                                     <div>
                                         <div class="payment-method-title">USDT (BNB Smart Chain &middot; BEP-20)</div>
-                                        <div class="payment-method-subtitle">Prepaid USD balance &middot; BEP-20 network transfer</div>
+                                        <div class="payment-method-subtitle">Instant self-serve checkout &middot; Best direct rate &middot; BEP-20 network transfer</div>
                                     </div>
                                     <span class="payment-method-indicator" aria-hidden="true"></span>
                                 </label>
                             </div>
                             <div class="form-text text-muted mt-1">
-                                Don't use USDT? <a href="{% url 'chat:inbox' %}" class="fw-semibold">Message your teacher</a> to add balance directly.
+                                Prefer another payment method?
+                                <a href="{% if payment_fallback_chat_url %}{{ payment_fallback_chat_url }}{% else %}{% url 'chat:inbox' %}{% endif %}" class="fw-semibold">Message the teacher to coordinate an alternative</a>.
                             </div>
                         </div>
 
