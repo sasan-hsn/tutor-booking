@@ -11,34 +11,56 @@ class AuthPagesPolishTests(TestCase):
     def test_login_page_has_warm_subtitle_and_username_placeholder(self):
         response = self.client.get(reverse("accounts:login"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'placeholder="Enter your username"')
+        self.assertContains(response, "Email or Username")
+        self.assertContains(response, 'placeholder="Enter your email or username"')
         self.assertContains(response, "Welcome back")
 
     def test_signup_pages_have_placeholders_labels_and_helper_text(self):
-        for url_name in ["accounts:student_signup", "accounts:teacher_signup"]:
-            with self.subTest(url_name=url_name):
-                response = self.client.get(reverse(url_name))
-                self.assertEqual(response.status_code, 200)
-                self.assertContains(
-                    response, 'placeholder="e.g. sara_ahmadi — no spaces"'
-                )
-                self.assertContains(response, 'placeholder="name@example.com"')
-                self.assertContains(response, "Confirm password")
-                self.assertContains(response, "local clock")
+        student_resp = self.client.get(reverse("accounts:student_signup"))
+        self.assertEqual(student_resp.status_code, 200)
+        self.assertContains(student_resp, 'placeholder="First name"')
+        self.assertContains(student_resp, 'placeholder="Last name (optional)"')
+        self.assertContains(student_resp, 'placeholder="name@example.com"')
+        self.assertContains(student_resp, 'placeholder="Create a password"')
+        self.assertContains(student_resp, "local clock")
+        self.assertNotContains(student_resp, 'name="username"')
+        self.assertNotContains(student_resp, "Confirm password")
+
+        teacher_resp = self.client.get(reverse("accounts:teacher_signup"))
+        self.assertEqual(teacher_resp.status_code, 200)
+        self.assertContains(teacher_resp, 'placeholder="e.g. sara_ahmadi — no spaces"')
+        self.assertContains(teacher_resp, 'placeholder="name@example.com"')
+        self.assertContains(teacher_resp, "Confirm password")
+        self.assertContains(teacher_resp, "local clock")
 
     def test_student_signup_failed_post_preserves_selected_timezone(self):
         response = self.client.post(
             reverse("accounts:student_signup"),
             data={
-                "username": "sara_ahmadi",
+                "first_name": "Sara",
+                "last_name": "Ahmadi",
                 "email": "not-an-email",
                 "timezone": "Asia/Tokyo",
                 "password1": "TestingPass123!@#",
-                "password2": "TestingPass123!@#",
             },
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, '<option value="Asia/Tokyo" selected>')
+
+    def test_student_signup_failed_post_with_legacy_alias_renders_canonical_selected(
+        self,
+    ):
+        response = self.client.post(
+            reverse("accounts:student_signup"),
+            data={
+                "first_name": "Sara",
+                "email": "not-an-email",
+                "timezone": "Asia/Saigon",
+                "password1": "TestingPass123!@#",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '<option value="Asia/Ho_Chi_Minh" selected>')
 
     def test_password_reset_form_and_done_copy(self):
         form_resp = self.client.get(reverse("accounts:password_reset"))

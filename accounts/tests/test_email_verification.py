@@ -38,14 +38,15 @@ class EmailVerificationViewsTests(TestCase):
             response = self.client.post(
                 reverse("accounts:student_signup"),
                 {
-                    "username": "fresh_student",
+                    "first_name": "Fresh",
+                    "last_name": "Student",
                     "email": "fresh_student@example.com",
                     "password1": "ComplexPass123",
-                    "password2": "ComplexPass123",
                 },
             )
         self.assertEqual(response.status_code, 302)
-        user = User.objects.get(username="fresh_student")
+        user = User.objects.get(email="fresh_student@example.com")
+        self.assertEqual(user.username, "fresh_student")
         self.assertFalse(user.is_email_verified)
         self.assertEqual(len(mail.outbox), 1)
 
@@ -78,10 +79,10 @@ class EmailVerificationViewsTests(TestCase):
             response = self.client.post(
                 reverse("accounts:student_signup") + "?next=/",
                 {
-                    "username": "next_student",
+                    "first_name": "Next",
+                    "last_name": "Student",
                     "email": "next_student@example.com",
                     "password1": "ComplexPass123",
-                    "password2": "ComplexPass123",
                     "next": "/",
                 },
             )
@@ -376,14 +377,15 @@ class EmailVerificationViewsTests(TestCase):
             signup_response = self.client.post(
                 reverse("accounts:student_signup"),
                 {
-                    "username": "lifecycle_student",
+                    "first_name": "Lifecycle",
+                    "last_name": "Student",
                     "email": "lifecycle@example.com",
                     "password1": "InitialPass123!",
-                    "password2": "InitialPass123!",
                 },
             )
         self.assertEqual(signup_response.status_code, 302)
-        user = User.objects.get(username="lifecycle_student")
+        user = User.objects.get(email="lifecycle@example.com")
+        self.assertEqual(user.username, "lifecycle_student")
         self.assertFalse(user.is_email_verified)
         self.assertEqual(len(mail.outbox), 1)
 

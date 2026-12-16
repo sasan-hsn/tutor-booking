@@ -609,6 +609,134 @@ describe('Signup Timezone Detection', () => {
         initSignupTimezoneDetection();
         assert.strictEqual(select.value, 'Asia/Tokyo');
     });
+
+    test('maps legacy browser timezone aliases from injected JSON data and falls back safely to UTC', () => {
+        const { normalizeBrowserTimezone } = require('./main.js');
+        const options = ['Africa/Abidjan', 'Asia/Ho_Chi_Minh', 'Asia/Kolkata', 'Asia/Taipei', 'Asia/Tokyo', 'Europe/Kyiv', 'UTC'];
+
+        const doc = new MockDocument();
+        const aliasScript = new MockElement('script');
+        aliasScript.id = 'timezone-aliases-data';
+        aliasScript.textContent = JSON.stringify({
+            'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+            'Asia/Calcutta': 'Asia/Kolkata',
+            'Europe/Kiev': 'Europe/Kyiv',
+            'Japan': 'Asia/Tokyo',
+            'ROC': 'Asia/Taipei',
+        });
+        doc.appendChild(aliasScript);
+        global.document = doc;
+
+        assert.strictEqual(normalizeBrowserTimezone('Asia/Saigon', options), 'Asia/Ho_Chi_Minh');
+        assert.strictEqual(normalizeBrowserTimezone('Asia/Calcutta', options), 'Asia/Kolkata');
+        assert.strictEqual(normalizeBrowserTimezone('Europe/Kiev', options), 'Europe/Kyiv');
+        assert.strictEqual(normalizeBrowserTimezone('Japan', options), 'Asia/Tokyo');
+        assert.strictEqual(normalizeBrowserTimezone('ROC', options), 'Asia/Taipei');
+        assert.strictEqual(normalizeBrowserTimezone('Mars/Olympus', options), 'UTC');
+    });
+
+    test('renders interactive timezone pill, filters searchable picker with spaces/underscores, and updates select value', () => {
+        const select = createSelectWithOptions([
+            { value: 'Africa/Abidjan', selected: false },
+            { value: 'America/New_York', selected: false },
+            { value: 'Asia/Ho_Chi_Minh', selected: false },
+            { value: 'Europe/London', selected: false },
+            { value: 'UTC', selected: false },
+        ]);
+
+        const fieldWrap = new MockElement('div');
+        fieldWrap.className = 'mb-3 tz-timezone-field';
+
+        const pillRow = new MockElement('div');
+        pillRow.className = 'tz-pill-row';
+        pillRow.hidden = true;
+
+        const pillPrefix = new MockElement('span');
+        pillPrefix.className = 'tz-pill-prefix';
+        pillPrefix.textContent = 'Detected:';
+
+        const pillLabel = new MockElement('strong');
+        pillLabel.className = 'tz-pill-label';
+        pillLabel.textContent = 'UTC';
+
+        const changeBtn = new MockElement('button');
+        changeBtn.className = 'tz-pill-change-btn';
+        changeBtn.setAttribute('aria-expanded', 'false');
+
+        const nativeWrap = new MockElement('div');
+        nativeWrap.className = 'tz-native-wrap';
+        nativeWrap.appendChild(select);
+
+        const panel = new MockElement('div');
+        panel.className = 'tz-picker-panel';
+        panel.hidden = true;
+
+        const searchInput = new MockElement('input');
+        searchInput.className = 'tz-picker-search';
+        searchInput.value = '';
+        searchInput.focus = () => {};
+
+        const listEl = new MockElement('div');
+        listEl.className = 'tz-picker-list';
+
+        pillRow.appendChild(pillPrefix);
+        pillRow.appendChild(pillLabel);
+        pillRow.appendChild(changeBtn);
+        panel.appendChild(searchInput);
+        panel.appendChild(listEl);
+        fieldWrap.appendChild(pillRow);
+        fieldWrap.appendChild(nativeWrap);
+        fieldWrap.appendChild(panel);
+
+        const origDateTimeFormat = Intl.DateTimeFormat;
+        Intl.DateTimeFormat = () => ({
+            resolvedOptions: () => ({ timeZone: 'Asia/Saigon' }),
+        });
+
+        try {
+            const doc = new MockDocument();
+            const aliasScript = new MockElement('script');
+            aliasScript.id = 'timezone-aliases-data';
+            aliasScript.textContent = JSON.stringify({ 'Asia/Saigon': 'Asia/Ho_Chi_Minh' });
+            doc.appendChild(aliasScript);
+            doc.appendChild(fieldWrap);
+            doc.querySelector = (selector) => {
+                if (selector === '#signupForm select[name="timezone"]') return select;
+                if (selector === '#timezone-aliases-data') return aliasScript;
+                return fieldWrap.querySelector(selector);
+            };
+            global.document = doc;
+
+            initSignupTimezoneDetection();
+
+            assert.strictEqual(select.value, 'Asia/Ho_Chi_Minh');
+            assert.strictEqual(pillRow.hidden, false);
+            assert.strictEqual(nativeWrap.hidden, true);
+            assert.strictEqual(pillLabel.textContent, 'Asia/Ho_Chi_Minh');
+
+            // Click Change to open searchable picker
+            changeBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+            assert.strictEqual(panel.hidden, false);
+            assert.strictEqual(changeBtn.getAttribute('aria-expanded'), 'true');
+            assert.ok(listEl.children.length >= 5);
+
+            // Search with space ("new york") -> matches "America/New_York"
+            searchInput.value = 'new york';
+            searchInput.dispatchEvent({ type: 'input' });
+            const matchedButtons = listEl.children.filter((el) => el.dataset.timezoneValue);
+            assert.strictEqual(matchedButtons.length, 1);
+            assert.strictEqual(matchedButtons[0].dataset.timezoneValue, 'America/New_York');
+
+            // Click matched option -> selects timezone, updates pill, closes panel
+            matchedButtons[0].dispatchEvent({ type: 'click', stopPropagation() {} });
+            assert.strictEqual(select.value, 'America/New_York');
+            assert.strictEqual(pillLabel.textContent, 'America/New_York');
+            assert.strictEqual(panel.hidden, true);
+            assert.strictEqual(changeBtn.getAttribute('aria-expanded'), 'false');
+        } finally {
+            Intl.DateTimeFormat = origDateTimeFormat;
+        }
+    });
 });
 
 describe('YouTube Facade', () => {
