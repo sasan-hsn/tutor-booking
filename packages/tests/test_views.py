@@ -1049,7 +1049,9 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
         self.assertIn("btn-outline-secondary", btn_snippet)
         self.assertNotIn("opacity-50", btn_snippet)
 
-    def test_checkout_modal_displays_scoping_note_and_payment_fallback_with_draft(self):
+    def test_checkout_modal_displays_concise_usdt_note_and_payment_fallback_with_draft(
+        self,
+    ):
         start_url = reverse(
             "chat:start_conversation",
             kwargs={"username": self.teacher_user.username},
@@ -1058,9 +1060,15 @@ class TeacherPackagesDashboardAndManualTopUpUITests(RoleTestCase):
         self.assertEqual(res.status_code, 200)
         html = res.content.decode()
         self.assertIn('id="packageCheckoutModal"', html)
-        self.assertIn("$20.00", html)
-        self.assertIn("$1.00", html)
-        self.assertIn("best direct rate", html.lower())
-        self.assertIn("Prefer another payment method?", html)
-        self.assertIn("Message the teacher to coordinate an alternative", html)
-        self.assertIn(f'href="{start_url}?draft=', html)
+        note_start = html.index('id="checkoutPaymentGuidanceNote"')
+        note_end = html.index("</div>", note_start)
+        note_html = html[note_start:note_end]
+        self.assertIn(
+            "Instant checkout via USDT (BEP-20) &mdash; best direct rate with zero transfer fees.",
+            note_html,
+        )
+        self.assertIn("Prefer another payment method?", note_html)
+        self.assertIn("Message the teacher to coordinate an alternative", note_html)
+        self.assertIn(f'href="{start_url}?draft=', note_html)
+        self.assertNotIn("general wallet top-ups", note_html)
+        self.assertNotIn("$1.00", note_html)

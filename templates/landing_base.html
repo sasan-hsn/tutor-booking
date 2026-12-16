@@ -14,19 +14,18 @@
             </a>
 
             <!-- Zone 2: Center Section Anchors (Desktop >= 992px) -->
-            <div class="d-none d-lg-flex align-items-center gap-3">
+            <div class="d-none d-lg-flex align-items-center gap-3 gap-xl-4">
                 <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#about">About</a>
                 <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#how-it-works">How it Works</a>
                 <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#rates">Lesson Rates</a>
                 {% if reviews %}
                 <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#testimonials">Testimonials</a>
                 {% endif %}
-                <a class="nav-link-custom" href="{% url 'portfolio:visual_guide' %}">Visual Guide</a>
                 <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#contact">Contact</a>
             </div>
 
             <!-- Zone 3: Right Role Controls (Desktop >= 992px) -->
-            <div class="d-none d-lg-flex align-items-center gap-3">
+            <div class="d-none d-lg-flex align-items-center gap-3 gap-xl-4">
                 {% if user.is_authenticated %}
                     {% if user.teacher_profile %}
                     <a href="{% url 'booking:teacher_dashboard' %}" class="btn-signup fw-bold text-decoration-none">Dashboard</a>

@@ -7550,31 +7550,6 @@ details.finance-history-disclosure > summary {
     }
 }
 
-/* Calm Storefront Payment Transparency Strip */
-.rates-payment-strip {
-    max-width: 760px;
-    margin-inline: auto;
-    padding: 0.9rem 1.15rem;
-    background-color: var(--bg-surface);
-    border: 1px solid var(--brand-primary-border);
-    border-radius: var(--radius-md);
-    box-shadow: var(--shadow-sm);
-}
-
-.rates-payment-title {
-    color: var(--text-main);
-}
-
-.rates-fallback-link {
-    color: var(--brand-primary-hover);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-}
-
-.rates-fallback-link:hover {
-    color: var(--brand-primary);
-}
-
 
 
 

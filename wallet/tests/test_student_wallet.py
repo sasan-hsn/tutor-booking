@@ -450,7 +450,8 @@ class StudentWalletDashboardViewTests(RoleTestCase):
             kwargs={"username": self.teacher_user.username},
         )
         self.assertIn(f'href="{start_url}?draft=', html)
-        self.assertIn("$1.00", html)
+        self.assertIn("Minimum general wallet top-up: $20.00 USD.", html)
+        self.assertNotIn("direct lesson and package checkouts start at", html)
         self.assertIn("1. Confirm network", html)
         self.assertIn("2. Send exact amount", html)
         self.assertIn("3. Verify transfer", html)

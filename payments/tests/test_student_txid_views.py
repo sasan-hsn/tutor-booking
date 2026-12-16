@@ -592,7 +592,8 @@ class StudentWalletModalAndTemplateTests(RoleTestCase):
             kwargs={"username": self.teacher_user.username},
         )
         self.assertContains(resp, f'href="{start_url}?draft=')
-        self.assertContains(resp, "$1.00")
+        self.assertContains(resp, "Minimum general wallet top-up: $20.00 USD.")
+        self.assertNotContains(resp, "direct lesson and package checkouts start at")
         self.assertContains(resp, "Best direct rate")
         self.assertContains(resp, 'id="topUpModalLabel">Add Funds</h5>')
         self.assertNotContains(resp, "Add Funds (USDT BEP-20)")

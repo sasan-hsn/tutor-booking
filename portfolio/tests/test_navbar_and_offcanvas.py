@@ -120,7 +120,9 @@ class LandingNavbarAndOffcanvasTests(RoleTestCase):
                 self.assertIn('rel="apple-touch-icon"', html)
                 self.assertIn("images/apple-touch-icon.png", html)
 
-    def test_visual_guide_appears_in_both_desktop_navbar_and_mobile_offcanvas(self):
+    def test_visual_guide_omitted_from_desktop_navbar_but_present_in_offcanvas_footer_and_how_it_works(
+        self,
+    ):
         response = self.client.get(reverse("portfolio:landing_page"))
         self.assertEqual(response.status_code, 200)
         html = response.content.decode("utf-8")
@@ -128,10 +130,14 @@ class LandingNavbarAndOffcanvasTests(RoleTestCase):
 
         offcanvas_start = html.index('id="landingNavOffcanvas"')
         main_start = html.index("<main ")
+        footer_start = html.index("<footer ")
         desktop_nav_html = html[:offcanvas_start]
         offcanvas_html = html[offcanvas_start:main_start]
+        footer_html = html[footer_start:]
 
-        self.assertIn(f'href="{guide_url}"', desktop_nav_html)
-        self.assertIn("Visual Guide", desktop_nav_html)
+        self.assertNotIn(f'href="{guide_url}"', desktop_nav_html)
         self.assertIn(f'href="{guide_url}"', offcanvas_html)
         self.assertIn("Visual Guide", offcanvas_html)
+        self.assertIn('id="howItWorksGuideLink"', html)
+        self.assertIn(f'href="{guide_url}"', footer_html)
+        self.assertIn("Visual Guide", footer_html)

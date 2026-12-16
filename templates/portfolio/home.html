@@ -439,28 +439,6 @@
             {% include "portfolio/partials/_rates_tab_pane.html" with pane_id="ratesPane25" tab_id="ratesTab25" is_active=False duration_minutes=25 single_description="Focused practice session" single_price=teacher.lesson_price_25 single_option="regular_25" offer_cards=offers_25 %}
         </div>
 
-        <div class="rates-payment-strip mt-4" role="note" aria-label="Payment and top-up transparency">
-            <div class="d-flex align-items-start gap-2">
-                <i class="bi bi-coin text-primary-brand flex-shrink-0 mt-1" aria-hidden="true"></i>
-                <div class="small">
-                    <div class="fw-semibold rates-payment-title">
-                        Instant self-serve checkout via USDT (BEP-20) — best direct rate
-                    </div>
-                    <p class="text-muted mb-1 tabular-nums">
-                        Single-lesson and package checkouts pay the exact item price (${{ dust_threshold|default:"1.00"|floatformat:2 }} minimum per transfer). The ${{ min_topup_amount|default:"20.00"|floatformat:2 }} {{ tenant.default_currency|default:"USD" }} minimum applies only to general wallet top-ups.
-                    </p>
-                    <p class="text-muted mb-0">
-                        Prefer another payment method?
-                        {% if is_student and payment_fallback_chat_url %}
-                        <a href="{{ payment_fallback_chat_url }}" class="rates-fallback-link fw-semibold">Message the teacher to coordinate an alternative</a>.
-                        {% else %}
-                        <a href="#contact" class="rates-fallback-link fw-semibold">Message the teacher to coordinate an alternative</a>.
-                        {% endif %}
-                    </p>
-                </div>
-            </div>
-        </div>
-
         <p class="rate-reassurance-note text-center small mt-4 mb-0">
             <i class="bi bi-shield-check me-1 text-primary-brand" aria-hidden="true"></i>
             Pay-as-you-go or save with a package. Unused credits remain in your wallet and are protected by our

@@ -580,8 +580,8 @@ class LandingPageCancellationModalTests(RoleTestCase):
                 self.assertIn(f'href="{terms_anchor_url}"', html)
 
 
-class LandingPagePaymentTransparencyTests(RoleTestCase):
-    """Ensure #rates highlights USDT BEP-20, dynamic minimums, and calm payment fallback."""
+class LandingPageRatesClarityAndFallbackTests(RoleTestCase):
+    """Ensure #rates stays uncluttered while signed-in modals carry USDT + fallback copy."""
 
     def setUp(self):
         super().setUp()
@@ -591,30 +591,29 @@ class LandingPagePaymentTransparencyTests(RoleTestCase):
         self.teacher.save(update_fields=["lesson_price", "lesson_price_25"])
         self.tenant = Tenant.objects.get(teacher_profile=self.teacher)
         self.tenant.min_topup_amount = Decimal("25.00")
-        self.tenant.save(update_fields=["min_topup_amount"])
+        self.tenant.payments_enabled = True
+        self.tenant.save(update_fields=["min_topup_amount", "payments_enabled"])
 
-    def test_rates_transparency_strip_shows_dynamic_minimums_no_paypal_and_visitor_contact(
+    def test_rates_section_stays_clean_without_bordered_usdt_box_or_minimum_clutter(
         self,
     ):
         response = self.client.get(reverse("portfolio:landing_page"))
         self.assertEqual(response.status_code, 200)
         html = response.content.decode()
 
-        self.assertIn("rates-payment-strip", html)
-        self.assertIn("USDT (BEP-20)", html)
-        self.assertIn("best direct rate", html.lower())
-        self.assertIn("$25.00", html)
-        self.assertIn("$1.00", html)
-        self.assertNotIn("$20.00", html)
-        self.assertNotIn("paypal", html.lower())
-        self.assertIn("Prefer another payment method?", html)
-        self.assertIn(
-            'href="#contact"',
-            html[html.index("Prefer another payment method?") :],
-        )
-        self.assertIn("Message the teacher to coordinate an alternative", html)
+        rates_start = html.index('id="rates"')
+        rates_end = html.index("</section>", rates_start)
+        rates_html = html[rates_start:rates_end]
 
-    def test_rates_fallback_links_signed_in_student_to_start_conversation_with_draft(
+        self.assertNotIn("rates-payment-strip", rates_html)
+        self.assertNotIn("$1.00 minimum", rates_html)
+        self.assertNotIn("$25.00", rates_html)
+        self.assertNotIn("$20.00", rates_html)
+        self.assertNotIn("paypal", html.lower())
+        self.assertIn("rate-reassurance-note", rates_html)
+        self.assertIn('data-bs-target="#cancellationPolicyModal"', rates_html)
+
+    def test_signed_in_student_modals_include_concise_usdt_note_and_draft_fallback(
         self,
     ):
         start_url = reverse(
@@ -627,3 +626,7 @@ class LandingPagePaymentTransparencyTests(RoleTestCase):
         self.assertIn("Prefer another payment method?", html)
         self.assertIn(f'href="{start_url}?draft=', html)
         self.assertIn("Message the teacher to coordinate an alternative", html)
+        # Only #topUpModal carries the general wallet minimum; #rates stays clean
+        rates_start = html.index('id="rates"')
+        rates_end = html.index("</section>", rates_start)
+        self.assertNotIn("rates-payment-strip", html[rates_start:rates_end])

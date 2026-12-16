@@ -80,7 +80,7 @@
                                 <span class="input-group-text">{{ wallet_snapshot.currency }}</span>
                             </div>
                             <div class="form-text mt-1 tabular-nums">
-                                General wallet top-ups start at ${{ topup_min_amount|floatformat:2 }} {{ wallet_snapshot.currency }} (direct lesson and package checkouts start at ${{ dust_threshold|default:"1.00"|floatformat:2 }} {{ wallet_snapshot.currency }}). Orders remain valid for {{ topup_expiry_hours }} hours.
+                                Minimum general wallet top-up: ${{ topup_min_amount|floatformat:2 }} {{ wallet_snapshot.currency }}. Orders remain valid for {{ topup_expiry_hours }} hours.
                             </div>
                         </div>
 
