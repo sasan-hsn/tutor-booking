@@ -180,6 +180,15 @@ is not fairly described as either a social network or a storefront.
    Visit `127.0.0.1:8000` for the public landing page, or sign up as a
    student to try the booking flow end to end.
 
+### Issue #412 Rollout (TrialClaim & Proxy Rate Limiting)
+
+When deploying the `TrialClaim` canonical-email anti-abuse and Redis rate-limiting changes to production, run these steps **in exact order**:
+
+1. Set a stable random `TRIAL_CLAIM_HMAC_KEY` in production `.env` (for example, `python -c "import secrets; print(secrets.token_hex(32))"`) **before** running migrations or backfill so historical trials are not hashed with the fallback key, and never rotate it once claims exist.
+2. Configure `RATE_LIMIT_TRUST_CF_CONNECTING_IP` / `RATE_LIMIT_TRUSTED_PROXY_COUNT` in `.env` to match your live Cloudflare/Nginx proxy topology and verify direct origin access cannot bypass Nginx/Cloudflare to spoof proxy headers.
+3. Deploy code and apply database migrations (`python manage.py migrate`).
+4. Preview legacy backfill with `python manage.py backfill_trial_claims --dry-run`, verify the output counts, then execute `python manage.py backfill_trial_claims` (idempotent).
+
 ## Additional information
 
 The test suite (`python manage.py test`) covers 94 tests across
