@@ -2884,6 +2884,14 @@ describe('Homepage Next Available Times Strip (initHomeNextTimesStrip)', () => {
         // 14:00 UTC in Asia/Ho_Chi_Minh (UTC+7) is 21:00
         assert.strictEqual(timeEl.textContent, '21:00');
         assert.ok(seeFullLink.getAttribute('href').includes('tz=Asia%2FHo_Chi_Minh'));
+        const pillHref = pill.getAttribute('href');
+        const signupParsed = new URL(pillHref, 'https://example.test');
+        assert.strictEqual(signupParsed.pathname, '/accounts/signup/');
+        const nextParsed = new URL(signupParsed.searchParams.get('next'), 'https://example.test');
+        assert.strictEqual(nextParsed.pathname, '/dashboard/student/booking/');
+        assert.strictEqual(nextParsed.searchParams.get('lesson_option'), 'trial');
+        assert.ok(nextParsed.searchParams.get('week_start'));
+        assert.strictEqual(nextParsed.searchParams.get('start_at'), '2026-12-20T14:00:00+00:00');
     });
 
     test('keeps server-rendered timezone and pill labels untouched when viewerTzFixed is true', () => {
@@ -2964,7 +2972,7 @@ describe('Slot Continuity & Verification Polling (student_booking)', () => {
         global.bootstrap = originalBootstrap;
     });
 
-    function buildStudentBookingDom({ isVerified, preselectedStartAt }) {
+    function buildStudentBookingDom({ isVerified, preselectedStartAt, slotStartAt = preselectedStartAt }) {
         const doc = new MockDocument();
         const modalEl = doc.createElement('div');
         modalEl.id = 'confirmBookingModal';
@@ -2972,6 +2980,10 @@ describe('Slot Continuity & Verification Polling (student_booking)', () => {
         confirmBtn.id = 'confirmBookingBtn';
         const verificationAlert = doc.createElement('div');
         verificationAlert.id = 'modalVerificationAlert';
+        const verificationAlertText = doc.createElement('div');
+        verificationAlertText.id = 'modalVerificationAlertText';
+        verificationAlertText.textContent = 'Email verification is required before you can book a lesson.';
+        verificationAlert.appendChild(verificationAlertText);
         const insufficientAlert = doc.createElement('div');
         insufficientAlert.id = 'modalInsufficientBalanceAlert';
         insufficientAlert.classList.add('d-none');
@@ -3000,17 +3012,23 @@ describe('Slot Continuity & Verification Polling (student_booking)', () => {
         dayPicker.dataset.teacherInitial = 'M';
         dayPicker.dataset.teacherAvatarColor = '#4F7A62';
         dayPicker.dataset.bookSlotUrl = '/dashboard/student/book-slot/';
+        dayPicker.dataset.studentBookingUrl = '/dashboard/student/booking/';
+        dayPicker.dataset.pendingRequestsUrl = '/dashboard/student/#pendingRequestsStrip';
+        dayPicker.dataset.viewerTimezone = 'UTC';
         dayPicker.dataset.selectedLessonOption = 'trial';
+        dayPicker.dataset.currentWeekStart = '2026-12-20';
         dayPicker.dataset.currentDuration = '25';
         dayPicker.dataset.preselectedStartAt = preselectedStartAt;
         dayPicker.dataset.isEmailVerified = isVerified ? 'true' : 'false';
         dayPicker.dataset.verificationStatusUrl = '/accounts/verification-status/';
-        dayPicker.dataset.resendNext = `/dashboard/student/booking/?lesson_option=trial&start_at=${encodeURIComponent(preselectedStartAt)}`;
+        dayPicker.dataset.resendNext = preselectedStartAt
+            ? `/dashboard/student/booking/?lesson_option=trial&week_start=2026-12-20&start_at=${encodeURIComponent(preselectedStartAt)}`
+            : '/dashboard/student/booking/?lesson_option=trial&week_start=2026-12-20';
 
         const slotBtn = doc.createElement('button');
         slotBtn.className = 'slot-pill slot-open';
         slotBtn.dataset.weekday = 'Sun, Dec 20';
-        slotBtn.dataset.startAt = preselectedStartAt;
+        slotBtn.dataset.startAt = slotStartAt;
         slotBtn.dataset.start = '14:00';
         slotBtn.dataset.end = '14:25';
         dayPicker.appendChild(slotBtn);
@@ -3020,18 +3038,44 @@ describe('Slot Continuity & Verification Polling (student_booking)', () => {
         banner.dataset.resendUrl = '/accounts/verify/resend/';
         banner.dataset.resendNext = dayPicker.dataset.resendNext;
         banner.dataset.verificationStatusUrl = '/accounts/verification-status/';
+        const bannerTitle = doc.createElement('strong');
+        bannerTitle.id = 'verificationBannerTitle';
+        bannerTitle.textContent = 'One step left: verify your email';
+        if (!preselectedStartAt) bannerTitle.classList.add('d-none');
+        const bannerText = doc.createElement('span');
+        bannerText.id = 'verificationBannerText';
+        bannerText.textContent = preselectedStartAt
+            ? 'Click the verification link we sent to your inbox.'
+            : 'Please verify your email address to book lessons.';
         const bannerResendBtn = doc.createElement('button');
         bannerResendBtn.id = 'bannerResendBtn';
-        bannerResendBtn.textContent = 'Resend link';
+        bannerResendBtn.textContent = preselectedStartAt ? 'Resend link' : 'Resend verification email';
         const bannerFeedback = doc.createElement('span');
         bannerFeedback.id = 'bannerResendFeedback';
+        banner.appendChild(bannerTitle);
+        banner.appendChild(bannerText);
         banner.appendChild(bannerResendBtn);
         banner.appendChild(bannerFeedback);
+
+        const successBanner = doc.createElement('div');
+        successBanner.id = 'bookingSuccessBanner';
+        successBanner.classList.add('d-none');
+        const successBannerText = doc.createElement('span');
+        successBannerText.id = 'bookingSuccessBannerText';
+        const successBannerLink = doc.createElement('a');
+        successBannerLink.id = 'bookingSuccessBannerLink';
+        successBannerLink.setAttribute('href', '/dashboard/student/#pendingRequestsStrip');
+        successBanner.appendChild(successBannerText);
+        successBanner.appendChild(successBannerLink);
+
+        const toastContainer = doc.createElement('div');
+        toastContainer.id = 'notificationToastContainer';
 
         const byId = {
             confirmBookingModal: modalEl,
             confirmBookingBtn: confirmBtn,
             modalVerificationAlert: verificationAlert,
+            modalVerificationAlertText: verificationAlertText,
             modalInsufficientBalanceAlert: insufficientAlert,
             modalInsufficientBalanceText: insufficientText,
             modalTopupLink,
@@ -3040,8 +3084,14 @@ describe('Slot Continuity & Verification Polling (student_booking)', () => {
             modalLessonTime,
             dayPicker,
             studentVerificationBanner: banner,
+            verificationBannerTitle: bannerTitle,
+            verificationBannerText: bannerText,
             bannerResendBtn,
             bannerResendFeedback: bannerFeedback,
+            bookingSuccessBanner: successBanner,
+            bookingSuccessBannerText: successBannerText,
+            bookingSuccessBannerLink: successBannerLink,
+            notificationToastContainer: toastContainer,
         };
 
         doc.cookie = 'csrftoken=csrf-abc';
@@ -3057,9 +3107,28 @@ describe('Slot Continuity & Verification Polling (student_booking)', () => {
         doc.appendChild(card);
         doc.appendChild(dayPicker);
         doc.appendChild(banner);
+        doc.appendChild(successBanner);
+        doc.appendChild(toastContainer);
         doc.appendChild(modalEl);
 
-        return { doc, dayPicker, slotBtn, banner, bannerResendBtn, confirmBtn, modalLessonDate, modalLessonTime };
+        return {
+            doc,
+            dayPicker,
+            slotBtn,
+            banner,
+            bannerTitle,
+            bannerText,
+            bannerResendBtn,
+            verificationAlert,
+            verificationAlertText,
+            confirmBtn,
+            modalLessonDate,
+            modalLessonTime,
+            successBanner,
+            successBannerText,
+            successBannerLink,
+            toastContainer,
+        };
     }
 
     test('auto-opens #confirmBookingModal immediately when verified user arrives with preselected start_at', () => {
@@ -3157,7 +3226,7 @@ describe('Slot Continuity & Verification Polling (student_booking)', () => {
         assert.strictEqual(dom.confirmBtn.dataset.startAt, startAt);
     });
 
-    test('submitBooking clears start_at and lesson_option=trial from URL before reload', async () => {
+    test('submitBooking updates UI visibly and clears start_at, week_start, and lesson_option=trial before reload', async () => {
         const { initBookingModal } = require('./main.js');
         const startAt = '2026-12-20T14:00:00+00:00';
         const dom = buildStudentBookingDom({ isVerified: true, preselectedStartAt: startAt });
@@ -3193,7 +3262,11 @@ describe('Slot Continuity & Verification Polling (student_booking)', () => {
                 return {
                     ok: true,
                     status: 200,
-                    json: async () => ({ status: 'confirmed' }),
+                    json: async () => ({
+                        success: true,
+                        message: 'Booking request sent — awaiting tutor confirmation.',
+                        pending_requests_url: '/dashboard/student/#pendingRequestsStrip',
+                    }),
                 };
             }
             throw new Error(`Unexpected fetch: ${url}`);
@@ -3204,11 +3277,125 @@ describe('Slot Continuity & Verification Polling (student_booking)', () => {
         await new Promise((r) => setTimeout(r, 10));
 
         assert.strictEqual(reloaded, 1);
+        assert.strictEqual(dom.slotBtn.disabled, true);
+        assert.strictEqual(dom.slotBtn.classList.contains('slot-open'), false);
+        assert.strictEqual(dom.successBanner.classList.contains('d-none'), false);
+        assert.strictEqual(
+            dom.successBannerText.textContent,
+            'Booking request sent — awaiting tutor confirmation.'
+        );
+        assert.strictEqual(
+            dom.successBannerLink.getAttribute('href'),
+            '/dashboard/student/#pendingRequestsStrip'
+        );
+        assert.strictEqual(dom.toastContainer.children.length, 1);
+
         assert.strictEqual(replaceCalls.length, 1);
         const parsed = new URL(replaceCalls[0], 'https://example.test');
-        assert.strictEqual(parsed.searchParams.get('week_start'), '2026-12-20');
+        assert.strictEqual(parsed.searchParams.get('week_start'), null);
         assert.strictEqual(parsed.searchParams.get('start_at'), null);
         assert.strictEqual(parsed.searchParams.get('lesson_option'), null);
+    });
+
+    test('unverified user clicking a slot from ?lesson_option=trial preserves slot through resend and auto-opens modal once verified', async () => {
+        const { initBookingModal, initVerificationBanner } = require('./main.js');
+        const startAt = '2026-12-20T14:00:00+00:00';
+        const dom = buildStudentBookingDom({
+            isVerified: false,
+            preselectedStartAt: '',
+            slotStartAt: startAt,
+        });
+
+        let modalShown = 0;
+        let intervalFn = null;
+        let verifiedOnServer = false;
+        const replaceCalls = [];
+        const fetchCalls = [];
+
+        global.document = dom.doc;
+        global.bootstrap = {
+            Modal: class {
+                show() { modalShown += 1; }
+                hide() {}
+            },
+        };
+        global.window = {
+            sessionStorage: null,
+            addEventListener() {},
+            location: {
+                pathname: '/dashboard/student/booking/',
+                search: '?lesson_option=trial',
+                hash: '',
+            },
+            history: {
+                replaceState: (_s, _t, u) => replaceCalls.push(u),
+            },
+            setInterval: (fn) => {
+                intervalFn = fn;
+                return 888;
+            },
+            clearInterval() {},
+        };
+        global.fetch = async (url, options = {}) => {
+            fetchCalls.push({ url, options });
+            if (url === '/accounts/verify/resend/') {
+                return { ok: true, status: 200, json: async () => ({ status: 'ok' }) };
+            }
+            if (url === '/accounts/verification-status/') {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({ is_email_verified: verifiedOnServer }),
+                };
+            }
+            throw new Error(`Unexpected fetch: ${url}`);
+        };
+
+        initBookingModal();
+        initVerificationBanner();
+
+        assert.strictEqual(modalShown, 0);
+        assert.strictEqual(typeof intervalFn, 'function');
+
+        // Unverified student clicks an open slot on ?lesson_option=trial
+        dom.doc.dispatchEvent({ type: 'click', target: dom.slotBtn });
+
+        assert.strictEqual(modalShown, 1);
+        assert.strictEqual(dom.confirmBtn.disabled, true);
+        assert.strictEqual(dom.verificationAlert.classList.contains('d-none'), false);
+        assert.ok(dom.verificationAlertText.textContent.includes('Sun, Dec 20 at 14:00 (UTC)'));
+
+        assert.strictEqual(dom.dayPicker.dataset.preselectedStartAt, startAt);
+        assert.strictEqual(dom.slotBtn.classList.contains('slot-preselected'), true);
+        assert.strictEqual(dom.bannerTitle.classList.contains('d-none'), false);
+        assert.strictEqual(dom.bannerTitle.textContent, 'One step left: verify your email');
+        assert.strictEqual(dom.bannerResendBtn.textContent, 'Resend link');
+
+        const urlAfterClick = new URL(replaceCalls[replaceCalls.length - 1], 'https://example.test');
+        assert.strictEqual(urlAfterClick.searchParams.get('lesson_option'), 'trial');
+        assert.strictEqual(urlAfterClick.searchParams.get('week_start'), '2026-12-20');
+        assert.strictEqual(urlAfterClick.searchParams.get('start_at'), startAt);
+
+        // Resend link carries updated next containing lesson_option, week_start, and start_at
+        dom.bannerResendBtn.dispatchEvent({ type: 'click' });
+        await new Promise((r) => setTimeout(r, 10));
+        const resendCall = fetchCalls.find((c) => c.url === '/accounts/verify/resend/');
+        assert.ok(resendCall);
+        const bodyParams = new URLSearchParams(resendCall.options.body);
+        const resentNext = new URL(bodyParams.get('next'), 'https://example.test');
+        assert.strictEqual(resentNext.searchParams.get('lesson_option'), 'trial');
+        assert.strictEqual(resentNext.searchParams.get('week_start'), '2026-12-20');
+        assert.strictEqual(resentNext.searchParams.get('start_at'), startAt);
+
+        // Cross-tab verification completes -> unlocks banner, enables Next, and re-opens modal
+        verifiedOnServer = true;
+        await intervalFn();
+        assert.strictEqual(dom.dayPicker.dataset.isEmailVerified, 'true');
+        assert.strictEqual(dom.banner.classList.contains('d-none'), true);
+        assert.strictEqual(modalShown, 2);
+        assert.strictEqual(dom.confirmBtn.disabled, false);
+        assert.strictEqual(dom.verificationAlert.classList.contains('d-none'), true);
+        assert.strictEqual(dom.confirmBtn.dataset.startAt, startAt);
     });
 });
 

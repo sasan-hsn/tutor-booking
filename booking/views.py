@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
@@ -396,13 +397,15 @@ def student_booking(request):
             preselected_slot_unavailable = True
 
     has_preserved_slot = target_start_at is not None
+    next_params = {
+        "lesson_option": (selected_option["key"] if selected_option else "regular_50"),
+        "week_start": week_start.isoformat(),
+    }
     if target_start_at is not None:
-        current_booking_next_url = (
-            f"{reverse('booking:student_booking')}?"
-            f"{urlencode({'lesson_option': selected_option['key'] if selected_option else 'regular_50', 'week_start': week_start.isoformat(), 'start_at': preselected_start_at or target_start_at.isoformat()})}"
-        )
-    else:
-        current_booking_next_url = reverse("booking:student_booking")
+        next_params["start_at"] = preselected_start_at or target_start_at.isoformat()
+    current_booking_next_url = (
+        f"{reverse('booking:student_booking')}?{urlencode(next_params)}"
+    )
 
     prev_week_start = week_start - timedelta(days=7)
     can_go_prev = prev_week_start >= today
@@ -602,6 +605,14 @@ def book_slot(request):
             status=500,
         )
 
+    confirmation_message = "Booking request sent — awaiting tutor confirmation."
+    messages.success(
+        request,
+        confirmation_message,
+        extra_tags="booking_requested",
+        fail_silently=True,
+    )
+
     return JsonResponse(
         {
             "success": True,
@@ -609,6 +620,8 @@ def book_slot(request):
             "lesson_type": booking.get_lesson_type_display(),
             "price": str(booking.price) if booking.price is not None else "Free",
             "duration_minutes": booking.duration_minutes,
+            "message": confirmation_message,
+            "pending_requests_url": f"{reverse('booking:student_dashboard')}#pendingRequestsStrip",
         }
     )
 

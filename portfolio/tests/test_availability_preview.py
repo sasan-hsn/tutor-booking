@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from urllib.parse import parse_qs, urlparse
@@ -178,6 +179,17 @@ class AvailabilityPreviewTests(RoleTestCase):
         self.assertNotIn("23:00", data["html"])
         self.assertIn("23:30", data["html"])
         self.assertIn(reverse("accounts:student_signup"), data["html"])
+
+        hrefs = re.findall(r'href="([^"]+)"', data["html"])
+        self.assertTrue(len(hrefs) >= 2)
+        for href in hrefs:
+            unescaped = href.replace("&amp;", "&")
+            parsed_signup = urlparse(unescaped)
+            self.assertEqual(parsed_signup.path, reverse("accounts:student_signup"))
+            next_qs = parse_qs(urlparse(parse_qs(parsed_signup.query)["next"][0]).query)
+            self.assertEqual(next_qs["lesson_option"], ["regular_25"])
+            self.assertEqual(next_qs["week_start"], [self.future_day.isoformat()])
+            self.assertTrue(next_qs.get("start_at"))
 
         today = timezone.localdate()
         clamped_resp = self.client.get(

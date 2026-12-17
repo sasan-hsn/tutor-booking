@@ -719,16 +719,26 @@ class LandingPageNextAvailableTimesTests(RoleTestCase):
 
         slots = res.context["next_available_slots"]
         self.assertTrue(len(slots) >= 2)
-        first_href = slots[0]["cta_url"]
-        parsed = urlparse(first_href)
-        self.assertEqual(parsed.path, reverse("accounts:student_signup"))
-        next_target = parse_qs(parsed.query)["next"][0]
-        parsed_next = urlparse(next_target)
-        self.assertEqual(parsed_next.path, reverse("booking:student_booking"))
-        next_qs = parse_qs(parsed_next.query)
-        self.assertEqual(next_qs["lesson_option"], ["trial"])
-        self.assertEqual(datetime.fromisoformat(next_qs["start_at"][0]), expected_start)
-        self.assertIn("week_start", next_qs)
+        for slot in slots:
+            parsed = urlparse(slot["cta_url"])
+            self.assertEqual(parsed.path, reverse("accounts:student_signup"))
+            next_target = parse_qs(parsed.query)["next"][0]
+            parsed_next = urlparse(next_target)
+            self.assertEqual(parsed_next.path, reverse("booking:student_booking"))
+            next_qs = parse_qs(parsed_next.query)
+            self.assertEqual(next_qs["lesson_option"], ["trial"])
+            self.assertEqual(
+                datetime.fromisoformat(next_qs["start_at"][0]), slot["start_at"]
+            )
+            self.assertIn("week_start", next_qs)
+            self.assertIn(slot["cta_url"].replace("&", "&amp;"), html)
+
+        first_next_qs = parse_qs(
+            urlparse(parse_qs(urlparse(slots[0]["cta_url"]).query)["next"][0]).query
+        )
+        self.assertEqual(
+            datetime.fromisoformat(first_next_qs["start_at"][0]), expected_start
+        )
 
     def test_homepage_strip_uses_50_min_when_trial_disabled_and_direct_booking_for_student(
         self,

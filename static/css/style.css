@@ -2068,6 +2068,14 @@ select.form-select::-ms-expand {
 .pending-requests-section {
     margin-top: 1.75rem;
     margin-bottom: 0;
+    scroll-margin-top: 1.25rem;
+    border-radius: var(--radius-lg);
+}
+
+.pending-requests-section:target {
+    background-color: var(--status-warning-soft);
+    padding: 0.9rem 1rem;
+    outline: 2px solid var(--status-warning);
 }
 
 .pending-requests-count {

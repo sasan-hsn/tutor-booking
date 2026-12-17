@@ -602,9 +602,11 @@ function syncBookingUrlState(
     weekStart,
     lessonOption,
     {
+        startAt = '',
         tzName = '',
         includeTz = false,
         clearStartAt = false,
+        clearWeekStart = false,
         clearLessonOption = false,
     } = {},
 ) {
@@ -620,8 +622,12 @@ function syncBookingUrlState(
     params.delete('week');
     if (clearStartAt) {
         params.delete('start_at');
+    } else if (startAt) {
+        params.set('start_at', startAt);
     }
-    if (weekStart) {
+    if (clearWeekStart) {
+        params.delete('week_start');
+    } else if (weekStart) {
         params.set('week_start', weekStart);
     }
     if (clearLessonOption) {
@@ -635,6 +641,64 @@ function syncBookingUrlState(
     const queryString = params.toString();
     const nextUrl = `${window.location.pathname || ''}${queryString ? `?${queryString}` : ''}${window.location.hash || ''}`;
     window.history.replaceState(null, '', nextUrl);
+}
+
+function buildBookingNextUrl(dayPicker, weekStart, lessonOption, startAt = '') {
+    const baseUrl = (dayPicker && dayPicker.dataset && dayPicker.dataset.studentBookingUrl)
+        || '/dashboard/student/booking/';
+    const params = new URLSearchParams();
+    if (lessonOption) params.set('lesson_option', lessonOption);
+    if (weekStart) params.set('week_start', weekStart);
+    if (startAt) params.set('start_at', startAt);
+    const qs = params.toString();
+    return qs ? `${baseUrl}?${qs}` : baseUrl;
+}
+
+function syncBookingVerificationState(dayPicker, slotBtn, lessonOption) {
+    if (!dayPicker || !dayPicker.dataset) return;
+    const weekStart = dayPicker.dataset.currentWeekStart || '';
+    const activeOption = lessonOption || dayPicker.dataset.selectedLessonOption || '';
+    const startAt = slotBtn && slotBtn.dataset ? (slotBtn.dataset.startAt || '') : '';
+    dayPicker.dataset.preselectedStartAt = startAt;
+
+    const nextUrl = buildBookingNextUrl(dayPicker, weekStart, activeOption, startAt);
+    dayPicker.dataset.resendNext = nextUrl;
+
+    if (typeof dayPicker.querySelectorAll === 'function') {
+        dayPicker.querySelectorAll('.slot-preselected').forEach((el) => {
+            if (el !== slotBtn && el.classList) el.classList.remove('slot-preselected');
+        });
+    }
+    if (slotBtn && slotBtn.classList) {
+        slotBtn.classList.add('slot-preselected');
+    }
+    if (startAt) {
+        syncBookingUrlState(weekStart, activeOption, { startAt });
+    }
+
+    const banner = typeof document !== 'undefined'
+        ? document.getElementById('studentVerificationBanner')
+        : null;
+    if (!banner || !banner.dataset) return;
+    banner.dataset.resendNext = nextUrl;
+    if (!startAt || !slotBtn || !slotBtn.dataset) return;
+
+    const bannerTitle = document.getElementById('verificationBannerTitle');
+    if (bannerTitle) {
+        bannerTitle.textContent = 'One step left: verify your email';
+        if (bannerTitle.classList) bannerTitle.classList.remove('d-none');
+    }
+    const bannerText = document.getElementById('verificationBannerText');
+    if (bannerText) {
+        const tz = dayPicker.dataset.viewerTimezone || '';
+        const slotSummary = `${slotBtn.dataset.weekday || ''} at ${slotBtn.dataset.start || ''}`.trim();
+        bannerText.textContent = `Click the verification link we sent to your inbox to confirm your ${slotSummary}${tz ? ` (${tz})` : ''} slot automatically.`;
+    }
+    const bannerResendBtn = document.getElementById('bannerResendBtn');
+    if (bannerResendBtn) {
+        bannerResendBtn.textContent = 'Resend link';
+        bannerResendBtn.className = 'btn btn-sm btn-warning fw-semibold text-dark';
+    }
 }
 
 function syncMobileDayStrip(dayPickerEl) {
@@ -737,6 +801,11 @@ function initWeekNav() {
                 dayPicker.dataset.selectedLessonOption || '',
                 { clearStartAt: true },
             );
+            if (dayPicker.dataset.isEmailVerified === 'false') {
+                syncBookingVerificationState(dayPicker, null, dayPicker.dataset.selectedLessonOption || '');
+            } else {
+                dayPicker.dataset.preselectedStartAt = '';
+            }
         } catch (err) {
             console.error('Error loading week slots:', err);
         } finally {
@@ -781,6 +850,11 @@ function initWeekNav() {
         const currentWeekStart = dayPicker.dataset.currentWeekStart || '';
         syncBookingPaymentSourceSelector(newOption, newDuration);
         syncBookingUrlState(currentWeekStart, newOption, { clearStartAt: true });
+        if (dayPicker.dataset.isEmailVerified === 'false') {
+            syncBookingVerificationState(dayPicker, null, newOption);
+        } else {
+            dayPicker.dataset.preselectedStartAt = '';
+        }
         if (newDuration !== currentLoadedDuration) {
             loadWeek(currentWeekStart, newDuration);
         }
@@ -1321,6 +1395,10 @@ function initBookingModal() {
         if (verificationAlert) {
             verificationAlert.classList.add('d-none');
         }
+        const alertTextEl = document.getElementById('modalVerificationAlertText');
+        if (alertTextEl) {
+            alertTextEl.textContent = 'Email verification is required before you can book a lesson. Please check your inbox or resend the verification link.';
+        }
         if (resendFeedback) {
             resendFeedback.textContent = '';
             resendFeedback.className = 'small ms-2';
@@ -1407,6 +1485,20 @@ function initBookingModal() {
         resetInsufficientBalanceAlert();
         syncBookingPaymentSourceSelector(lessonOption, durationNum);
         updateModalFundingDisplay(priceDisplay, lessonOption, durationNum);
+
+        if (dayPicker.dataset.isEmailVerified === 'false') {
+            syncBookingVerificationState(dayPicker, slotBtn, lessonOption);
+            if (verificationAlert) {
+                verificationAlert.classList.remove('d-none');
+            }
+            const alertTextEl = document.getElementById('modalVerificationAlertText');
+            if (alertTextEl) {
+                const tz = dayPicker.dataset.viewerTimezone || '';
+                const slotSummary = `${slotBtn.dataset.weekday || ''} at ${slotBtn.dataset.start || ''}`.trim();
+                alertTextEl.textContent = `Email verification is required before confirming your ${slotSummary}${tz ? ` (${tz})` : ''} slot. We saved this time—click the verification link in your inbox or resend it below.`;
+            }
+            confirmBtn.disabled = true;
+        }
 
         modal.show();
     }
@@ -1554,11 +1646,41 @@ function initBookingModal() {
             }
 
             modal.hide();
+            const successMsg = (data && data.message)
+                ? data.message
+                : 'Booking request sent — awaiting tutor confirmation.';
+            const pendingUrl = (data && data.pending_requests_url)
+                ? data.pending_requests_url
+                : (dayPicker.dataset.pendingRequestsUrl || '/dashboard/student/#pendingRequestsStrip');
+
+            const bookedBtn = findSlotButtonByStartAt(dayPicker, startAtVal);
+            if (bookedBtn) {
+                bookedBtn.disabled = true;
+                if (bookedBtn.classList) {
+                    bookedBtn.classList.remove('slot-open', 'slot-preselected');
+                }
+            }
+
+            const successBanner = document.getElementById('bookingSuccessBanner');
+            if (successBanner) {
+                const bannerText = document.getElementById('bookingSuccessBannerText');
+                if (bannerText) bannerText.textContent = successMsg;
+                const bannerLink = document.getElementById('bookingSuccessBannerLink');
+                if (bannerLink && typeof bannerLink.setAttribute === 'function') {
+                    bannerLink.setAttribute('href', pendingUrl);
+                }
+                if (successBanner.classList) successBanner.classList.remove('d-none');
+            }
+            if (typeof showAppToast === 'function' && document.getElementById('notificationToastContainer')) {
+                showAppToast(successMsg, 'success');
+            }
+
             syncBookingUrlState(
-                dayPicker.dataset.currentWeekStart || '',
+                '',
                 lessonOptionVal,
                 {
                     clearStartAt: true,
+                    clearWeekStart: true,
                     clearLessonOption: lessonOptionVal === 'trial',
                 },
             );
@@ -4198,7 +4320,6 @@ function initVerificationBanner() {
     const resendBtn = document.getElementById('bannerResendBtn');
     const feedbackEl = document.getElementById('bannerResendFeedback');
     const resendUrl = banner.dataset.resendUrl;
-    const resendNext = banner.dataset.resendNext || '';
     const statusUrl = banner.dataset.verificationStatusUrl || '';
 
     if (resendBtn && resendUrl) {
@@ -4207,7 +4328,7 @@ function initVerificationBanner() {
                 btn: resendBtn,
                 feedbackEl,
                 resendUrl,
-                resendNext,
+                resendNext: banner.dataset.resendNext || '',
                 feedbackBaseClass: 'small',
             });
         });
@@ -4869,7 +4990,18 @@ function initHomeNextTimesStrip() {
         return;
     }
 
-    const todayIso = isoDateFmt.format(new Date());
+    const formatIsoDate = (dateObj) => {
+        if (typeof isoDateFmt.formatToParts === 'function') {
+            const parts = isoDateFmt.formatToParts(dateObj);
+            const year = (parts.find((p) => p.type === 'year') || {}).value;
+            const month = (parts.find((p) => p.type === 'month') || {}).value;
+            const day = (parts.find((p) => p.type === 'day') || {}).value;
+            if (year && month && day) return `${year}-${month}-${day}`;
+        }
+        return isoDateFmt.format(dateObj);
+    };
+
+    const todayIso = formatIsoDate(new Date());
     const todayUtcMs = Date.parse(`${todayIso}T00:00:00Z`);
 
     const pills = Array.from(stripEl.querySelectorAll('.next-time-pill'));
@@ -4888,7 +5020,7 @@ function initHomeNextTimesStrip() {
         }
 
         if (pill.tagName === 'A' && typeof pill.getAttribute === 'function') {
-            const slotIsoDate = isoDateFmt.format(parsedDate);
+            const slotIsoDate = formatIsoDate(parsedDate);
             const slotUtcMs = Date.parse(`${slotIsoDate}T00:00:00Z`);
             const diffDays = Number.isNaN(todayUtcMs) || Number.isNaN(slotUtcMs)
                 ? 0
@@ -4987,6 +5119,7 @@ if (typeof module !== 'undefined' && module.exports) {
         updateModalFundingDisplay,
         getSelectedBookingFundingInfo,
         syncBookingUrlState,
+        buildBookingNextUrl,
         syncMobileDayStrip,
         initWeekNav,
         initAvailabilityPreview,

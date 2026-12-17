@@ -234,3 +234,95 @@ class SlotContinuityAcrossVerificationTests(RoleTestCase):
         self.assertIn('id="trialFallbackBanner"', html)
         self.assertIn("That slot was just booked—pick another open time below", html)
         self.assertNotIn("We kept your selected time", html)
+
+    def test_successful_booking_renders_confirmation_banner_on_booking_and_dashboard_views(
+        self,
+    ):
+        book_res = self.student_client.post(
+            reverse("booking:book_slot"),
+            {"start_at": self.target_start.isoformat(), "lesson_option": "trial"},
+        )
+        self.assertEqual(book_res.status_code, 200)
+        payload = book_res.json()
+        self.assertTrue(payload["success"])
+        self.assertEqual(
+            payload["message"], "Booking request sent — awaiting tutor confirmation."
+        )
+        self.assertEqual(
+            payload["pending_requests_url"],
+            f"{reverse('booking:student_dashboard')}#pendingRequestsStrip",
+        )
+
+        # Clean /dashboard/student/booking/ load displays confirmation banner + Pending Requests CTA
+        booking_page = self.student_client.get(reverse("booking:student_booking"))
+        self.assertEqual(booking_page.status_code, 200)
+        self.assertContains(booking_page, 'id="dashboardFlashMessages"')
+        self.assertContains(
+            booking_page, "Booking request sent — awaiting tutor confirmation."
+        )
+        self.assertContains(
+            booking_page,
+            f'href="{reverse("booking:student_dashboard")}#pendingRequestsStrip"',
+        )
+        # Consumed message no longer renders on subsequent reload and no stale slot banner appears
+        follow_up = self.student_client.get(reverse("booking:student_booking"))
+        self.assertNotContains(
+            follow_up, "Booking request sent — awaiting tutor confirmation."
+        )
+        self.assertNotContains(follow_up, 'id="slotUnavailableBanner"')
+
+        # Student dashboard also renders the Django flash message banner above Pending Requests
+        second_student = User.objects.create_user(
+            username="second_verified_student",
+            email="second_verified@example.com",
+            password="password123",
+            role=User.Role.STUDENT,
+            is_email_verified=True,
+        )
+        second_client = self.client_class()
+        second_client.force_login(second_student)
+        RegularAvailability.objects.create(
+            teacher=self.teacher,
+            day_of_week=self.future_day.weekday(),
+            start_time=time(14, 0),
+            end_time=time(15, 0),
+        )
+        second_start = datetime.combine(
+            self.future_day, time(14, 0), tzinfo=ZoneInfo("UTC")
+        )
+        second_book = second_client.post(
+            reverse("booking:book_slot"),
+            {"start_at": second_start.isoformat(), "lesson_option": "trial"},
+        )
+        self.assertEqual(second_book.status_code, 200)
+
+        dashboard_page = second_client.get(reverse("booking:student_dashboard"))
+        self.assertEqual(dashboard_page.status_code, 200)
+        self.assertContains(dashboard_page, 'id="dashboardFlashMessages"')
+        self.assertContains(
+            dashboard_page, "Booking request sent — awaiting tutor confirmation."
+        )
+        self.assertContains(dashboard_page, 'href="#pendingRequestsStrip"')
+        self.assertContains(dashboard_page, 'id="pendingRequestsStrip"')
+
+    def test_unverified_student_on_trial_booking_page_has_polling_and_preserved_trial_next(
+        self,
+    ):
+        self.student_user.is_email_verified = False
+        self.student_user.save(update_fields=["is_email_verified"])
+
+        res = self.student_client.get(
+            reverse("booking:student_booking"),
+            {"lesson_option": "trial"},
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(
+            res,
+            f'data-verification-status-url="{reverse("accounts:verification_status")}"',
+        )
+        self.assertContains(res, 'id="verificationBannerTitle"')
+        self.assertContains(res, "One step left: verify your email")
+        self.assertContains(res, f'data-viewer-timezone="{self.student_user.timezone}"')
+        next_qs = parse_qs(urlparse(res.context["current_booking_next_url"]).query)
+        self.assertEqual(next_qs["lesson_option"], ["trial"])
+        self.assertEqual(next_qs["week_start"], [res.context["week_start"].isoformat()])

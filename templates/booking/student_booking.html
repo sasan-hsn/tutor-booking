@@ -1,7 +1,7 @@
 {% extends "dashboard_base.html" %}
 
 {% block verification_banner %}
-{% if user.is_authenticated and not is_email_verified and user.role == 'student' and has_preserved_slot %}
+{% if user.is_authenticated and not is_email_verified and user.role == 'student' %}
 <div class="verification-banner px-3 py-2 bg-warning-subtle text-warning-emphasis border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2"
     id="studentVerificationBanner"
     data-resend-url="{% url 'accounts:resend_verification_email' %}"
@@ -10,19 +10,23 @@
     <div class="d-flex align-items-start gap-2">
         <i class="bi bi-envelope-check-fill text-warning mt-1" aria-hidden="true"></i>
         <div>
-            <strong class="d-block">One step left: verify your email</strong>
-            <span class="small">
-                {% if preselected_slot_label %}
-                Click the verification link we sent to your inbox to confirm your <strong>{{ preselected_slot_label }}</strong> ({{ viewer_timezone }}) slot automatically.
+            <strong class="d-block {% if not has_preserved_slot %}d-none{% endif %}" id="verificationBannerTitle">One step left: verify your email</strong>
+            <span class="small" id="verificationBannerText">
+                {% if has_preserved_slot %}
+                    {% if preselected_slot_label %}
+                    Click the verification link we sent to your inbox to confirm your <strong>{{ preselected_slot_label }}</strong> ({{ viewer_timezone }}) slot automatically.
+                    {% else %}
+                    Click the verification link we sent to your inbox—this page updates automatically as soon as you verify.
+                    {% endif %}
                 {% else %}
-                Click the verification link we sent to your inbox—this page updates automatically as soon as you verify.
+                    Please verify your email address to book lessons. Check your inbox for the verification link.
                 {% endif %}
             </span>
         </div>
     </div>
     <div class="d-flex align-items-center gap-2">
-        <button type="button" class="btn btn-sm btn-warning fw-semibold text-dark" id="bannerResendBtn">
-            Resend link
+        <button type="button" class="btn btn-sm {% if has_preserved_slot %}btn-warning fw-semibold text-dark{% else %}btn-outline-warning text-dark border-warning{% endif %}" id="bannerResendBtn">
+            {% if has_preserved_slot %}Resend link{% else %}Resend verification email{% endif %}
         </button>
         <span id="bannerResendFeedback" class="small"></span>
     </div>
@@ -33,6 +37,18 @@
 {% endblock %}
 
 {% block page_content %}
+{% include "partials/_dashboard_messages.html" %}
+
+<div class="alert alert-success d-none d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3" id="bookingSuccessBanner" role="status">
+    <div class="d-flex align-items-center gap-2">
+        <i class="bi bi-check-circle-fill flex-shrink-0" aria-hidden="true"></i>
+        <span id="bookingSuccessBannerText"></span>
+    </div>
+    <a href="{% url 'booking:student_dashboard' %}#pendingRequestsStrip" class="btn btn-sm btn-success fw-semibold text-nowrap" id="bookingSuccessBannerLink">
+        View Pending Requests &rarr;
+    </a>
+</div>
+
 {% if trial_ineligible_fallback %}
 <div class="alert alert-info d-flex align-items-start gap-2 mb-3" id="trialFallbackBanner" role="status">
     <i class="bi bi-info-circle-fill flex-shrink-0 mt-1" aria-hidden="true"></i>
@@ -131,6 +147,8 @@
     data-week-ajax-url="{% url 'booking:student_booking_week_ajax' %}"
     data-student-booking-url="{% url 'booking:student_booking' %}"
     data-book-slot-url="{% url 'booking:book_slot' %}"
+    data-pending-requests-url="{% url 'booking:student_dashboard' %}#pendingRequestsStrip"
+    data-viewer-timezone="{{ viewer_timezone }}"
     data-topup-url="{% url 'wallet:student_wallet' %}?topup=1"
     data-resend-verification-url="{% url 'accounts:resend_verification_email' %}"
     data-verification-status-url="{% url 'accounts:verification_status' %}"
@@ -163,7 +181,7 @@
                     <div class="d-flex align-items-start gap-2">
                         <i class="bi bi-exclamation-triangle-fill flex-shrink-0 mt-1"></i>
                         <div>
-                            <div>Email verification is required before you can book a lesson. Please check your inbox or resend the verification link.</div>
+                            <div id="modalVerificationAlertText">Email verification is required before you can book a lesson. Please check your inbox or resend the verification link.</div>
                             <div class="mt-2">
                                 <button type="button" class="btn btn-sm btn-outline-warning text-dark border-warning" id="modalResendVerificationBtn">
                                     Resend verification link
