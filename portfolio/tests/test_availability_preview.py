@@ -191,17 +191,17 @@ class AvailabilityPreviewTests(RoleTestCase):
             self.assertEqual(next_qs["week_start"], [self.future_day.isoformat()])
             self.assertTrue(next_qs.get("start_at"))
 
-        today = timezone.localdate()
+        today_tokyo = timezone.localtime(timezone.now(), ZoneInfo("Asia/Tokyo")).date()
         clamped_resp = self.client.get(
             ajax_url,
             {
-                "week_start": (today - timedelta(days=7)).isoformat(),
+                "week_start": (today_tokyo - timedelta(days=7)).isoformat(),
                 "lesson_option": "regular_25",
                 "tz": "Asia/Tokyo",
             },
         )
         self.assertEqual(clamped_resp.status_code, 200)
-        self.assertEqual(clamped_resp.json()["week_start"], today.isoformat())
+        self.assertEqual(clamped_resp.json()["week_start"], today_tokyo.isoformat())
 
     def test_authenticated_student_redirects_from_book_to_student_booking(self):
         resp = self.student_client.get(reverse("portfolio:availability_preview"))
