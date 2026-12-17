@@ -20,6 +20,7 @@ from wallet.services import settle_booking
 
 from . import emails, notifications
 from .models import Booking, TeacherDailyDigestRecord
+from .services import settle_trial_claim_for_booking
 
 logger = logging.getLogger(__name__)
 
@@ -779,6 +780,7 @@ def _settle_booking_batch(
                     actor=None,
                     reason=reason,
                 )
+                settle_trial_claim_for_booking(booking, reason=reason, tenant=tenant)
                 apply_post_settlement(booking)
                 settled_count += 1
         except Exception:

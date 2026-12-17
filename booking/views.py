@@ -32,6 +32,11 @@ from accounts.legal import (
     render_terms_html,
 )
 from accounts.models import StudentProfile, Tenant
+from accounts.rate_limiting import (
+    check_trial_booking_rate_limit,
+    get_client_ip,
+    record_trial_booking_attempt,
+)
 from chat.services import record_booking_event
 from packages.exceptions import PackageError
 from packages.models import StudentPackage
@@ -41,7 +46,6 @@ from wallet.exceptions import (
     InsufficientBalanceError,
     WalletFrozenError,
 )
-from wallet.services import settle_booking
 
 from .forms import ReviewForm
 from .models import Booking, RegularAvailability, Review, WeeklyOverride
@@ -61,6 +65,7 @@ from .services import (
     compute_containing_week_start,
     create_booking_with_hold,
     expire_stale_bookings,
+    finalize_booking_settlement,
     get_availability_windows,
     get_calendar_grid,
     get_calendar_navigation,
@@ -107,17 +112,17 @@ def _settle_booking_for_teacher(
     action: str,
     actor,
     reason: str,
+    record_non_reserved_reason: bool = True,
 ) -> None:
-    """Resolve the teacher's tenant and settle the booking hold inside the active atomic block."""
+    """Resolve the teacher's tenant and settle booking holds and TrialClaim inside the active atomic block."""
     tenant = Tenant.objects.filter(teacher_profile=teacher).first()
-    if tenant is None:
-        return
-    settle_booking(
-        tenant=tenant,
+    finalize_booking_settlement(
         booking=booking,
         action=action,
-        actor=actor,
         reason=reason,
+        actor=actor,
+        tenant=tenant,
+        record_non_reserved_reason=record_non_reserved_reason,
     )
 
 
@@ -535,6 +540,25 @@ def book_slot(request):
     lesson_option = request.POST.get("lesson_option")
     if not lesson_option:
         return JsonResponse({"error": "lesson_option is required."}, status=400)
+
+    if lesson_option == "trial":
+        client_ip = get_client_ip(request)
+        is_allowed, retry_after = check_trial_booking_rate_limit(client_ip)
+        if not is_allowed:
+            minutes = max(1, round(retry_after / 60))
+            response = JsonResponse(
+                {
+                    "error": (
+                        f"Too many trial booking requests from this IP address. "
+                        f"Please try again in {minutes} minute{'s' if minutes != 1 else ''}."
+                    ),
+                    "retry_after": retry_after,
+                },
+                status=429,
+            )
+            response["Retry-After"] = str(retry_after)
+            return response
+        record_trial_booking_attempt(client_ip)
 
     student_package_id = request.POST.get("student_package_id")
 
@@ -1613,6 +1637,11 @@ def mark_lesson_not_held(request, booking_id):
             action=settle_action,
             actor=request.user,
             reason=settle_reason,
+            record_non_reserved_reason=bool(
+                fault_party
+                or booking.payment_status == Booking.PaymentStatus.NOT_REQUIRED
+                or booking.lesson_type == Booking.LessonType.TRIAL
+            ),
         )
         if had_cancellation_request:
             mark_booking_requests_read(booking)

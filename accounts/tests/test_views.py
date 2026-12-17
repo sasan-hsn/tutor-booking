@@ -19,6 +19,13 @@ from portfolio.models import TeacherProfile
 
 
 class SignupViewTestCase(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+        super().tearDown()
+
     def test_signup_creates_authenticated_student(self):
         response = self.client.post(
             reverse("accounts:student_signup"),

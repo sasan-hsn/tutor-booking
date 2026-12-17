@@ -8,10 +8,11 @@ from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from accounts.models import Tenant
+from accounts.utils import compute_canonical_email_hash
 from packages.exceptions import (
     InsufficientPackageCreditsError,
     PackageBookingHorizonError,
@@ -30,7 +31,7 @@ from wallet.exceptions import (
 from wallet.models import Wallet
 from wallet.services import get_or_create_wallet, reserve_funds, settle_booking
 
-from .models import Booking, RegularAvailability, WeeklyOverride
+from .models import Booking, RegularAvailability, TrialClaim, WeeklyOverride
 from .notifications import (
     notify_booking_expired,
     notify_dispute_opened,
@@ -100,14 +101,13 @@ def expire_stale_bookings(teacher=None, student=None, now=None):
             tenant = Tenant.objects.filter(
                 teacher_profile_id=booking.teacher_id
             ).first()
-            if tenant is not None:
-                settle_booking(
-                    tenant=tenant,
-                    booking=booking,
-                    action="release",
-                    actor=None,
-                    reason=Booking.SettlementReason.EXPIRED_PENDING,
-                )
+            finalize_booking_settlement(
+                booking=booking,
+                action="release",
+                reason=Booking.SettlementReason.EXPIRED_PENDING,
+                actor=None,
+                tenant=tenant,
+            )
 
             notify_booking_expired(booking)
             count += 1
@@ -263,29 +263,225 @@ def get_next_available_slots(
     return collected
 
 
+TRIAL_RESTORING_SETTLEMENT_REASONS = frozenset(
+    {
+        Booking.SettlementReason.TEACHER_DECLINED,
+        Booking.SettlementReason.TEACHER_CANCELLED,
+        Booking.SettlementReason.NOT_HELD_TEACHER_FAULT,
+        Booking.SettlementReason.EXPIRED_PENDING,
+        Booking.SettlementReason.DISPUTE_STUDENT_FAVOR,
+        Booking.SettlementReason.DISPUTE_EXPIRED,
+    }
+)
+TRIAL_CONSUMING_SETTLEMENT_REASONS = frozenset(
+    {
+        Booking.SettlementReason.COMPLETED,
+        Booking.SettlementReason.LATE_CANCEL,
+        Booking.SettlementReason.STUDENT_ABSENT,
+        Booking.SettlementReason.DISPUTE_TEACHER_FAVOR,
+    }
+)
+TRIAL_TIMELY_RESCHEDULE_LIMIT = 1
+
+
+def _get_student_trial_email_hash(student) -> str:
+    email = (getattr(student, "email", "") or "").strip().lower()
+    if not email or email.endswith("@anonymized.local"):
+        return ""
+    return compute_canonical_email_hash(email)
+
+
+def _acquire_trial_claim_hold(*, tenant: Tenant | None, student) -> TrialClaim | None:
+    if tenant is None:
+        return None
+    email_hash = _get_student_trial_email_hash(student)
+    if not email_hash:
+        return None
+
+    claim = (
+        TrialClaim.objects.select_for_update()
+        .filter(tenant=tenant, canonical_email_hash=email_hash)
+        .first()
+    )
+    if claim is None:
+        return TrialClaim.objects.create(
+            tenant=tenant,
+            canonical_email_hash=email_hash,
+            status=TrialClaim.Status.ACTIVE_HOLD,
+            timely_cancel_count=0,
+        )
+
+    if (
+        claim.status in (TrialClaim.Status.ACTIVE_HOLD, TrialClaim.Status.CONSUMED)
+        or claim.timely_cancel_count > TRIAL_TIMELY_RESCHEDULE_LIMIT
+    ):
+        raise ValidationError("You are not eligible for a trial lesson.")
+
+    claim.status = TrialClaim.Status.ACTIVE_HOLD
+    claim.save(update_fields=["status", "updated_at"])
+    return claim
+
+
+def settle_trial_claim_for_booking(
+    booking: Booking,
+    *,
+    reason: str,
+    tenant: Tenant | None = None,
+) -> TrialClaim | None:
+    """
+    Update the TrialClaim associated with a Trial booking atomically on settlement.
+    Must be called inside an atomic transaction after locking TeacherProfile and Booking.
+    """
+    if booking.lesson_type != Booking.LessonType.TRIAL:
+        return None
+
+    if tenant is None:
+        tenant = Tenant.objects.filter(teacher_profile_id=booking.teacher_id).first()
+    if tenant is None:
+        return None
+
+    claim = None
+    if booking.trial_claim_id is not None:
+        claim = (
+            TrialClaim.objects.select_for_update()
+            .filter(pk=booking.trial_claim_id, tenant=tenant)
+            .first()
+        )
+    if claim is None:
+        email_hash = _get_student_trial_email_hash(booking.student)
+        if not email_hash:
+            return None
+        claim = (
+            TrialClaim.objects.select_for_update()
+            .filter(tenant=tenant, canonical_email_hash=email_hash)
+            .first()
+        )
+        if claim is None:
+            claim = TrialClaim.objects.create(
+                tenant=tenant,
+                canonical_email_hash=email_hash,
+                status=TrialClaim.Status.ACTIVE_HOLD,
+                timely_cancel_count=0,
+            )
+        booking.trial_claim = claim
+        Booking.objects.filter(pk=booking.pk).update(trial_claim=claim)
+
+    if claim.status == TrialClaim.Status.CONSUMED:
+        return claim
+
+    if reason == Booking.SettlementReason.STUDENT_CANCELLED:
+        claim.timely_cancel_count += 1
+        claim.status = (
+            TrialClaim.Status.CONSUMED
+            if claim.timely_cancel_count > TRIAL_TIMELY_RESCHEDULE_LIMIT
+            else TrialClaim.Status.RELEASED
+        )
+    elif reason in TRIAL_CONSUMING_SETTLEMENT_REASONS:
+        claim.status = TrialClaim.Status.CONSUMED
+    elif reason in TRIAL_RESTORING_SETTLEMENT_REASONS:
+        claim.status = (
+            TrialClaim.Status.CONSUMED
+            if claim.timely_cancel_count > TRIAL_TIMELY_RESCHEDULE_LIMIT
+            else TrialClaim.Status.RELEASED
+        )
+    else:
+        return claim
+
+    claim.save(update_fields=["status", "timely_cancel_count", "updated_at"])
+    return claim
+
+
+def finalize_booking_settlement(
+    *,
+    booking: Booking,
+    action: str,
+    reason: str,
+    actor=None,
+    tenant: Tenant | None = None,
+    record_non_reserved_reason: bool = True,
+) -> None:
+    """
+    Settle any RESERVED financial hold, persist settlement_reason on free/trial
+    bookings, and update the linked TrialClaim atomically.
+    """
+    if tenant is None:
+        tenant = Tenant.objects.filter(teacher_profile_id=booking.teacher_id).first()
+
+    if tenant is not None:
+        settle_booking(
+            tenant=tenant,
+            booking=booking,
+            action=action,
+            actor=actor,
+            reason=reason,
+        )
+
+    if (
+        record_non_reserved_reason
+        and booking.settlement_reason is None
+        and (
+            booking.payment_status == Booking.PaymentStatus.NOT_REQUIRED
+            or booking.lesson_type == Booking.LessonType.TRIAL
+        )
+    ):
+        booking.settlement_reason = reason
+        Booking.objects.filter(pk=booking.pk).update(settlement_reason=reason)
+
+    settle_trial_claim_for_booking(booking, reason=reason, tenant=tenant)
+
+
 def is_trial_eligible(teacher, student) -> bool:
     """
     Returns True if the student is eligible to book a trial lesson with the teacher.
-    Requires that the teacher offers trials, and the student has no active or past
-    bookings in PENDING, CONFIRMED, COMPLETED, or DISPUTING statuses.
+    Enforces settlement-reason rules, the 1-reschedule timely cancellation limit,
+    and tenant-scoped canonical-email TrialClaim locks.
     """
     if not teacher or not teacher.offers_trial:
+        return False
+    if student is None or not getattr(student, "pk", None):
         return False
 
     expire_stale_bookings(teacher=teacher, student=student)
 
-    has_previous_lesson = Booking.objects.filter(
-        student=student,
-        teacher=teacher,
-        status__in=[
-            Booking.Status.PENDING,
-            Booking.Status.CONFIRMED,
-            Booking.Status.COMPLETED,
-            Booking.Status.DISPUTING,
-        ],
+    student_bookings = Booking.objects.filter(student=student, teacher=teacher)
+    has_blocking_booking = student_bookings.filter(
+        Q(
+            status__in=[
+                Booking.Status.PENDING,
+                Booking.Status.CONFIRMED,
+                Booking.Status.COMPLETED,
+                Booking.Status.DISPUTING,
+            ]
+        )
+        | Q(settlement_reason__in=TRIAL_CONSUMING_SETTLEMENT_REASONS)
     ).exists()
+    if has_blocking_booking:
+        return False
 
-    return not has_previous_lesson
+    timely_trial_cancels = student_bookings.filter(
+        lesson_type=Booking.LessonType.TRIAL,
+        settlement_reason=Booking.SettlementReason.STUDENT_CANCELLED,
+    ).count()
+    if timely_trial_cancels > TRIAL_TIMELY_RESCHEDULE_LIMIT:
+        return False
+
+    tenant = Tenant.objects.filter(teacher_profile=teacher).first()
+    email_hash = _get_student_trial_email_hash(student)
+    if tenant is not None and email_hash:
+        claim = TrialClaim.objects.filter(
+            tenant=tenant,
+            canonical_email_hash=email_hash,
+        ).first()
+        if claim is not None:
+            if claim.status in (
+                TrialClaim.Status.ACTIVE_HOLD,
+                TrialClaim.Status.CONSUMED,
+            ):
+                return False
+            if claim.timely_cancel_count > TRIAL_TIMELY_RESCHEDULE_LIMIT:
+                return False
+
+    return True
 
 
 def _build_lesson_option_item(
@@ -1017,10 +1213,16 @@ def create_booking_with_hold(
             )
         )
         initial_held_amount = price if requires_hold else Decimal("0.00")
+        trial_claim = (
+            _acquire_trial_claim_hold(tenant=tenant, student=student)
+            if lesson_type == Booking.LessonType.TRIAL
+            else None
+        )
 
         booking = Booking.objects.create(
             student=student,
             teacher=locked_teacher,
+            trial_claim=trial_claim,
             start_at=start_at,
             end_at=end_at,
             lesson_type=lesson_type,
@@ -1278,12 +1480,12 @@ def resolve_dispute(
                 f"Cannot resolve dispute: booking status is '{locked_booking.status}', expected 'disputing'."
             )
 
-        settle_booking(
-            tenant=tenant,
+        finalize_booking_settlement(
             booking=locked_booking,
             action=outcome.action,
-            actor=teacher_user,
             reason=outcome.settlement_reason,
+            actor=teacher_user,
+            tenant=tenant,
         )
 
         locked_booking.status = outcome.target_status

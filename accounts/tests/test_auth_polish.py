@@ -1,4 +1,5 @@
 from django.contrib.auth.tokens import default_token_generator
+from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 from django.utils.encoding import force_bytes
@@ -8,6 +9,13 @@ from accounts.models import User
 
 
 class AuthPagesPolishTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+        super().tearDown()
+
     def test_login_page_has_warm_subtitle_and_username_placeholder(self):
         response = self.client.get(reverse("accounts:login"))
         self.assertEqual(response.status_code, 200)

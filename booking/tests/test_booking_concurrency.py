@@ -3,6 +3,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.test import Client, TransactionTestCase
@@ -31,6 +32,7 @@ from wallet.services import (
 
 class DoubleBookingEndpointConcurrencyTests(TransactionTestCase):
     def setUp(self):
+        cache.clear()
         self.teacher_user = User.objects.create_user(
             username="testteacher",
             password="test123",
@@ -71,6 +73,10 @@ class DoubleBookingEndpointConcurrencyTests(TransactionTestCase):
         )
 
         self.book_url = reverse("booking:book_slot")
+
+    def tearDown(self):
+        cache.clear()
+        super().tearDown()
 
     def test_concurrent_requests_to_endpoint_only_one_succeeds(self):
         """Two real HTTP POST requests hitting book_slot at the same time — only one should succeed."""

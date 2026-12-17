@@ -2,6 +2,7 @@ import logging
 import math
 import time
 
+from django.conf import settings
 from django.core.cache import cache
 
 logger = logging.getLogger(__name__)
@@ -309,3 +310,148 @@ def reset_login_ip_rate_limit(ip: str | None) -> None:
         logger.warning(
             "Cache failure while resetting IP login rate limit for ip %s: %s", ip, exc
         )
+
+
+SIGNUP_IP_LIMIT = 5
+SIGNUP_IP_WINDOW_SECONDS = 3600
+
+TRIAL_BOOKING_IP_LIMIT = 5
+TRIAL_BOOKING_IP_WINDOW_SECONDS = 3600
+
+
+def _check_ip_window_rate_limit(
+    prefix: str,
+    ip: str | None,
+    *,
+    limit: int,
+    window_seconds: int,
+) -> tuple[bool, int]:
+    try:
+        clean_ip = ip.strip() if ip else ""
+        if not clean_ip:
+            return True, 0
+        now = time.time()
+        key = f"rl:{prefix}:ip:{clean_ip}"
+        allowed, retry_after = _check_window_limit(key, limit, window_seconds, now)
+        if not allowed:
+            logger.warning(
+                "%s rate limit exceeded: ip=%s, retry_after=%s",
+                prefix,
+                clean_ip,
+                retry_after,
+            )
+        return allowed, retry_after
+    except Exception as exc:
+        logger.warning("Cache failure while checking %s rate limit: %s", prefix, exc)
+        return True, 0
+
+
+def _record_ip_window_attempt(
+    prefix: str,
+    ip: str | None,
+    *,
+    window_seconds: int,
+) -> None:
+    try:
+        clean_ip = ip.strip() if ip else ""
+        if not clean_ip:
+            return
+        now = time.time()
+        key = f"rl:{prefix}:ip:{clean_ip}"
+        _append_timestamp(key, window_seconds, now)
+    except Exception as exc:
+        logger.warning("Cache failure while recording %s attempt: %s", prefix, exc)
+
+
+def check_signup_rate_limit(
+    ip: str | None,
+    *,
+    limit: int | None = None,
+    window_seconds: int | None = None,
+) -> tuple[bool, int]:
+    """Check whether a student signup request is permitted for the given client IP."""
+    resolved_limit = (
+        limit
+        if limit is not None
+        else int(getattr(settings, "SIGNUP_IP_LIMIT", SIGNUP_IP_LIMIT))
+    )
+    resolved_window = (
+        window_seconds
+        if window_seconds is not None
+        else int(
+            getattr(settings, "SIGNUP_IP_WINDOW_SECONDS", SIGNUP_IP_WINDOW_SECONDS)
+        )
+    )
+    return _check_ip_window_rate_limit(
+        "signup",
+        ip,
+        limit=resolved_limit,
+        window_seconds=resolved_window,
+    )
+
+
+def record_signup_attempt(
+    ip: str | None,
+    *,
+    window_seconds: int | None = None,
+) -> None:
+    """Record a student signup POST attempt for per-IP sliding-window throttling."""
+    resolved_window = (
+        window_seconds
+        if window_seconds is not None
+        else int(
+            getattr(settings, "SIGNUP_IP_WINDOW_SECONDS", SIGNUP_IP_WINDOW_SECONDS)
+        )
+    )
+    _record_ip_window_attempt("signup", ip, window_seconds=resolved_window)
+
+
+def check_trial_booking_rate_limit(
+    ip: str | None,
+    *,
+    limit: int | None = None,
+    window_seconds: int | None = None,
+) -> tuple[bool, int]:
+    """Check whether a trial booking request is permitted for the given client IP."""
+    resolved_limit = (
+        limit
+        if limit is not None
+        else int(getattr(settings, "TRIAL_BOOKING_IP_LIMIT", TRIAL_BOOKING_IP_LIMIT))
+    )
+    resolved_window = (
+        window_seconds
+        if window_seconds is not None
+        else int(
+            getattr(
+                settings,
+                "TRIAL_BOOKING_IP_WINDOW_SECONDS",
+                TRIAL_BOOKING_IP_WINDOW_SECONDS,
+            )
+        )
+    )
+    return _check_ip_window_rate_limit(
+        "trial_book",
+        ip,
+        limit=resolved_limit,
+        window_seconds=resolved_window,
+    )
+
+
+def record_trial_booking_attempt(
+    ip: str | None,
+    *,
+    window_seconds: int | None = None,
+) -> None:
+    """Record a trial booking POST attempt for per-IP sliding-window throttling."""
+    resolved_window = (
+        window_seconds
+        if window_seconds is not None
+        else int(
+            getattr(
+                settings,
+                "TRIAL_BOOKING_IP_WINDOW_SECONDS",
+                TRIAL_BOOKING_IP_WINDOW_SECONDS,
+            )
+        )
+    )
+    _record_ip_window_attempt("trial_book", ip, window_seconds=resolved_window)

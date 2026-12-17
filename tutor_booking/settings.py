@@ -18,6 +18,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 SECRET_KEY = os.getenv("SECRET_KEY", "django-insecure-dummy-key-for-ci-and-testing")
 
+# Stable HMAC key for canonical-email TrialClaim deduplication (falls back to SECRET_KEY when unset)
+TRIAL_CLAIM_HMAC_KEY = os.getenv("TRIAL_CLAIM_HMAC_KEY", "").strip()
+
 DEBUG = os.getenv("DEBUG", "False") == "True"
 
 ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "127.0.0.1,localhost").split(",")

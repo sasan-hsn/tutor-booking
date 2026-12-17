@@ -21,7 +21,8 @@ from django.utils import timezone
 from accounts.models import StudentProfile, Tenant, TermsAcceptance, User
 from accounts.services import deactivate_and_anonymize_user
 from accounts.tokens import email_verification_token_generator
-from booking.models import Booking
+from accounts.utils import compute_canonical_email_hash
+from booking.models import Booking, TrialClaim
 from packages.models import PackageOffer, StudentPackage
 from payments.models import Order, Payment, Payout
 from wallet.models import LedgerEntry
@@ -195,6 +196,23 @@ class DeactivateAndAnonymizeUserTests(TestCase):
         self.assertEqual(
             self.student.email, f"deleted_{self.student.id}@anonymized.local"
         )
+
+    def test_deactivation_preserves_consumed_trial_claim_without_pii(self):
+        email_hash = compute_canonical_email_hash(self.student.email)
+        claim = TrialClaim.objects.create(
+            tenant=self.tenant,
+            canonical_email_hash=email_hash,
+            status=TrialClaim.Status.CONSUMED,
+        )
+        deactivate_and_anonymize_user(self.student)
+
+        self.student.refresh_from_db()
+        claim.refresh_from_db()
+        self.assertEqual(
+            self.student.email, f"deleted_{self.student.id}@anonymized.local"
+        )
+        self.assertEqual(claim.status, TrialClaim.Status.CONSUMED)
+        self.assertEqual(claim.canonical_email_hash, email_hash)
 
     def test_rejects_deactivation_when_available_balance_positive(self):
         wallet = get_or_create_wallet(self.tenant, self.student)
@@ -588,6 +606,23 @@ class DeactivateUserCommandTests(TestCase):
         self.assertEqual(
             self.student.email, f"deleted_{self.student.id}@anonymized.local"
         )
+
+    def test_deactivation_preserves_consumed_trial_claim_without_pii(self):
+        email_hash = compute_canonical_email_hash(self.student.email)
+        claim = TrialClaim.objects.create(
+            tenant=self.tenant,
+            canonical_email_hash=email_hash,
+            status=TrialClaim.Status.CONSUMED,
+        )
+        deactivate_and_anonymize_user(self.student)
+
+        self.student.refresh_from_db()
+        claim.refresh_from_db()
+        self.assertEqual(
+            self.student.email, f"deleted_{self.student.id}@anonymized.local"
+        )
+        self.assertEqual(claim.status, TrialClaim.Status.CONSUMED)
+        self.assertEqual(claim.canonical_email_hash, email_hash)
 
     def test_command_with_force_anonymize_skips_prompt_and_deactivates(self):
         out = StringIO()
