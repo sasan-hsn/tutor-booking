@@ -241,7 +241,11 @@
                                         {% elif user.is_authenticated %}
                                         <a href="{% url 'chat:inbox' %}" class="fw-semibold">Message the teacher to coordinate an alternative</a>
                                         {% else %}
-                                        <a href="#contact" class="fw-semibold">Message the teacher to coordinate an alternative</a>
+                                        <a href="#contact"
+                                           class="fw-semibold"
+                                           data-bs-toggle="modal"
+                                           data-bs-target="#quickContactModal"
+                                           data-quick-contact-topic="alternative_payment">Message the teacher to coordinate an alternative</a>
                                         {% endif %}
                                         via direct coordination or a <strong>Manual Top-Up</strong>.
                                     </span>

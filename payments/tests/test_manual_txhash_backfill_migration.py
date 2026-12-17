@@ -12,9 +12,11 @@ from django.test import TransactionTestCase
 class ManualTxhashBackfillMigrationTests(TransactionTestCase):
     migrate_from = [
         ("payments", "0003_blockchainscanstate_order_txid_attempt_count_and_more"),
+        ("portfolio", "0011_teacherprofile_lesson_price_25"),
     ]
     migrate_to = [
         ("payments", "0004_backfill_manual_payment_txhash"),
+        ("portfolio", "0011_teacherprofile_lesson_price_25"),
     ]
 
     @contextmanager

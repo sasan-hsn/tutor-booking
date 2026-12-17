@@ -1,12 +1,20 @@
 from decimal import Decimal
 
 from django import forms
+from django.core.exceptions import ValidationError
+from django.forms import BaseInlineFormSet, inlineformset_factory
 
 from accounts.forms import EmailNormalizationAndUniquenessMixin
 from accounts.models import User
 from accounts.utils import get_timezone_choices
+from chat.models import GuestInquiry
 
-from .models import Certificate, TeacherProfile
+from .contacts import (
+    CHANNEL_PLATFORM_PLACEHOLDERS,
+    MAX_CONTACT_CHANNELS,
+    normalize_and_validate_channel,
+)
+from .models import Certificate, ContactChannel, TeacherProfile
 
 
 class TeacherAccountSettingsForm(EmailNormalizationAndUniquenessMixin, forms.Form):
@@ -126,9 +134,6 @@ class TeacherPortfolioSettingsForm(forms.ModelForm):
             "intro_video_aspect",
             "hero_image",
             "contact_email",
-            "whatsapp_number",
-            "telegram_username",
-            "instagram_username",
         ]
         widgets = {
             "headline": forms.TextInput(attrs={"class": "form-control"}),
@@ -138,9 +143,6 @@ class TeacherPortfolioSettingsForm(forms.ModelForm):
             ),
             "intro_video_url": forms.URLInput(attrs={"class": "form-control"}),
             "contact_email": forms.EmailInput(attrs={"class": "form-control"}),
-            "whatsapp_number": forms.TextInput(attrs={"class": "form-control"}),
-            "telegram_username": forms.TextInput(attrs={"class": "form-control"}),
-            "instagram_username": forms.TextInput(attrs={"class": "form-control"}),
         }
 
     def clean_intro_video_aspect(self):
@@ -150,6 +152,114 @@ class TeacherPortfolioSettingsForm(forms.ModelForm):
                 return self.instance.intro_video_aspect
             return TeacherProfile.VideoAspect.AUTO
         return value
+
+
+class ContactChannelForm(forms.ModelForm):
+    class Meta:
+        model = ContactChannel
+        fields = ["platform", "custom_label", "value", "sort_order"]
+        widgets = {
+            "platform": forms.Select(
+                attrs={"class": "form-select form-select-sm contact-channel-platform"}
+            ),
+            "custom_label": forms.TextInput(
+                attrs={
+                    "class": "form-control form-control-sm contact-channel-custom-label",
+                    "placeholder": "Platform name (e.g. Viber)",
+                    "maxlength": "40",
+                }
+            ),
+            "value": forms.TextInput(
+                attrs={
+                    "class": "form-control form-control-sm contact-channel-value",
+                    "placeholder": CHANNEL_PLATFORM_PLACEHOLDERS["whatsapp"],
+                    "maxlength": "255",
+                }
+            ),
+            "sort_order": forms.HiddenInput(attrs={"class": "contact-channel-order"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        platform = (
+            self.data.get(self.add_prefix("platform"))
+            if self.is_bound
+            else getattr(self.instance, "platform", None)
+        ) or ContactChannel.Platform.WHATSAPP
+        self.fields["value"].widget.attrs["placeholder"] = (
+            CHANNEL_PLATFORM_PLACEHOLDERS.get(
+                platform, CHANNEL_PLATFORM_PLACEHOLDERS["other"]
+            )
+        )
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if cleaned_data.get("DELETE"):
+            return cleaned_data
+
+        platform = cleaned_data.get("platform") or ""
+        value = cleaned_data.get("value") or ""
+        custom_label = cleaned_data.get("custom_label") or ""
+        try:
+            norm_value, norm_label = normalize_and_validate_channel(
+                platform, value, custom_label
+            )
+        except ValidationError as exc:
+            if hasattr(exc, "error_dict"):
+                for field_name, errors in exc.error_dict.items():
+                    for err in errors:
+                        self.add_error(
+                            field_name if field_name in self.fields else None, err
+                        )
+            else:
+                self.add_error(None, exc)
+            return cleaned_data
+
+        cleaned_data["value"] = norm_value
+        cleaned_data["custom_label"] = norm_label
+        if cleaned_data.get("sort_order") is None:
+            cleaned_data["sort_order"] = 0
+        return cleaned_data
+
+
+class BaseContactChannelFormSet(BaseInlineFormSet):
+    def _construct_form(self, i, **kwargs):
+        form = super()._construct_form(i, **kwargs)
+        form.instance._skip_cap_check = True
+        return form
+
+    def add_fields(self, form, index):
+        super().add_fields(form, index)
+        if "DELETE" in form.fields:
+            form.fields["DELETE"].widget.attrs.update(
+                {"class": "contact-channel-delete d-none"}
+            )
+
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        active_forms = [
+            form
+            for form in self.forms
+            if form.cleaned_data and not form.cleaned_data.get("DELETE", False)
+        ]
+        if len(active_forms) > MAX_CONTACT_CHANNELS:
+            raise ValidationError(
+                f"You can configure at most {MAX_CONTACT_CHANNELS} contact channels."
+            )
+
+
+ContactChannelFormSet = inlineformset_factory(
+    TeacherProfile,
+    ContactChannel,
+    form=ContactChannelForm,
+    formset=BaseContactChannelFormSet,
+    extra=0,
+    can_delete=True,
+    max_num=MAX_CONTACT_CHANNELS,
+    validate_max=True,
+)
 
 
 class CertificateForm(forms.ModelForm):
@@ -288,3 +398,27 @@ class TeacherBookingSettingsForm(forms.ModelForm):
         if commit:
             instance.save()
         return instance
+
+
+class GuestInquiryForm(forms.ModelForm):
+    topic = forms.CharField(required=False)
+
+    class Meta:
+        model = GuestInquiry
+        fields = ["name", "contact", "topic", "message"]
+        error_messages = {
+            "name": {"required": "Please enter your name."},
+            "contact": {"required": "Please enter your email or messaging handle."},
+            "message": {"required": "Please enter a message."},
+        }
+
+    def clean_topic(self):
+        raw = (self.cleaned_data.get("topic") or "").strip()
+        if not raw:
+            return GuestInquiry.Topic.GENERAL
+        label_map = {label.lower(): key for key, label in GuestInquiry.Topic.choices}
+        normalized = label_map.get(raw.lower(), raw)
+        valid_keys = {key for key, _ in GuestInquiry.Topic.choices}
+        if normalized not in valid_keys:
+            return GuestInquiry.Topic.GENERAL
+        return normalized

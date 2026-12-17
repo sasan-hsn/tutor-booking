@@ -97,6 +97,8 @@ class VisualGuideViewTests(RoleTestCase):
         self.assertIn("Prefer another payment method?", guest_html)
         self.assertIn("Message the teacher to coordinate an alternative", guest_html)
         self.assertIn('href="#contact"', guest_html)
+        self.assertIn('data-bs-target="#quickContactModal"', guest_html)
+        self.assertIn('data-quick-contact-topic="alternative_payment"', guest_html)
         self.assertNotIn("paypal", guest_html.lower())
 
         student_res = self.student_client.get(reverse("portfolio:visual_guide"))

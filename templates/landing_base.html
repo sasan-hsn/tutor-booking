@@ -21,7 +21,11 @@
                 {% if reviews %}
                 <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#testimonials">Testimonials</a>
                 {% endif %}
-                <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#contact">Contact</a>
+                {% if user.is_authenticated and user.role == 'student' %}
+                <a class="nav-link-custom" href="{% url 'chat:inbox' %}">Contact</a>
+                {% else %}
+                <a class="nav-link-custom" href="{% url 'portfolio:landing_page' %}#contact" data-bs-toggle="modal" data-bs-target="#quickContactModal" data-quick-contact-topic="general">Contact</a>
+                {% endif %}
             </div>
 
             <!-- Zone 3: Right Role Controls (Desktop >= 992px) -->
@@ -109,7 +113,11 @@
                 <a class="nav-link-custom py-2" href="{% url 'portfolio:landing_page' %}#testimonials">Testimonials</a>
                 {% endif %}
                 <a class="nav-link-custom py-2" href="{% url 'portfolio:visual_guide' %}">Visual Guide</a>
-                <a class="nav-link-custom py-2" href="{% url 'portfolio:landing_page' %}#contact">Contact</a>
+                {% if user.is_authenticated and user.role == 'student' %}
+                <a class="nav-link-custom py-2" href="{% url 'chat:inbox' %}">Contact</a>
+                {% else %}
+                <a class="nav-link-custom py-2" href="{% url 'portfolio:landing_page' %}#contact" data-bs-toggle="modal" data-bs-target="#quickContactModal" data-quick-contact-topic="general">Contact</a>
+                {% endif %}
             </nav>
 
             <hr class="my-1">
@@ -190,31 +198,32 @@
                     <a href="{% url 'portfolio:visual_guide' %}" class="nav-link-custom small">Visual Guide</a>
                     <a href="{% url 'portfolio:terms_of_service' %}" class="nav-link-custom small">Terms</a>
                     <a href="{% url 'portfolio:privacy_policy' %}" class="nav-link-custom small">Privacy</a>
-                    <a href="{% url 'portfolio:landing_page' %}#contact" class="nav-link-custom small">Contact</a>
+                    {% if user.is_authenticated and user.role == 'student' %}
+                    <a href="{% url 'chat:inbox' %}" class="nav-link-custom small">Contact</a>
+                    {% else %}
+                    <a href="{% url 'portfolio:landing_page' %}#contact" class="nav-link-custom small" data-bs-toggle="modal" data-bs-target="#quickContactModal" data-quick-contact-topic="general">Contact</a>
+                    {% endif %}
                 </nav>
 
                 {% if footer_teacher %}
-                <div class="d-flex align-items-center gap-3">
-                    {% if footer_teacher.contact_email %}
-                    <a href="mailto:{{ footer_teacher.contact_email }}" class="footer-social-icon" aria-label="Email">
-                        <i class="bi bi-envelope-fill"></i>
-                    </a>
-                    {% endif %}
-                    {% if whatsapp_link %}
-                    <a href="{{ whatsapp_link }}" target="_blank" rel="noopener" class="footer-social-icon" aria-label="WhatsApp">
-                        <i class="bi bi-whatsapp"></i>
-                    </a>
-                    {% endif %}
-                    {% if footer_teacher.telegram_username %}
-                    <a href="https://t.me/{{ footer_teacher.telegram_username }}" target="_blank" rel="noopener" class="footer-social-icon" aria-label="Telegram">
-                        <i class="bi bi-telegram"></i>
-                    </a>
-                    {% endif %}
-                    {% if footer_teacher.instagram_username %}
-                    <a href="https://instagram.com/{{ footer_teacher.instagram_username }}" target="_blank" rel="noopener" class="footer-social-icon" aria-label="Instagram">
-                        <i class="bi bi-instagram"></i>
-                    </a>
-                    {% endif %}
+                <div class="d-flex flex-column align-items-center align-items-md-end gap-2 contact-copy-scope">
+                    <div class="d-flex align-items-center flex-wrap justify-content-center gap-2 gap-md-3">
+                        {% if footer_teacher.contact_email %}
+                        <a href="mailto:{{ footer_teacher.contact_email }}" class="footer-social-icon" aria-label="Email" title="{{ footer_teacher.contact_email }}">
+                            <i class="bi bi-envelope-fill" aria-hidden="true"></i>
+                        </a>
+                        {% endif %}
+                        {% for channel in contact_channels %}
+                            {% if channel.is_link %}
+                            <a href="{{ channel.href }}" target="_blank" rel="noopener noreferrer" class="footer-social-icon" aria-label="{{ channel.label }}" title="{{ channel.label }}">
+                                {% include "portfolio/partials/_contact_channel_icon.html" with platform=channel.platform %}
+                            </a>
+                            {% elif channel.is_copyable %}
+                            {% include "portfolio/partials/_contact_copy_chip.html" with chip_class="footer-contact-chip" copy_value=channel.copy_value channel_label=channel.label display_value=channel.display_value platform=channel.platform show_title=True only %}
+                            {% endif %}
+                        {% endfor %}
+                    </div>
+                    <div id="footerCopyStatus" class="contact-copy-status small text-muted d-none" role="status" aria-live="polite"></div>
                 </div>
                 {% endif %}
             </div>
@@ -227,6 +236,11 @@
             </div>
         </div>
     </footer>
+    {% if footer_teacher %}
+        {% if not user.is_authenticated or user.role != 'student' %}
+            {% include "portfolio/partials/_quick_contact_modal.html" %}
+        {% endif %}
+    {% endif %}
     {% endwith %}
 </div>
 {% if user.is_authenticated %}

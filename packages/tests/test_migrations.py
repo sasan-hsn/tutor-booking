@@ -6,8 +6,14 @@ from django.test import TransactionTestCase
 
 
 class SeedStandardPackageOffersMigrationTests(TransactionTestCase):
-    migrate_from = [("packages", "0001_initial")]
-    migrate_to = [("packages", "0002_seed_standard_package_offers")]
+    migrate_from = [
+        ("packages", "0001_initial"),
+        ("portfolio", "0011_teacherprofile_lesson_price_25"),
+    ]
+    migrate_to = [
+        ("packages", "0002_seed_standard_package_offers"),
+        ("portfolio", "0011_teacherprofile_lesson_price_25"),
+    ]
 
     def setUp(self):
         super().setUp()

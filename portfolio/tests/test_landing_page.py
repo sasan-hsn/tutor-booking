@@ -648,6 +648,9 @@ class LandingPageRatesClarityAndFallbackTests(RoleTestCase):
         self.assertNotIn("paypal", html.lower())
         self.assertIn("rate-reassurance-note", rates_html)
         self.assertIn('data-bs-target="#cancellationPolicyModal"', rates_html)
+        self.assertIn("Prefer another payment method?", rates_html)
+        self.assertIn('data-bs-target="#quickContactModal"', rates_html)
+        self.assertIn('data-quick-contact-topic="alternative_payment"', rates_html)
 
     def test_signed_in_student_modals_include_concise_usdt_note_and_draft_fallback(
         self,
@@ -665,7 +668,10 @@ class LandingPageRatesClarityAndFallbackTests(RoleTestCase):
         # Only #topUpModal carries the general wallet minimum; #rates stays clean
         rates_start = html.index('id="rates"')
         rates_end = html.index("</section>", rates_start)
-        self.assertNotIn("rates-payment-strip", html[rates_start:rates_end])
+        rates_html = html[rates_start:rates_end]
+        self.assertNotIn("rates-payment-strip", rates_html)
+        self.assertIn(f'href="{start_url}?draft=', rates_html)
+        self.assertNotIn('data-bs-target="#quickContactModal"', rates_html)
 
 
 class LandingPageNextAvailableTimesTests(RoleTestCase):

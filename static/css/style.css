@@ -7803,6 +7803,122 @@ a.next-time-pill:focus-visible .next-time-pill-time {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-blue) 35%, transparent);
 }
 
+/* --------------------------------------------------------------------------
+   Contact Channels, Copy Chips & Quick Contact Modal
+   -------------------------------------------------------------------------- */
+.footer-contact-chip,
+.quick-contact-channel-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-surface);
+    color: var(--text-main);
+    font-size: 0.82rem;
+    font-weight: 500;
+    line-height: 1.25;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+    max-width: 100%;
+}
+
+.footer-contact-chip:hover,
+.quick-contact-channel-chip:hover {
+    border-color: var(--brand-primary);
+    background-color: var(--brand-primary-soft);
+    color: var(--brand-primary-hover);
+    transform: translateY(-1px);
+}
+
+.contact-copy-chip[data-copy-state="copied"] {
+    border-color: var(--status-success);
+    background-color: var(--status-success-soft);
+    color: var(--status-success-text);
+}
+
+.contact-copy-chip[data-copy-state="error"] {
+    border-color: var(--status-warning);
+    background-color: var(--status-warning-soft);
+    color: var(--status-warning-text);
+}
+
+.contact-copy-chip-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 14rem;
+}
+
+.quick-contact-hp {
+    position: absolute;
+    left: -9999px;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+}
+
+.quick-contact-error-alert {
+    color: var(--status-danger-text);
+    background-color: var(--status-danger-soft);
+    border: 1px solid color-mix(in srgb, var(--status-danger) 25%, transparent);
+    border-radius: var(--radius-sm);
+}
+
+/* Teacher Messages Tabs & Guest Inquiries */
+.messages-mode-tabs {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.messages-mode-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.4rem 0.7rem;
+    border-radius: var(--radius-full);
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.messages-mode-tab:hover {
+    background-color: var(--bg-surface);
+    color: var(--text-main);
+}
+
+.messages-mode-tab.is-active {
+    background-color: var(--brand-primary);
+    color: #ffffff;
+}
+
+.guest-inquiries-header-tabs {
+    max-width: 340px;
+}
+
+.guest-inquiries-shell {
+    min-height: 0;
+    height: calc(100vh - var(--topbar-height));
+    background-color: var(--bg-canvas);
+}
+
+.guest-inquiry-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+}
+
+.guest-inquiry-message {
+    color: var(--text-main);
+    line-height: 1.55;
+    word-break: break-word;
+}
+
 
 
 

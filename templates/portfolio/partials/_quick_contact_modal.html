@@ -1,0 +1,99 @@
+<div class="modal fade" id="quickContactModal" tabindex="-1" aria-labelledby="quickContactModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title fw-bold mb-0" id="quickContactModalLabel">
+                        <i class="bi bi-chat-dots text-primary-brand me-2" aria-hidden="true"></i>Quick Contact
+                    </h5>
+                    <p class="small text-muted mb-0">Reach {{ footer_teacher.display_name }} directly or send a quick inquiry.</p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                {% if footer_teacher.contact_email or contact_channels %}
+                <div class="mb-3 contact-copy-scope">
+                    <div class="small fw-semibold text-muted text-uppercase mb-2" style="letter-spacing: 0.03em; font-size: 0.72rem;">Direct Channels</div>
+                    <div class="d-flex flex-wrap gap-2">
+                        {% if footer_teacher.contact_email %}
+                        <a href="mailto:{{ footer_teacher.contact_email }}" class="quick-contact-channel-chip text-decoration-none">
+                            <i class="bi bi-envelope-fill" aria-hidden="true"></i>
+                            <span>Email</span>
+                            <span class="text-muted small">{{ footer_teacher.contact_email }}</span>
+                        </a>
+                        {% endif %}
+                        {% for channel in contact_channels %}
+                            {% if channel.is_link %}
+                            <a href="{{ channel.href }}" target="_blank" rel="noopener noreferrer" class="quick-contact-channel-chip text-decoration-none">
+                                {% include "portfolio/partials/_contact_channel_icon.html" with platform=channel.platform %}
+                                <span>{{ channel.label }}</span>
+                                <i class="bi bi-box-arrow-up-right small text-muted" aria-hidden="true"></i>
+                            </a>
+                            {% elif channel.is_copyable %}
+                            {% include "portfolio/partials/_contact_copy_chip.html" with copy_value=channel.copy_value channel_label=channel.label display_value=channel.display_value platform=channel.platform only %}
+                            {% endif %}
+                        {% endfor %}
+                    </div>
+                    <div id="quickContactCopyStatus" class="contact-copy-status small text-muted mt-2 d-none" role="status" aria-live="polite"></div>
+                </div>
+                <hr class="my-3">
+                {% endif %}
+
+                <div id="quickContactErrorAlert" class="quick-contact-error-alert py-2 px-3 small d-none mb-2" role="alert"></div>
+
+                <div id="quickContactSuccessBox" class="text-center py-3 d-none" role="status">
+                    <div class="mb-2 text-success">
+                        <i class="bi bi-check-circle-fill fs-2" aria-hidden="true"></i>
+                    </div>
+                    <h6 class="fw-bold mb-1">Inquiry Sent!</h6>
+                    <p class="small text-muted mb-3" id="quickContactSuccessMsg">
+                        Thanks for reaching out. {{ footer_teacher.display_name }} has received your message and will reply soon.
+                    </p>
+                    <button type="button" class="btn btn-sm btn-outline-primary" id="quickContactSendAnotherBtn">
+                        Send Another Message
+                    </button>
+                </div>
+
+                <form id="quickContactForm" method="post" action="{% url 'portfolio:submit_guest_inquiry' %}" novalidate>
+                    {% csrf_token %}
+                    <input type="hidden" name="timing_token" id="quickContactTimingToken" value="{{ guest_inquiry_timing_token|default:'' }}">
+                    <div class="quick-contact-hp" aria-hidden="true">
+                        <label for="quickContactWebsite">Leave this field empty</label>
+                        <input type="text" name="website" id="quickContactWebsite" tabindex="-1" autocomplete="off" value="">
+                    </div>
+
+                    <div class="mb-2">
+                        <label for="quickContactName" class="form-label small fw-semibold mb-1">Your Name</label>
+                        <input type="text" name="name" id="quickContactName" class="form-control form-control-sm" maxlength="120" placeholder="e.g. Alex Chen" required>
+                    </div>
+
+                    <div class="mb-2">
+                        <label for="quickContactContact" class="form-label small fw-semibold mb-1">Email or Chat Handle</label>
+                        <input type="text" name="contact" id="quickContactContact" class="form-control form-control-sm" maxlength="255" placeholder="Email, LINE ID, WeChat ID, or WhatsApp" required>
+                        <div class="form-text">Include an email for a direct email reply, or your preferred messaging ID.</div>
+                    </div>
+
+                    <div class="mb-2">
+                        <label for="quickContactTopic" class="form-label small fw-semibold mb-1">Topic</label>
+                        <select name="topic" id="quickContactTopic" class="form-select form-select-sm">
+                            {% for topic_val, topic_label in guest_inquiry_topics %}
+                            <option value="{{ topic_val }}">{{ topic_label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="quickContactMessage" class="form-label small fw-semibold mb-1">Message</label>
+                        <textarea name="message" id="quickContactMessage" class="form-control form-control-sm" rows="3" maxlength="2000" placeholder="How can I help with your English goals?" required></textarea>
+                    </div>
+
+                    <div class="d-grid">
+                        <button type="submit" class="btn btn-primary" id="quickContactSubmitBtn">
+                            Send Inquiry
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>

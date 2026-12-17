@@ -411,6 +411,9 @@ SIGNUP_IP_WINDOW_SECONDS = 3600
 TRIAL_BOOKING_IP_LIMIT = 5
 TRIAL_BOOKING_IP_WINDOW_SECONDS = 3600
 
+GUEST_INQUIRY_IP_LIMIT = 3
+GUEST_INQUIRY_IP_WINDOW_SECONDS = 3600
+
 
 def _check_ip_window_rate_limit(
     prefix: str,
@@ -499,6 +502,17 @@ def record_signup_attempt(
     _record_ip_window_attempt("signup", ip, window_seconds=resolved_window)
 
 
+def _resolve_int_setting(
+    override: int | None,
+    setting_name: str,
+    default: int,
+) -> int:
+    """Return an explicit override or coerce the Django setting fallback to int."""
+    if override is not None:
+        return override
+    return int(getattr(settings, setting_name, default))
+
+
 def check_trial_booking_rate_limit(
     ip: str | None,
     *,
@@ -506,21 +520,13 @@ def check_trial_booking_rate_limit(
     window_seconds: int | None = None,
 ) -> tuple[bool, int]:
     """Check whether a trial booking request is permitted for the given client IP."""
-    resolved_limit = (
-        limit
-        if limit is not None
-        else int(getattr(settings, "TRIAL_BOOKING_IP_LIMIT", TRIAL_BOOKING_IP_LIMIT))
+    resolved_limit = _resolve_int_setting(
+        limit, "TRIAL_BOOKING_IP_LIMIT", TRIAL_BOOKING_IP_LIMIT
     )
-    resolved_window = (
-        window_seconds
-        if window_seconds is not None
-        else int(
-            getattr(
-                settings,
-                "TRIAL_BOOKING_IP_WINDOW_SECONDS",
-                TRIAL_BOOKING_IP_WINDOW_SECONDS,
-            )
-        )
+    resolved_window = _resolve_int_setting(
+        window_seconds,
+        "TRIAL_BOOKING_IP_WINDOW_SECONDS",
+        TRIAL_BOOKING_IP_WINDOW_SECONDS,
     )
     return _check_ip_window_rate_limit(
         "trial_book",
@@ -536,15 +542,46 @@ def record_trial_booking_attempt(
     window_seconds: int | None = None,
 ) -> None:
     """Record a trial booking POST attempt for per-IP sliding-window throttling."""
-    resolved_window = (
-        window_seconds
-        if window_seconds is not None
-        else int(
-            getattr(
-                settings,
-                "TRIAL_BOOKING_IP_WINDOW_SECONDS",
-                TRIAL_BOOKING_IP_WINDOW_SECONDS,
-            )
-        )
+    resolved_window = _resolve_int_setting(
+        window_seconds,
+        "TRIAL_BOOKING_IP_WINDOW_SECONDS",
+        TRIAL_BOOKING_IP_WINDOW_SECONDS,
     )
     _record_ip_window_attempt("trial_book", ip, window_seconds=resolved_window)
+
+
+def check_guest_inquiry_rate_limit(
+    ip: str | None,
+    *,
+    limit: int | None = None,
+    window_seconds: int | None = None,
+) -> tuple[bool, int]:
+    """Check whether a Quick Contact GuestInquiry submission is permitted for this IP."""
+    resolved_limit = _resolve_int_setting(
+        limit, "GUEST_INQUIRY_IP_LIMIT", GUEST_INQUIRY_IP_LIMIT
+    )
+    resolved_window = _resolve_int_setting(
+        window_seconds,
+        "GUEST_INQUIRY_IP_WINDOW_SECONDS",
+        GUEST_INQUIRY_IP_WINDOW_SECONDS,
+    )
+    return _check_ip_window_rate_limit(
+        "guest_inquiry",
+        ip,
+        limit=resolved_limit,
+        window_seconds=resolved_window,
+    )
+
+
+def record_guest_inquiry_attempt(
+    ip: str | None,
+    *,
+    window_seconds: int | None = None,
+) -> None:
+    """Record a GuestInquiry submission for per-IP sliding-window throttling."""
+    resolved_window = _resolve_int_setting(
+        window_seconds,
+        "GUEST_INQUIRY_IP_WINDOW_SECONDS",
+        GUEST_INQUIRY_IP_WINDOW_SECONDS,
+    )
+    _record_ip_window_attempt("guest_inquiry", ip, window_seconds=resolved_window)

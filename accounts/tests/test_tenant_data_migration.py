@@ -6,8 +6,14 @@ from django.test import TransactionTestCase
 
 
 class ProvisionExistingTeacherTenantsMigrationTests(TransactionTestCase):
-    migrate_from = [("accounts", "0007_tenant_termsacceptance")]
-    migrate_to = [("accounts", "0008_provision_existing_teacher_tenants")]
+    migrate_from = [
+        ("accounts", "0007_tenant_termsacceptance"),
+        ("portfolio", "0011_teacherprofile_lesson_price_25"),
+    ]
+    migrate_to = [
+        ("accounts", "0008_provision_existing_teacher_tenants"),
+        ("portfolio", "0011_teacherprofile_lesson_price_25"),
+    ]
 
     def setUp(self):
         super().setUp()

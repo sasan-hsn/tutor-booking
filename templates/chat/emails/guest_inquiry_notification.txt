@@ -1,0 +1,15 @@
+New Guest Inquiry on {{ site_name }}
+
+Hi {{ teacher_name }},
+
+A visitor sent a new pre-registration inquiry via the Quick Contact Modal:
+
+From: {{ inquiry.name }}
+Contact: {{ inquiry.contact }}
+Topic: {{ topic_label }}
+
+Message:
+{{ inquiry.message }}
+
+{% if has_reply_email %}You can reply directly to this email to reach {{ inquiry.name }}, or view and manage inquiries in Messages:{% else %}View and manage this inquiry in Messages:{% endif %}
+{{ inquiries_url }}

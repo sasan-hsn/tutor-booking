@@ -5052,6 +5052,412 @@ function initHomeNextTimesStrip() {
     });
 }
 
+function _loadContactChannelPlaceholders() {
+    if (!document || typeof document.getElementById !== 'function') return {};
+    const el = document.getElementById('contact-channel-placeholders-data');
+    if (!el || !el.textContent) return {};
+    try {
+        const parsed = JSON.parse(el.textContent);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (_) {
+        return {};
+    }
+}
+
+function initContactChannelsEditor(options = {}) {
+    if (!document || typeof document.getElementById !== 'function') return;
+    const editor = document.getElementById('contactChannelsEditor');
+    const list = document.getElementById('contactChannelsList');
+    const addBtn = document.getElementById('addContactChannelBtn');
+    const totalInput = document.getElementById('id_channels-TOTAL_FORMS');
+    if (!editor || !list || !addBtn || !totalInput) return;
+
+    const maxChannels = parseInt(editor.dataset.maxChannels || '6', 10) || 6;
+    const countBadge = document.getElementById('contactChannelsCount');
+    const emptyMsg = document.getElementById('noContactChannelsMsg');
+    const template = document.getElementById('contactChannelEmptyTemplate');
+    const placeholders = options.placeholders || _loadContactChannelPlaceholders();
+
+    const getVisibleRows = () => Array.from(list.children || []).filter((row) => {
+        if (!row || !row.classList || !row.classList.contains('contact-channel-row')) return false;
+        const delInput = row.querySelector('.contact-channel-delete');
+        const isDeleted = row.classList.contains('is-deleted') || row.classList.contains('d-none') || Boolean(delInput && delInput.checked);
+        return !isDeleted;
+    });
+
+    const syncRowState = () => {
+        const visibleRows = getVisibleRows();
+        visibleRows.forEach((row, index) => {
+            const orderInput = row.querySelector('.contact-channel-order');
+            if (orderInput) orderInput.value = String(index);
+            const upBtn = row.querySelector('.contact-channel-move-up');
+            const downBtn = row.querySelector('.contact-channel-move-down');
+            if (upBtn) upBtn.disabled = index === 0;
+            if (downBtn) downBtn.disabled = index === visibleRows.length - 1;
+        });
+
+        const count = visibleRows.length;
+        if (countBadge) countBadge.textContent = `${count} / ${maxChannels}`;
+        if (emptyMsg) emptyMsg.classList.toggle('d-none', count > 0);
+        addBtn.disabled = count >= maxChannels;
+    };
+
+    const syncPlatformRow = (row) => {
+        const platformSelect = row.querySelector('.contact-channel-platform');
+        const customWrap = row.querySelector('.contact-channel-custom-wrap');
+        const valueInput = row.querySelector('.contact-channel-value');
+        if (!platformSelect) return;
+        const platform = platformSelect.value || 'whatsapp';
+        if (customWrap) {
+            customWrap.classList.toggle('d-none', platform !== 'other');
+        }
+        if (valueInput && placeholders[platform]) {
+            valueInput.setAttribute('placeholder', placeholders[platform]);
+        }
+    };
+
+    const moveRow = (row, direction) => {
+        const visibleRows = getVisibleRows();
+        const idx = visibleRows.indexOf(row);
+        if (idx === -1) return;
+        const targetIdx = idx + direction;
+        if (targetIdx < 0 || targetIdx >= visibleRows.length) return;
+        const targetRow = visibleRows[targetIdx];
+        if (direction < 0) {
+            if (typeof row.remove === 'function') row.remove();
+            list.insertBefore(row, targetRow);
+        } else {
+            const afterTarget = visibleRows[targetIdx + 1] || null;
+            if (typeof row.remove === 'function') row.remove();
+            if (afterTarget) {
+                list.insertBefore(row, afterTarget);
+            } else {
+                list.appendChild(row);
+            }
+        }
+        syncRowState();
+    };
+
+    const bindRow = (row) => {
+        if (!row || (row.dataset && row.dataset.channelRowBound === 'true')) return;
+        if (row.dataset) row.dataset.channelRowBound = 'true';
+
+        const platformSelect = row.querySelector('.contact-channel-platform');
+        const upBtn = row.querySelector('.contact-channel-move-up');
+        const downBtn = row.querySelector('.contact-channel-move-down');
+        const removeBtn = row.querySelector('.contact-channel-remove');
+
+        syncPlatformRow(row);
+
+        if (platformSelect) {
+            platformSelect.addEventListener('change', () => syncPlatformRow(row));
+        }
+        if (upBtn) {
+            upBtn.addEventListener('click', () => moveRow(row, -1));
+        }
+        if (downBtn) {
+            downBtn.addEventListener('click', () => moveRow(row, 1));
+        }
+        if (removeBtn) {
+            removeBtn.addEventListener('click', () => {
+                const delInput = row.querySelector('.contact-channel-delete');
+                if (delInput) delInput.checked = true;
+                row.classList.add('d-none', 'is-deleted');
+                syncRowState();
+            });
+        }
+    };
+
+    Array.from(list.children || []).forEach((row) => bindRow(row));
+    syncRowState();
+
+    if (addBtn.dataset && addBtn.dataset.channelAddBound === 'true') return;
+    if (addBtn.dataset) addBtn.dataset.channelAddBound = 'true';
+
+    addBtn.addEventListener('click', () => {
+        if (getVisibleRows().length >= maxChannels) {
+            syncRowState();
+            return;
+        }
+        const nextIndex = parseInt(totalInput.value, 10) || 0;
+        let newRow = null;
+        if (typeof options.createRowFromTemplate === 'function') {
+            newRow = options.createRowFromTemplate(template, nextIndex);
+        } else if (template) {
+            const wrapper = document.createElement('div');
+            wrapper.innerHTML = template.innerHTML.replace(/__prefix__/g, String(nextIndex));
+            newRow = wrapper.firstElementChild;
+        }
+        if (!newRow) return;
+        totalInput.value = String(nextIndex + 1);
+        list.appendChild(newRow);
+        bindRow(newRow);
+        syncRowState();
+    });
+}
+
+function _findCopyStatusTarget(chip) {
+    if (!document || typeof document.getElementById !== 'function') return null;
+    if (typeof chip.closest === 'function') {
+        const scope = chip.closest('.contact-copy-scope');
+        if (scope && typeof scope.querySelector === 'function') {
+            const scopedStatus = scope.querySelector('.contact-copy-status');
+            if (scopedStatus) return scopedStatus;
+        }
+        const modal = chip.closest('#quickContactModal');
+        if (modal) {
+            return document.getElementById('quickContactCopyStatus');
+        }
+        const footer = chip.closest('footer');
+        if (footer) {
+            return document.getElementById('footerCopyStatus') || document.getElementById('quickContactCopyStatus');
+        }
+    }
+    return (
+        document.getElementById('quickContactCopyStatus') ||
+        document.getElementById('footerCopyStatus') ||
+        document.getElementById('guestInquiriesCopyStatus')
+    );
+}
+
+function initContactCopyChips() {
+    if (!document || typeof document.querySelectorAll !== 'function') return;
+    const chips = document.querySelectorAll('.contact-copy-chip');
+    if (!chips || chips.length === 0) return;
+
+    chips.forEach((chip) => {
+        if (chip.dataset && chip.dataset.copyBound === 'true') return;
+        if (chip.dataset) chip.dataset.copyBound = 'true';
+
+        chip.addEventListener('click', async (event) => {
+            if (event && typeof event.preventDefault === 'function') {
+                event.preventDefault();
+            }
+            const copyValue = (chip.dataset && chip.dataset.copyValue) || '';
+            const defaultLabel = (chip.dataset && chip.dataset.defaultLabel) || '';
+            const textEl = typeof chip.querySelector === 'function'
+                ? chip.querySelector('.contact-copy-chip-text')
+                : null;
+            const statusEl = _findCopyStatusTarget(chip);
+
+            if (!copyValue) return;
+
+            let copied = false;
+            if (
+                typeof navigator !== 'undefined' &&
+                navigator &&
+                navigator.clipboard &&
+                typeof navigator.clipboard.writeText === 'function'
+            ) {
+                try {
+                    await navigator.clipboard.writeText(copyValue);
+                    copied = true;
+                } catch (_) {
+                    copied = false;
+                }
+            }
+
+            if (copied) {
+                if (chip.dataset) chip.dataset.copyState = 'copied';
+                if (textEl) textEl.textContent = 'Copied!';
+                if (statusEl) {
+                    statusEl.classList.add('d-none');
+                    statusEl.textContent = '';
+                }
+                if (typeof setTimeout === 'function') {
+                    setTimeout(() => {
+                        if (chip.dataset && chip.dataset.copyState === 'copied') {
+                            delete chip.dataset.copyState;
+                            if (textEl && defaultLabel) textEl.textContent = defaultLabel;
+                        }
+                    }, 2000);
+                }
+            } else {
+                if (chip.dataset) chip.dataset.copyState = 'error';
+                if (textEl) textEl.textContent = 'Copy manually';
+                if (statusEl) {
+                    statusEl.textContent = `Could not copy automatically. Copy manually: ${copyValue}`;
+                    statusEl.classList.remove('d-none');
+                }
+            }
+        });
+    });
+}
+
+function initQuickContactModal() {
+    if (!document || typeof document.getElementById !== 'function') return;
+    const modalEl = document.getElementById('quickContactModal');
+    if (!modalEl) return;
+
+    const form = document.getElementById('quickContactForm');
+    const topicSelect = document.getElementById('quickContactTopic');
+    const errorAlert = document.getElementById('quickContactErrorAlert');
+    const successBox = document.getElementById('quickContactSuccessBox');
+    const successMsg = document.getElementById('quickContactSuccessMsg');
+    const sendAnotherBtn = document.getElementById('quickContactSendAnotherBtn');
+    const submitBtn = document.getElementById('quickContactSubmitBtn');
+    let pendingTopic = 'general';
+
+    const applyTopic = (topic) => {
+        if (!topicSelect) return;
+        topicSelect.value = topic || 'general';
+    };
+
+    const showError = (msg) => {
+        if (!errorAlert) return;
+        errorAlert.textContent = msg || 'Unable to submit your inquiry right now.';
+        errorAlert.classList.remove('d-none');
+    };
+
+    const resetFeedback = () => {
+        if (errorAlert) {
+            errorAlert.textContent = '';
+            errorAlert.classList.add('d-none');
+        }
+        if (successBox) {
+            successBox.classList.add('d-none');
+        }
+        if (form) {
+            form.classList.remove('d-none');
+        }
+    };
+
+    if (typeof document.querySelectorAll === 'function') {
+        const triggers = document.querySelectorAll('[data-quick-contact-topic]');
+        triggers.forEach((trigger) => {
+            if (trigger.dataset && trigger.dataset.qcTriggerBound === 'true') return;
+            if (trigger.dataset) trigger.dataset.qcTriggerBound = 'true';
+            trigger.addEventListener('click', () => {
+                pendingTopic = (trigger.dataset && trigger.dataset.quickContactTopic) || 'general';
+                applyTopic(pendingTopic);
+                resetFeedback();
+
+                if (
+                    typeof trigger.closest === 'function' &&
+                    typeof bootstrap !== 'undefined' &&
+                    bootstrap.Offcanvas
+                ) {
+                    const offcanvasEl = trigger.closest('#landingNavOffcanvas');
+                    if (offcanvasEl && typeof bootstrap.Offcanvas.getInstance === 'function') {
+                        const inst = bootstrap.Offcanvas.getInstance(offcanvasEl);
+                        if (inst && typeof inst.hide === 'function') inst.hide();
+                    }
+                }
+            });
+        });
+    }
+
+    if (sendAnotherBtn && !(sendAnotherBtn.dataset && sendAnotherBtn.dataset.qcSendAnotherBound === 'true')) {
+        if (sendAnotherBtn.dataset) sendAnotherBtn.dataset.qcSendAnotherBound = 'true';
+        sendAnotherBtn.addEventListener('click', () => {
+            resetFeedback();
+        });
+    }
+
+    if (form && !(form.dataset && form.dataset.qcFormBound === 'true')) {
+        if (form.dataset) form.dataset.qcFormBound = 'true';
+        form.addEventListener('submit', async (event) => {
+            if (event && typeof event.preventDefault === 'function') {
+                event.preventDefault();
+            }
+            if (errorAlert) {
+                errorAlert.textContent = '';
+                errorAlert.classList.add('d-none');
+            }
+
+            const nameEl = document.getElementById('quickContactName');
+            const contactEl = document.getElementById('quickContactContact');
+            const messageEl = document.getElementById('quickContactMessage');
+            const timingEl = document.getElementById('quickContactTimingToken');
+            const hpEl = document.getElementById('quickContactWebsite');
+            const csrfEl = typeof form.querySelector === 'function'
+                ? (form.querySelector('input') && form.querySelector('input').name === 'csrfmiddlewaretoken'
+                    ? form.querySelector('input')
+                    : null)
+                : null;
+
+            const payload = new URLSearchParams({
+                name: nameEl ? (nameEl.value || '') : '',
+                contact: contactEl ? (contactEl.value || '') : '',
+                topic: topicSelect ? (topicSelect.value || 'general') : 'general',
+                message: messageEl ? (messageEl.value || '') : '',
+                timing_token: timingEl ? (timingEl.value || '') : '',
+                website: hpEl ? (hpEl.value || '') : '',
+            });
+            if (csrfEl && csrfEl.value) {
+                payload.set('csrfmiddlewaretoken', csrfEl.value);
+            } else {
+                const cookieCsrf = getCookie('csrftoken');
+                if (cookieCsrf) payload.set('csrfmiddlewaretoken', cookieCsrf);
+            }
+
+            const originalLabel = submitBtn ? submitBtn.textContent : 'Send Inquiry';
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.textContent = 'Sending...';
+            }
+
+            try {
+                const res = await csrfFetch(form.action || '/contact/inquiry/', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                    body: payload.toString(),
+                });
+                let data = {};
+                try {
+                    data = await res.json();
+                } catch (_) {
+                    data = {};
+                }
+                if (res.ok && data.success) {
+                    if (nameEl) nameEl.value = '';
+                    if (contactEl) contactEl.value = '';
+                    if (messageEl) messageEl.value = '';
+                    if (hpEl) hpEl.value = '';
+                    form.classList.add('d-none');
+                    if (successMsg && data.message) {
+                        successMsg.textContent = data.message;
+                    }
+                    if (successBox) {
+                        successBox.classList.remove('d-none');
+                    }
+                } else {
+                    showError(data.message || 'Unable to submit your inquiry right now.');
+                }
+            } catch (_) {
+                showError('Network error. Please try again or use a direct channel above.');
+            } finally {
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = originalLabel || 'Send Inquiry';
+                }
+            }
+        });
+    }
+
+    if (modalEl.dataset && modalEl.dataset.qcModalBound === 'true') return;
+    if (modalEl.dataset) modalEl.dataset.qcModalBound = 'true';
+
+    modalEl.addEventListener('show.bs.modal', (event) => {
+        const related = event && event.relatedTarget;
+        const topic = (related && related.dataset && related.dataset.quickContactTopic)
+            || pendingTopic
+            || 'general';
+        applyTopic(topic);
+        resetFeedback();
+    });
+
+    modalEl.addEventListener('hidden.bs.modal', () => {
+        pendingTopic = 'general';
+        applyTopic('general');
+        resetFeedback();
+    });
+}
+
 /* --------------------------------------------------------------------------
    12. Single Application Bootstrap
    -------------------------------------------------------------------------- */
@@ -5074,6 +5480,9 @@ if (typeof document !== 'undefined') {
         initScheduleModal();
         initOverrideScheduleModal();
         initCalendarView();
+        initContactChannelsEditor();
+        initContactCopyChips();
+        initQuickContactModal();
         initCertificateManager();
         initPendingReviewsManager();
         initLessonJoinWindowWatcher();
@@ -5136,5 +5545,8 @@ if (typeof module !== 'undefined' && module.exports) {
         initOverrideScheduleModal,
         initTabUrlPersistence,
         initTableScrollCues,
+        initContactChannelsEditor,
+        initContactCopyChips,
+        initQuickContactModal,
     };
 }

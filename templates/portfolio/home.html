@@ -507,6 +507,18 @@
                data-bs-toggle="modal"
                data-bs-target="#cancellationPolicyModal">cancellation policy</a>.
         </p>
+        <p class="text-center small text-muted mt-2 mb-0" id="ratesAlternativePaymentNote">
+            Prefer another payment method?
+            {% if is_student and payment_fallback_chat_url %}
+            <a href="{{ payment_fallback_chat_url }}" class="text-primary-brand fw-semibold text-decoration-underline link-offset-2">Message the teacher to coordinate an alternative</a>.
+            {% else %}
+            <a href="#contact"
+               class="text-primary-brand fw-semibold text-decoration-underline link-offset-2"
+               data-bs-toggle="modal"
+               data-bs-target="#quickContactModal"
+               data-quick-contact-topic="alternative_payment">Message the teacher to coordinate an alternative</a>.
+            {% endif %}
+        </p>
     </div>
 </section>
 

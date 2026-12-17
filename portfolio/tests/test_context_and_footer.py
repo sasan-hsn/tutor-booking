@@ -7,7 +7,7 @@ from accounts.models import Tenant
 from accounts.tests.base import RoleTestCase
 from packages.models import PackageOffer
 from portfolio.context_processors import global_teacher_context
-from portfolio.models import TeacherProfile
+from portfolio.models import ContactChannel, TeacherProfile
 
 
 class GlobalTeacherContextTests(RoleTestCase):
@@ -16,28 +16,42 @@ class GlobalTeacherContextTests(RoleTestCase):
         self.factory = RequestFactory()
         self.teacher = self.teacher_user.teacher_profile
 
-    def test_whatsapp_link_strips_non_digits(self):
-        self.teacher.whatsapp_number = "+1 (555) 123-4567"
-        self.teacher.save()
+    def test_contact_channels_resolves_whatsapp_digits_and_copy_handles(self):
+        ContactChannel.objects.create(
+            teacher=self.teacher,
+            platform=ContactChannel.Platform.WHATSAPP,
+            value="+1 (555) 123-4567",
+            sort_order=0,
+        )
+        ContactChannel.objects.create(
+            teacher=self.teacher,
+            platform=ContactChannel.Platform.WECHAT,
+            value="MaryEnglishWX",
+            sort_order=1,
+        )
 
         ctx = global_teacher_context(self.factory.get("/"))
-        self.assertEqual(ctx["whatsapp_link"], "https://wa.me/15551234567")
+        channels = list(ctx["contact_channels"])
+        self.assertEqual(len(channels), 2)
+        self.assertEqual(channels[0].href, "https://wa.me/15551234567")
+        self.assertTrue(channels[0].is_link)
+        self.assertFalse(channels[0].is_copyable)
+        self.assertFalse(channels[1].is_link)
+        self.assertTrue(channels[1].is_copyable)
+        self.assertEqual(channels[1].copy_value, "MaryEnglishWX")
 
-    def test_whatsapp_link_empty_when_blank(self):
-        self.teacher.whatsapp_number = ""
-        self.teacher.save()
-
+    def test_contact_channels_empty_when_none_configured(self):
         ctx = global_teacher_context(self.factory.get("/"))
-        self.assertEqual(ctx["whatsapp_link"], "")
+        self.assertEqual(list(ctx["contact_channels"]), [])
 
-    def test_whatsapp_link_empty_when_no_teacher(self):
+    def test_contact_channels_empty_when_no_teacher(self):
         PackageOffer.objects.all().delete()
         Tenant.objects.all().delete()
         TeacherProfile.objects.all().delete()
 
         ctx = global_teacher_context(self.factory.get("/"))
         self.assertIsNone(ctx["default_teacher"])
-        self.assertEqual(ctx["whatsapp_link"], "")
+        self.assertEqual(list(ctx["contact_channels"]), [])
         self.assertEqual(ctx["brand_title"], "Tutor Booking")
 
     def test_brand_title_uses_teacher_display_name_with_single_query(self):
@@ -83,12 +97,39 @@ class FooterConsistencyTests(RoleTestCase):
         super().setUp()
         self.teacher = self.teacher_user.teacher_profile
         self.teacher.contact_email = "tutor@example.com"
-        self.teacher.whatsapp_number = "+98 912-345-6789"
-        self.teacher.telegram_username = "tutor_tg"
-        self.teacher.instagram_username = "tutor_ig"
-        self.teacher.save()
+        self.teacher.save(update_fields=["contact_email"])
+        ContactChannel.objects.create(
+            teacher=self.teacher,
+            platform=ContactChannel.Platform.WHATSAPP,
+            value="+98 912-345-6789",
+            sort_order=0,
+        )
+        ContactChannel.objects.create(
+            teacher=self.teacher,
+            platform=ContactChannel.Platform.TELEGRAM,
+            value="tutor_tg",
+            sort_order=1,
+        )
+        ContactChannel.objects.create(
+            teacher=self.teacher,
+            platform=ContactChannel.Platform.INSTAGRAM,
+            value="tutor_ig",
+            sort_order=2,
+        )
+        ContactChannel.objects.create(
+            teacher=self.teacher,
+            platform=ContactChannel.Platform.LINE,
+            value="mary_line_id",
+            sort_order=3,
+        )
+        ContactChannel.objects.create(
+            teacher=self.teacher,
+            platform=ContactChannel.Platform.WECHAT,
+            value="MaryWX_99",
+            sort_order=4,
+        )
 
-    def test_footer_social_links_and_quick_links_render_across_public_and_auth_pages(
+    def test_footer_contact_channels_links_copy_chips_and_quick_contact_modal_render_across_pages(
         self,
     ):
         urls = [
@@ -105,6 +146,10 @@ class FooterConsistencyTests(RoleTestCase):
                 self.assertContains(response, 'href="https://wa.me/989123456789"')
                 self.assertContains(response, 'href="https://t.me/tutor_tg"')
                 self.assertContains(response, 'href="https://instagram.com/tutor_ig"')
+                self.assertContains(response, 'data-copy-value="mary_line_id"')
+                self.assertContains(response, 'data-copy-value="MaryWX_99"')
+                self.assertContains(response, 'id="quickContactModal"')
+                self.assertContains(response, 'data-bs-target="#quickContactModal"')
                 self.assertContains(response, 'href="/#about"')
                 self.assertContains(response, 'href="/#how-it-works"')
                 self.assertContains(response, 'href="/#rates"')
@@ -112,9 +157,11 @@ class FooterConsistencyTests(RoleTestCase):
                 self.assertContains(response, "Visual Guide")
                 self.assertContains(response, 'href="/#contact"')
 
-    def test_footer_omits_whatsapp_link_when_number_blank(self):
-        self.teacher.whatsapp_number = ""
-        self.teacher.save()
+    def test_footer_omits_whatsapp_link_when_not_configured(self):
+        ContactChannel.objects.filter(
+            teacher=self.teacher,
+            platform=ContactChannel.Platform.WHATSAPP,
+        ).delete()
 
         for url in [reverse("portfolio:landing_page"), reverse("accounts:login")]:
             with self.subTest(url=url):

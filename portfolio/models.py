@@ -1,8 +1,11 @@
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
+
+from .contacts import MAX_CONTACT_CHANNELS, normalize_and_validate_channel
 
 
 class TeacherProfile(models.Model):
@@ -69,9 +72,6 @@ class TeacherProfile(models.Model):
     )
     hero_image = models.ImageField(upload_to="hero_images/", blank=True, null=True)
     contact_email = models.EmailField(blank=True, default="")
-    whatsapp_number = models.CharField(max_length=20, blank=True, default="")
-    telegram_username = models.CharField(max_length=64, blank=True, default="")
-    instagram_username = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -85,12 +85,7 @@ class TeacherProfile(models.Model):
 
     @property
     def portfolio_complete(self):
-        has_contact = bool(
-            self.contact_email
-            or self.whatsapp_number
-            or self.telegram_username
-            or self.instagram_username
-        )
+        has_contact = bool(self.contact_email or self.contact_channels.exists())
         return bool(
             self.headline
             and self.bio
@@ -131,3 +126,73 @@ class Certificate(models.Model):
 
     def __str__(self):
         return f"{self.title} - {self.teacher.display_name}"
+
+
+class ContactChannel(models.Model):
+    MAX_CHANNELS_PER_TEACHER = MAX_CONTACT_CHANNELS
+
+    class Platform(models.TextChoices):
+        WHATSAPP = "whatsapp", "WhatsApp"
+        LINE = "line", "LINE"
+        WECHAT = "wechat", "WeChat"
+        ZALO = "zalo", "Zalo"
+        TELEGRAM = "telegram", "Telegram"
+        INSTAGRAM = "instagram", "Instagram"
+        KAKAOTALK = "kakaotalk", "KakaoTalk"
+        OTHER = "other", "Other"
+
+    teacher = models.ForeignKey(
+        TeacherProfile,
+        on_delete=models.CASCADE,
+        related_name="contact_channels",
+    )
+    platform = models.CharField(
+        max_length=24,
+        choices=Platform.choices,
+    )
+    custom_label = models.CharField(max_length=40, blank=True, default="")
+    value = models.CharField(max_length=255)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+        indexes = [
+            models.Index(
+                fields=["teacher", "sort_order"],
+                name="portfolio_cc_teacher_sort_idx",
+            ),
+        ]
+
+    @property
+    def display_label(self) -> str:
+        if self.platform == self.Platform.OTHER and (self.custom_label or "").strip():
+            return self.custom_label.strip()
+        return self.get_platform_display()
+
+    def clean(self):
+        super().clean()
+        cleaned_value, cleaned_label = normalize_and_validate_channel(
+            self.platform,
+            self.value,
+            self.custom_label,
+        )
+        self.value = cleaned_value
+        self.custom_label = cleaned_label
+
+        if (
+            self.teacher_id
+            and self.pk is None
+            and not getattr(self, "_skip_cap_check", False)
+        ):
+            existing_count = ContactChannel.objects.filter(
+                teacher_id=self.teacher_id
+            ).count()
+            if existing_count >= self.MAX_CHANNELS_PER_TEACHER:
+                raise ValidationError(
+                    f"A teacher can configure at most {self.MAX_CHANNELS_PER_TEACHER} contact channels."
+                )
+
+    def __str__(self):
+        return f"{self.display_label}: {self.value} ({self.teacher.display_name})"

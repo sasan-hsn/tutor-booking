@@ -7,7 +7,7 @@ from anymail.exceptions import AnymailAPIError
 from celery import shared_task
 from django.contrib.auth import get_user_model
 
-from .emails import send_chat_unread_digest_email
+from .emails import send_chat_unread_digest_email, send_guest_inquiry_teacher_email
 from .models import Conversation, Message
 from .presence import is_user_in_room
 from .services import clear_digest_debounce_flag
@@ -142,3 +142,41 @@ def send_unread_message_digest(self, conversation_id, recipient_id):
             conversation.id,
         )
         raise
+
+
+@shared_task(
+    bind=True,
+    max_retries=3,
+    default_retry_delay=60,
+    retry_backoff=True,
+)
+def send_guest_inquiry_notification_task(self, inquiry_id):
+    """Send an email notification to the teacher when a new GuestInquiry is submitted."""
+    try:
+        return send_guest_inquiry_teacher_email(inquiry_id)
+    except Exception as exc:
+        if is_transient_email_error(exc):
+            logger.exception(
+                "Transient error sending GuestInquiry #%s notification email. Retrying...",
+                inquiry_id,
+            )
+            raise self.retry(exc=exc)
+        logger.exception(
+            "Non-transient error sending GuestInquiry #%s notification email.",
+            inquiry_id,
+        )
+        raise
+
+
+def safe_enqueue_guest_inquiry_email(inquiry_id: int) -> bool:
+    """Safely enqueue GuestInquiry email notification without breaking the visitor response on broker failure."""
+    try:
+        send_guest_inquiry_notification_task.delay(inquiry_id)
+        return True
+    except Exception as exc:
+        logger.warning(
+            "Failed to enqueue GuestInquiry #%s notification email: %s",
+            inquiry_id,
+            exc,
+        )
+        return False

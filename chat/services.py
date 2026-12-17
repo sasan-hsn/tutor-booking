@@ -1,8 +1,11 @@
 import logging
+import time
 from decimal import Decimal
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
+from django.conf import settings
+from django.core import signing
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -11,7 +14,7 @@ from django.db.models.functions import Greatest
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import Conversation, Message
+from .models import Conversation, GuestInquiry, Message
 from .presence import is_user_in_room
 from .utils import linkify_message_text
 
@@ -469,3 +472,114 @@ def record_booking_event(booking, event_type: str) -> Message | None:
             exc,
         )
         return None
+
+
+GUEST_INQUIRY_TIMING_SALT = "portfolio.guest_inquiry.timing"
+DEFAULT_GUEST_INQUIRY_MIN_FILL_SECONDS = 3
+DEFAULT_GUEST_INQUIRY_MAX_TOKEN_AGE_SECONDS = 86400
+
+
+def build_guest_inquiry_timing_token(issued_at: float | None = None) -> str:
+    """Create a signed timestamp token used to enforce minimum Quick Contact form fill time."""
+    ts = float(time.time() if issued_at is None else issued_at)
+    return signing.dumps({"ts": ts}, salt=GUEST_INQUIRY_TIMING_SALT)
+
+
+def verify_guest_inquiry_timing_token(
+    token: str | None,
+    *,
+    min_seconds: float | None = None,
+    max_age_seconds: int = DEFAULT_GUEST_INQUIRY_MAX_TOKEN_AGE_SECONDS,
+) -> tuple[bool, str]:
+    """Validate a signed Quick Contact timing token and enforce minimum fill duration."""
+    if not token or not isinstance(token, str):
+        return False, "missing"
+
+    try:
+        payload = signing.loads(
+            token,
+            salt=GUEST_INQUIRY_TIMING_SALT,
+            max_age=max_age_seconds,
+        )
+    except signing.SignatureExpired:
+        return False, "expired"
+    except signing.BadSignature:
+        return False, "invalid"
+
+    if not isinstance(payload, dict) or "ts" not in payload:
+        return False, "invalid"
+
+    try:
+        issued_ts = float(payload["ts"])
+    except (TypeError, ValueError):
+        return False, "invalid"
+
+    resolved_min = (
+        float(min_seconds)
+        if min_seconds is not None
+        else float(
+            getattr(
+                settings,
+                "GUEST_INQUIRY_MIN_FILL_SECONDS",
+                DEFAULT_GUEST_INQUIRY_MIN_FILL_SECONDS,
+            )
+        )
+    )
+    elapsed = time.time() - issued_ts
+    if elapsed < 0 or elapsed < resolved_min:
+        return False, "too_fast"
+    return True, "ok"
+
+
+def get_unresolved_guest_inquiry_count(teacher_user) -> int:
+    """Return open GuestInquiry count scoped strictly to the given teacher's Tenant."""
+    if not teacher_user or not getattr(teacher_user, "is_authenticated", False):
+        return 0
+    return GuestInquiry.objects.filter(
+        tenant__teacher_profile__user=teacher_user,
+        is_resolved=False,
+    ).count()
+
+
+def create_guest_inquiry(
+    *,
+    tenant,
+    name: str,
+    contact: str,
+    topic: str,
+    message: str,
+    on_saved=None,
+) -> GuestInquiry:
+    """Persist a validated GuestInquiry and schedule teacher notification email on commit."""
+    from .tasks import safe_enqueue_guest_inquiry_email
+
+    with transaction.atomic():
+        inquiry = GuestInquiry.objects.create(
+            tenant=tenant,
+            name=name,
+            contact=contact,
+            topic=topic,
+            message=message,
+        )
+        if callable(on_saved):
+            on_saved(inquiry)
+        transaction.on_commit(lambda: safe_enqueue_guest_inquiry_email(inquiry.id))
+    return inquiry
+
+
+def set_guest_inquiry_resolved(
+    inquiry: GuestInquiry,
+    *,
+    actor,
+    is_resolved: bool,
+) -> GuestInquiry:
+    """Update resolution status and audit fields for a GuestInquiry."""
+    inquiry.is_resolved = is_resolved
+    if is_resolved:
+        inquiry.resolved_at = timezone.now()
+        inquiry.resolved_by = actor
+    else:
+        inquiry.resolved_at = None
+        inquiry.resolved_by = None
+    inquiry.save(update_fields=["is_resolved", "resolved_at", "resolved_by"])
+    return inquiry

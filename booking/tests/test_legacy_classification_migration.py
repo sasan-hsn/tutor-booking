@@ -13,9 +13,11 @@ class LegacyExternalClassificationMigrationTests(TransactionTestCase):
     migrate_from = [
         ("booking", "0014_booking_dispute_reason_alter_booking_status"),
         ("payments", "0001_initial"),
+        ("portfolio", "0011_teacherprofile_lesson_price_25"),
     ]
     migrate_to = [
         ("booking", "0015_classify_legacy_external_bookings"),
+        ("portfolio", "0011_teacherprofile_lesson_price_25"),
     ]
 
     def _create_base_users_and_bookings(self, apps):
