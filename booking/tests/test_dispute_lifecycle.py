@@ -115,20 +115,23 @@ class DisputeLifecycleBaseTestCase(TestCase):
         return booking
 
     def _patch_flaky_settle(self, fail_booking_id: int):
-        from wallet.services import settle_booking as real_settle_booking
+        from booking.services import finalize_booking_settlement as real_finalize
 
-        def flaky_settle(*, tenant, booking, action, actor, reason):
+        def flaky_settle(*, booking, action, reason, actor=None, tenant=None, **kwargs):
             if booking.id == fail_booking_id:
                 raise RuntimeError("Simulated settlement error")
-            return real_settle_booking(
-                tenant=tenant,
+            return real_finalize(
                 booking=booking,
                 action=action,
-                actor=actor,
                 reason=reason,
+                actor=actor,
+                tenant=tenant,
+                **kwargs,
             )
 
-        return patch("booking.tasks.settle_booking", side_effect=flaky_settle)
+        return patch(
+            "booking.tasks.finalize_booking_settlement", side_effect=flaky_settle
+        )
 
 
 class OpenDisputeServiceTests(DisputeLifecycleBaseTestCase):
