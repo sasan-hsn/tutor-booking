@@ -1,6 +1,8 @@
 import re
+from datetime import date, datetime, timedelta
 from decimal import Decimal
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.contrib import messages
@@ -8,7 +10,9 @@ from django.contrib.auth import update_session_auth_hash
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.loader import render_to_string
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
 
@@ -22,8 +26,21 @@ from accounts.legal import (
     render_terms_html,
 )
 from accounts.tasks import safe_send_email_change_emails
+from accounts.utils import (
+    TIMEZONE_ALIASES,
+    get_canonical_timezone_choices,
+    normalize_timezone_name,
+)
 from booking.models import Review
-from booking.services import is_trial_eligible
+from booking.services import (
+    build_week_navigation_payload,
+    compute_containing_week_start,
+    get_next_available_slots,
+    get_public_preview_lesson_options,
+    get_week_data,
+    is_trial_eligible,
+    parse_week_start_param,
+)
 from packages.services import (
     build_payment_fallback_chat_url,
     build_storefront_offer_context,
@@ -195,6 +212,49 @@ def landing_page(request):
         else DEFAULT_SEO_DESCRIPTION
     )
 
+    strip_offers_trial = bool(
+        teacher and teacher.offers_trial and (not is_student or show_trial_cta)
+    )
+    strip_option = "trial" if strip_offers_trial else "regular_50"
+    strip_duration = 25 if strip_offers_trial else 50
+    if strip_offers_trial:
+        strip_option_label = (
+            "Free Trial · 25 min" if trial_is_free else "Trial Lesson · 25 min"
+        )
+    else:
+        strip_option_label = "50 min Lesson"
+
+    default_strip_tz = (
+        normalize_timezone_name(teacher.user.timezone, fallback="UTC")
+        if teacher and getattr(teacher, "user", None)
+        else "UTC"
+    )
+    strip_tz_name = (
+        normalize_timezone_name(request.user.timezone, fallback=default_strip_tz)
+        if request.user.is_authenticated
+        else default_strip_tz
+    )
+    strip_tz = ZoneInfo(strip_tz_name)
+    strip_today = timezone.localtime(timezone.now(), strip_tz).date()
+    raw_next_slots = get_next_available_slots(
+        teacher, strip_tz, strip_duration, limit=8, lookahead_days=14
+    )
+    next_available_slots = []
+    for slot in raw_next_slots:
+        slot_week_start = compute_containing_week_start(slot["local_date"], strip_today)
+        if is_student:
+            cta_url = (
+                f"{reverse('booking:student_booking')}?"
+                f"{urlencode({'lesson_option': strip_option, 'week_start': slot_week_start.isoformat(), 'start_at': slot['start_at'].isoformat()})}"
+            )
+        else:
+            cta_url = build_visitor_slot_signup_url(
+                lesson_option=strip_option,
+                week_start=slot_week_start,
+                start_at=slot["start_at"],
+            )
+        next_available_slots.append({**slot, "cta_url": cta_url})
+
     context = {
         "teacher": teacher,
         "tenant": tenant,
@@ -206,11 +266,165 @@ def landing_page(request):
         "reviews": reviews,
         "show_trial_cta": show_trial_cta,
         "trial_is_free": trial_is_free,
+        "next_available_slots": next_available_slots,
+        "strip_option": strip_option,
+        "strip_option_label": strip_option_label,
+        "strip_timezone": strip_tz_name,
+        "timezone_aliases": TIMEZONE_ALIASES,
         "seo_title": seo_title,
         "seo_description": seo_description,
         **storefront_ctx,
     }
     return render(request, "portfolio/home.html", context)
+
+
+def build_visitor_slot_signup_url(
+    *,
+    lesson_option: str,
+    week_start: date,
+    start_at: datetime,
+) -> str:
+    """Build a Sign Up URL that routes a Visitor through registration into student_booking."""
+    booking_next = (
+        f"{reverse('booking:student_booking')}?"
+        f"{urlencode({'lesson_option': lesson_option, 'week_start': week_start.isoformat(), 'start_at': start_at.isoformat()})}"
+    )
+    return f"{reverse('accounts:student_signup')}?{urlencode({'next': booking_next})}"
+
+
+def _resolve_preview_context(request, teacher):
+    """Resolve timezone, week window, lesson option, and read-only slots for /book/."""
+    default_tz = (
+        normalize_timezone_name(teacher.user.timezone, fallback="UTC")
+        if teacher and getattr(teacher, "user", None)
+        else "UTC"
+    )
+    raw_tz = (request.GET.get("tz") or "").strip()
+    tz_explicit = bool(raw_tz)
+    viewer_tz_name = (
+        normalize_timezone_name(raw_tz, fallback=default_tz)
+        if tz_explicit
+        else default_tz
+    )
+    viewer_tz = ZoneInfo(viewer_tz_name)
+    today = timezone.localtime(timezone.now(), viewer_tz).date()
+
+    week_start_param = request.GET.get("week_start") or request.GET.get("week")
+    week_start = parse_week_start_param(week_start_param, today)
+
+    week_days = [week_start + timedelta(days=i) for i in range(7)]
+    lesson_options = get_public_preview_lesson_options(teacher)
+    requested_option = (request.GET.get("lesson_option") or "").strip()
+    if requested_option and any(
+        opt["key"] == requested_option for opt in lesson_options
+    ):
+        for opt in lesson_options:
+            opt["is_selected"] = opt["key"] == requested_option
+
+    selected_option = next(
+        (opt for opt in lesson_options if opt["is_selected"]),
+        lesson_options[-1],
+    )
+    duration_minutes = selected_option["duration_minutes"]
+    week_data = get_week_data(teacher, viewer_tz, week_days, duration_minutes)
+    for day_info in week_data:
+        for slot in day_info["slots"]:
+            slot["signup_url"] = build_visitor_slot_signup_url(
+                lesson_option=selected_option["key"],
+                week_start=week_start,
+                start_at=slot["start_at"],
+            )
+
+    prev_week_start = week_start - timedelta(days=7)
+    can_go_prev = prev_week_start >= today
+    is_teacher_preview = bool(
+        request.user.is_authenticated and request.user.role == request.user.Role.TEACHER
+    )
+
+    return {
+        "teacher": teacher,
+        "week_data": week_data,
+        "week_days": week_days,
+        "week_start": week_start,
+        "next_week_start": week_start + timedelta(days=7),
+        "prev_week_start": prev_week_start,
+        "can_go_prev": can_go_prev,
+        "is_future_week": week_start > today,
+        "today": today,
+        "lesson_options": lesson_options,
+        "selected_option": selected_option,
+        "duration_minutes": duration_minutes,
+        "viewer_timezone": viewer_tz_name,
+        "tz_explicit": tz_explicit,
+        "is_teacher_preview": is_teacher_preview,
+    }
+
+
+@require_GET
+def availability_preview(request):
+    """Render the public read-only Availability Preview (/book/) or redirect Students."""
+    if (
+        request.user.is_authenticated
+        and getattr(request.user, "role", None) == request.user.Role.STUDENT
+    ):
+        forward_params = {}
+        for key in ("lesson_option", "week_start", "start_at"):
+            val = (request.GET.get(key) or "").strip()
+            if val:
+                forward_params[key] = val
+        target = reverse("booking:student_booking")
+        if forward_params:
+            target = f"{target}?{urlencode(forward_params)}"
+        return redirect(target)
+
+    teacher = TeacherProfile.objects.select_related("user").first()
+    preview_ctx = _resolve_preview_context(request, teacher)
+    brand_title = (
+        f"English with {teacher.display_name}" if teacher else DEFAULT_SEO_TITLE
+    )
+    context = {
+        **preview_ctx,
+        "reviews": _get_approved_reviews(teacher),
+        "timezone_aliases": TIMEZONE_ALIASES,
+        "timezone_choices": get_canonical_timezone_choices(),
+        "seo_title": f"Availability Preview — {brand_title}",
+        "seo_description": (
+            f"Browse open 1-on-1 English lesson times with {teacher.display_name} "
+            "in your local timezone."
+            if teacher
+            else "Browse open 1-on-1 English lesson times in your local timezone."
+        ),
+    }
+    return render(request, "portfolio/availability_preview.html", context)
+
+
+@require_GET
+def availability_preview_week_ajax(request):
+    """Return rendered week columns JSON for /book/ option, week, and timezone updates."""
+    teacher = TeacherProfile.objects.select_related("user").first()
+    preview_ctx = _resolve_preview_context(request, teacher)
+    html = render_to_string(
+        "partials/_day_picker_columns.html",
+        {
+            "week_data": preview_ctx["week_data"],
+            "preview_mode": True,
+            "is_teacher_preview": preview_ctx["is_teacher_preview"],
+        },
+        request=request,
+    )
+    week_start = preview_ctx["week_start"]
+    week_days = preview_ctx["week_days"]
+    return JsonResponse(
+        build_week_navigation_payload(
+            html=html,
+            week_start=week_start,
+            week_days=week_days,
+            today=preview_ctx["today"],
+            viewer_timezone=preview_ctx["viewer_timezone"],
+            duration_minutes=preview_ctx["duration_minutes"],
+            extra={"lesson_option": preview_ctx["selected_option"]["key"]},
+        )
+    )
 
 
 @require_GET

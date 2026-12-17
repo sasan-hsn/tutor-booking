@@ -251,9 +251,50 @@ class EmailVerificationViewsTests(TestCase):
         self.assertTemplateUsed(get_response, "accounts/verify_email_confirm.html")
         self.assertContains(get_response, "Already Verified")
 
+        # Logged-in already-verified user with next_url sees link to next_url
+        self.client.force_login(self.student)
+        next_target = "/dashboard/student/booking/?lesson_option=trial"
+        logged_in_get = self.client.get(f"{url}?next={next_target}")
+        self.assertEqual(logged_in_get.status_code, 200)
+        self.assertContains(logged_in_get, f'href="{next_target}"')
+        self.client.logout()
+
         # POST redirects gracefully to dashboard
         post_response = self.client.post(url)
         self.assertRedirects(post_response, reverse("booking:student_dashboard"))
+
+    def test_verification_status_endpoint_requires_auth_and_returns_live_flag(self):
+        status_url = reverse("accounts:verification_status")
+        anon_res = self.client.get(status_url)
+        self.assertEqual(anon_res.status_code, 401)
+        self.assertIn("no-store", anon_res.headers.get("Cache-Control", ""))
+
+        self.client.force_login(self.student)
+        unverified_res = self.client.get(status_url)
+        self.assertEqual(unverified_res.status_code, 200)
+        self.assertEqual(unverified_res.json(), {"is_email_verified": False})
+        self.assertIn("no-store", unverified_res.headers.get("Cache-Control", ""))
+
+        self.student.is_email_verified = True
+        self.student.save(update_fields=["is_email_verified"])
+        verified_res = self.client.get(status_url)
+        self.assertEqual(verified_res.status_code, 200)
+        self.assertEqual(verified_res.json(), {"is_email_verified": True})
+
+    def test_resend_verification_preserves_next_url_in_email_body(self):
+        self.client.force_login(self.student)
+        next_target = (
+            "/dashboard/student/booking/?lesson_option=trial&week_start=2026-12-20"
+        )
+        res = self.client.post(
+            reverse("accounts:resend_verification_email"),
+            {"next": next_target},
+            headers={"x-requested-with": "XMLHttpRequest"},
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("next=", mail.outbox[0].body)
+        self.assertIn("2026-12-20", mail.outbox[0].body)
 
     def test_verify_email_unsupported_methods_return_405(self):
         token = email_verification_token_generator.make_token(self.student)

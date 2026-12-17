@@ -2547,4 +2547,669 @@ describe('Cancellation Policy Hash Modal (initCancellationHashModal)', () => {
     });
 });
 
+describe('Availability Preview (/book/) JS Controller (initAvailabilityPreview)', () => {
+    let originalDocument;
+    let originalWindow;
+    let originalFetch;
+    let originalIntl;
+
+    beforeEach(() => {
+        originalDocument = global.document;
+        originalWindow = global.window;
+        originalFetch = global.fetch;
+        originalIntl = global.Intl;
+    });
+
+    afterEach(() => {
+        global.document = originalDocument;
+        global.window = originalWindow;
+        global.fetch = originalFetch;
+        global.Intl = originalIntl;
+    });
+
+    test('detects browser timezone alias, reloads slots, switches tabs/weeks, and updates via searchable timezone picker', async () => {
+        const { initAvailabilityPreview } = require('./main.js');
+        assert.strictEqual(typeof initAvailabilityPreview, 'function');
+
+        const doc = new MockDocument();
+        const aliasScript = doc.createElement('script');
+        aliasScript.id = 'timezone-aliases-data';
+        aliasScript.textContent = JSON.stringify({ 'Asia/Saigon': 'Asia/Ho_Chi_Minh' });
+
+        const choicesScript = doc.createElement('script');
+        choicesScript.id = 'timezone-choices-data';
+        choicesScript.textContent = JSON.stringify([
+            'Asia/Ho_Chi_Minh',
+            'Asia/Taipei',
+            'Asia/Tokyo',
+            'Europe/London',
+            'UTC',
+        ]);
+
+        const fieldWrap = doc.createElement('div');
+        fieldWrap.className = 'preview-tz-field tz-timezone-field';
+        fieldWrap.dataset.previewTzField = '';
+
+        const pillRow = doc.createElement('div');
+        pillRow.className = 'tz-pill-row';
+        const pillPrefix = doc.createElement('span');
+        pillPrefix.className = 'tz-pill-prefix';
+        pillPrefix.dataset.timezonePrefix = '';
+        pillPrefix.textContent = 'Timezone:';
+        const pillLabel = doc.createElement('strong');
+        pillLabel.className = 'tz-pill-label';
+        pillLabel.dataset.timezonePillLabel = '';
+        pillLabel.textContent = 'UTC';
+        const changeBtn = doc.createElement('button');
+        changeBtn.className = 'tz-pill-change-btn';
+        changeBtn.dataset.timezoneChange = '';
+        changeBtn.setAttribute('aria-expanded', 'false');
+
+        const panel = doc.createElement('div');
+        panel.className = 'tz-picker-panel';
+        panel.dataset.timezonePanel = '';
+        panel.hidden = true;
+        const searchInput = doc.createElement('input');
+        searchInput.className = 'tz-picker-search';
+        searchInput.dataset.timezoneSearch = '';
+        searchInput.value = '';
+        searchInput.focus = () => {};
+        const listEl = doc.createElement('div');
+        listEl.className = 'tz-picker-list';
+        listEl.dataset.timezoneList = '';
+
+        pillRow.appendChild(pillPrefix);
+        pillRow.appendChild(pillLabel);
+        pillRow.appendChild(changeBtn);
+        panel.appendChild(searchInput);
+        panel.appendChild(listEl);
+        fieldWrap.appendChild(pillRow);
+        fieldWrap.appendChild(panel);
+
+        const trialTab = doc.createElement('button');
+        trialTab.className = 'nav-link preview-option-tab active';
+        trialTab.dataset.lessonOption = 'trial';
+        trialTab.dataset.duration = '25';
+        trialTab.setAttribute('aria-selected', 'true');
+
+        const reg50Tab = doc.createElement('button');
+        reg50Tab.className = 'nav-link preview-option-tab';
+        reg50Tab.dataset.lessonOption = 'regular_50';
+        reg50Tab.dataset.duration = '50';
+        reg50Tab.setAttribute('aria-selected', 'false');
+
+        const prevBtn = doc.createElement('button');
+        prevBtn.id = 'weekPrevBtn';
+        prevBtn.dataset.weekStart = '2026-12-10';
+        prevBtn.disabled = true;
+
+        const nextBtn = doc.createElement('button');
+        nextBtn.id = 'weekNextBtn';
+        nextBtn.dataset.weekStart = '2026-12-24';
+
+        const resetBtn = doc.createElement('button');
+        resetBtn.id = 'weekResetBtn';
+        resetBtn.dataset.weekStart = '2026-12-17';
+        resetBtn.classList.add('d-none');
+
+        const weekLabel = doc.createElement('span');
+        weekLabel.id = 'weekRangeLabel';
+
+        const dayPicker = doc.createElement('div');
+        dayPicker.id = 'dayPicker';
+        dayPicker.dataset.previewMode = 'true';
+        dayPicker.dataset.weekAjaxUrl = '/book/week/';
+        dayPicker.dataset.currentWeekStart = '2026-12-17';
+        dayPicker.dataset.currentDuration = '25';
+        dayPicker.dataset.selectedLessonOption = 'trial';
+        dayPicker.dataset.currentTz = 'UTC';
+        dayPicker.dataset.tzExplicit = 'false';
+
+        doc.appendChild(aliasScript);
+        doc.appendChild(choicesScript);
+        doc.appendChild(fieldWrap);
+        doc.appendChild(trialTab);
+        doc.appendChild(reg50Tab);
+        doc.appendChild(prevBtn);
+        doc.appendChild(nextBtn);
+        doc.appendChild(resetBtn);
+        doc.appendChild(weekLabel);
+        doc.appendChild(dayPicker);
+
+        const replaceCalls = [];
+        const fetchUrls = [];
+        global.document = doc;
+        global.Intl = {
+            DateTimeFormat: () => ({
+                resolvedOptions: () => ({ timeZone: 'Asia/Saigon' }),
+            }),
+        };
+        global.window = {
+            location: { pathname: '/book/', search: '', hash: '' },
+            history: { replaceState: (_s, _t, u) => replaceCalls.push(u) },
+        };
+        global.fetch = async (url) => {
+            fetchUrls.push(url);
+            const parsed = new URL(url, 'https://example.test');
+            return {
+                ok: true,
+                json: async () => ({
+                    html: `<div class="slots">${parsed.searchParams.get('tz')}</div>`,
+                    week_label: 'Dec 24 – Dec 30, 2026',
+                    prev_week_start: '2026-12-17',
+                    next_week_start: '2026-12-31',
+                    can_go_prev: parsed.searchParams.get('week_start') !== '2026-12-17',
+                    is_future_week: parsed.searchParams.get('week_start') !== '2026-12-17',
+                    today_week_start: '2026-12-17',
+                    viewer_timezone: parsed.searchParams.get('tz'),
+                    lesson_option: parsed.searchParams.get('lesson_option'),
+                    duration_minutes: parsed.searchParams.get('lesson_option') === 'regular_50' ? 50 : 25,
+                }),
+            };
+        };
+
+        initAvailabilityPreview();
+        await new Promise((r) => setTimeout(r, 10));
+
+        // Auto-detected Asia/Saigon -> normalized Asia/Ho_Chi_Minh and reloaded slots
+        assert.strictEqual(pillLabel.textContent, 'Asia/Ho_Chi_Minh');
+        assert.strictEqual(pillPrefix.textContent, 'Detected:');
+        assert.strictEqual(dayPicker.dataset.currentTz, 'Asia/Ho_Chi_Minh');
+        assert.ok(fetchUrls[0].includes('tz=Asia%2FHo_Chi_Minh'));
+
+        // Switch option tab to 50 min
+        reg50Tab.dispatchEvent({ type: 'click' });
+        await new Promise((r) => setTimeout(r, 10));
+        assert.strictEqual(reg50Tab.classList.contains('active'), true);
+        assert.strictEqual(trialTab.classList.contains('active'), false);
+        assert.strictEqual(dayPicker.dataset.selectedLessonOption, 'regular_50');
+        assert.ok(fetchUrls[1].includes('lesson_option=regular_50'));
+
+        // Open searchable timezone picker and choose Asia/Tokyo
+        changeBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+        assert.strictEqual(panel.hidden, false);
+        searchInput.value = 'tokyo';
+        searchInput.dispatchEvent({ type: 'input' });
+        const tokyoBtn = listEl.children.find((el) => el.dataset.timezoneValue === 'Asia/Tokyo');
+        assert.ok(tokyoBtn);
+        tokyoBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+        await new Promise((r) => setTimeout(r, 10));
+
+        assert.strictEqual(pillLabel.textContent, 'Asia/Tokyo');
+        assert.strictEqual(pillPrefix.textContent, 'Selected:');
+        assert.strictEqual(dayPicker.dataset.currentTz, 'Asia/Tokyo');
+        assert.ok(fetchUrls[2].includes('tz=Asia%2FTokyo'));
+        assert.ok(replaceCalls[replaceCalls.length - 1].includes('tz=Asia%2FTokyo'));
+    });
+
+    test('loadPreviewWeek adopts server-clamped week_start in dataset and URL state', async () => {
+        const { initAvailabilityPreview } = require('./main.js');
+        const doc = new MockDocument();
+
+        const nextBtn = doc.createElement('button');
+        nextBtn.id = 'weekNextBtn';
+        nextBtn.dataset.weekStart = '2026-12-10';
+
+        const prevBtn = doc.createElement('button');
+        prevBtn.id = 'weekPrevBtn';
+        prevBtn.dataset.weekStart = '2026-12-10';
+
+        const weekLabel = doc.createElement('span');
+        weekLabel.id = 'weekRangeLabel';
+
+        const dayPicker = doc.createElement('div');
+        dayPicker.id = 'dayPicker';
+        dayPicker.dataset.previewMode = 'true';
+        dayPicker.dataset.weekAjaxUrl = '/book/week/';
+        dayPicker.dataset.currentWeekStart = '2026-12-10';
+        dayPicker.dataset.currentDuration = '25';
+        dayPicker.dataset.selectedLessonOption = 'trial';
+        dayPicker.dataset.currentTz = 'UTC';
+        dayPicker.dataset.tzExplicit = 'true';
+
+        doc.appendChild(prevBtn);
+        doc.appendChild(nextBtn);
+        doc.appendChild(weekLabel);
+        doc.appendChild(dayPicker);
+
+        const replaceCalls = [];
+        global.document = doc;
+        global.window = {
+            location: { pathname: '/book/', search: '?week_start=2026-12-10', hash: '' },
+            history: { replaceState: (_s, _t, u) => replaceCalls.push(u) },
+        };
+        global.fetch = async () => ({
+            ok: true,
+            json: async () => ({
+                html: '<div class="slots"></div>',
+                week_start: '2026-12-17',
+                week_label: 'Dec 17 – Dec 23, 2026',
+                prev_week_start: '2026-12-10',
+                next_week_start: '2026-12-24',
+                can_go_prev: false,
+                is_future_week: false,
+                today_week_start: '2026-12-17',
+                viewer_timezone: 'UTC',
+                lesson_option: 'trial',
+                duration_minutes: 25,
+            }),
+        });
+
+        initAvailabilityPreview();
+        nextBtn.dispatchEvent({ type: 'click' });
+        await new Promise((r) => setTimeout(r, 10));
+
+        assert.strictEqual(dayPicker.dataset.currentWeekStart, '2026-12-17');
+        assert.ok(replaceCalls.length >= 1);
+        const parsed = new URL(replaceCalls[replaceCalls.length - 1], 'https://example.test');
+        assert.strictEqual(parsed.searchParams.get('week_start'), '2026-12-17');
+    });
+});
+
+describe('Homepage Next Available Times Strip (initHomeNextTimesStrip)', () => {
+    let originalDocument;
+    let originalIntl;
+
+    beforeEach(() => {
+        originalDocument = global.document;
+        originalIntl = global.Intl;
+    });
+
+    afterEach(() => {
+        global.document = originalDocument;
+        global.Intl = originalIntl;
+    });
+
+    test('formats strip slot labels and timezone label in normalized browser timezone', () => {
+        const { initHomeNextTimesStrip } = require('./main.js');
+        assert.strictEqual(typeof initHomeNextTimesStrip, 'function');
+
+        const doc = new MockDocument();
+        const aliasScript = doc.createElement('script');
+        aliasScript.id = 'timezone-aliases-data';
+        aliasScript.textContent = JSON.stringify({ 'Asia/Saigon': 'Asia/Ho_Chi_Minh' });
+
+        const strip = doc.createElement('section');
+        strip.id = 'next-times';
+
+        const tzLabel = doc.createElement('span');
+        tzLabel.id = 'nextTimesTzLabel';
+        tzLabel.textContent = 'UTC';
+
+        const seeFullLink = doc.createElement('a');
+        seeFullLink.id = 'nextTimesCalendarLink';
+        seeFullLink.setAttribute('href', '/book/');
+
+        const pill = doc.createElement('a');
+        pill.className = 'next-time-pill';
+        pill.dataset.startAt = '2026-12-20T14:00:00+00:00';
+        pill.dataset.lessonOption = 'trial';
+        pill.setAttribute(
+            'href',
+            '/accounts/signup/?next=%2Fdashboard%2Fstudent%2Fbooking%2F%3Flesson_option%3Dtrial%26week_start%3D2026-12-20%26start_at%3D2026-12-20T14%253A00%253A00%252B00%253A00'
+        );
+
+        const dayEl = doc.createElement('span');
+        dayEl.className = 'next-time-pill-day';
+        dayEl.textContent = 'Sun, Dec 20';
+
+        const timeEl = doc.createElement('span');
+        timeEl.className = 'next-time-pill-time';
+        timeEl.textContent = '14:00';
+
+        pill.appendChild(dayEl);
+        pill.appendChild(timeEl);
+        strip.appendChild(tzLabel);
+        strip.appendChild(seeFullLink);
+        strip.appendChild(pill);
+        doc.appendChild(aliasScript);
+        doc.appendChild(strip);
+
+        global.document = doc;
+        // Real Intl.DateTimeFormat works in Node 24; wrap resolvedOptions to return Asia/Saigon
+        const RealDTF = originalIntl.DateTimeFormat;
+        global.Intl = {
+            ...originalIntl,
+            DateTimeFormat: function (locale, opts) {
+                if (!opts) {
+                    return { resolvedOptions: () => ({ timeZone: 'Asia/Saigon' }) };
+                }
+                return new RealDTF(locale, opts);
+            },
+        };
+
+        initHomeNextTimesStrip();
+
+        assert.strictEqual(tzLabel.textContent, 'Asia/Ho_Chi_Minh');
+        // 14:00 UTC in Asia/Ho_Chi_Minh (UTC+7) is 21:00
+        assert.strictEqual(timeEl.textContent, '21:00');
+        assert.ok(seeFullLink.getAttribute('href').includes('tz=Asia%2FHo_Chi_Minh'));
+    });
+
+    test('keeps server-rendered timezone and pill labels untouched when viewerTzFixed is true', () => {
+        const { initHomeNextTimesStrip } = require('./main.js');
+        const doc = new MockDocument();
+
+        const strip = doc.createElement('section');
+        strip.id = 'next-times';
+        strip.dataset.viewerTzFixed = 'true';
+
+        const tzLabel = doc.createElement('span');
+        tzLabel.id = 'nextTimesTzLabel';
+        tzLabel.textContent = 'Europe/London';
+
+        const seeFullLink = doc.createElement('a');
+        seeFullLink.id = 'nextTimesCalendarLink';
+        seeFullLink.setAttribute('href', '/book/');
+
+        const pill = doc.createElement('a');
+        pill.className = 'next-time-pill';
+        pill.dataset.startAt = '2026-12-20T14:00:00+00:00';
+        pill.dataset.lessonOption = 'regular_25';
+        pill.setAttribute('href', '/dashboard/student/booking/?week_start=2026-12-20');
+
+        const dayEl = doc.createElement('span');
+        dayEl.className = 'next-time-pill-day';
+        dayEl.textContent = 'Sun, Dec 20';
+
+        const timeEl = doc.createElement('span');
+        timeEl.className = 'next-time-pill-time';
+        timeEl.textContent = '14:00';
+
+        pill.appendChild(dayEl);
+        pill.appendChild(timeEl);
+        strip.appendChild(tzLabel);
+        strip.appendChild(seeFullLink);
+        strip.appendChild(pill);
+        doc.appendChild(strip);
+
+        global.document = doc;
+        const RealDTF = originalIntl.DateTimeFormat;
+        global.Intl = {
+            ...originalIntl,
+            DateTimeFormat: function (locale, opts) {
+                if (!opts) {
+                    return { resolvedOptions: () => ({ timeZone: 'Asia/Tokyo' }) };
+                }
+                return new RealDTF(locale, opts);
+            },
+        };
+
+        initHomeNextTimesStrip();
+
+        assert.strictEqual(tzLabel.textContent, 'Europe/London');
+        assert.strictEqual(timeEl.textContent, '14:00');
+        assert.strictEqual(seeFullLink.getAttribute('href'), '/book/');
+        assert.strictEqual(pill.getAttribute('href'), '/dashboard/student/booking/?week_start=2026-12-20');
+    });
+});
+
+describe('Slot Continuity & Verification Polling (student_booking)', () => {
+    let originalDocument;
+    let originalWindow;
+    let originalFetch;
+    let originalBootstrap;
+
+    beforeEach(() => {
+        originalDocument = global.document;
+        originalWindow = global.window;
+        originalFetch = global.fetch;
+        originalBootstrap = global.bootstrap;
+    });
+
+    afterEach(() => {
+        global.document = originalDocument;
+        global.window = originalWindow;
+        global.fetch = originalFetch;
+        global.bootstrap = originalBootstrap;
+    });
+
+    function buildStudentBookingDom({ isVerified, preselectedStartAt }) {
+        const doc = new MockDocument();
+        const modalEl = doc.createElement('div');
+        modalEl.id = 'confirmBookingModal';
+        const confirmBtn = doc.createElement('button');
+        confirmBtn.id = 'confirmBookingBtn';
+        const verificationAlert = doc.createElement('div');
+        verificationAlert.id = 'modalVerificationAlert';
+        const insufficientAlert = doc.createElement('div');
+        insufficientAlert.id = 'modalInsufficientBalanceAlert';
+        insufficientAlert.classList.add('d-none');
+        const insufficientText = doc.createElement('div');
+        insufficientText.id = 'modalInsufficientBalanceText';
+        const modalTopupLink = doc.createElement('a');
+        modalTopupLink.id = 'modalTopupLink';
+        const modalLessonType = doc.createElement('td');
+        modalLessonType.id = 'modalLessonType';
+        const modalLessonDate = doc.createElement('td');
+        modalLessonDate.id = 'modalLessonDate';
+        const modalLessonTime = doc.createElement('span');
+        modalLessonTime.id = 'modalLessonTime';
+
+        const card = doc.createElement('div');
+        card.className = 'lesson-option-card selected';
+        card.dataset.lessonOption = 'trial';
+        card.dataset.lessonTypeDisplay = 'Trial Lesson';
+        card.dataset.title = 'Trial Lesson';
+        card.dataset.durationDisplay = '25 min';
+        card.dataset.priceDisplay = 'Free';
+
+        const dayPicker = doc.createElement('div');
+        dayPicker.id = 'dayPicker';
+        dayPicker.dataset.teacherName = 'Mary';
+        dayPicker.dataset.teacherInitial = 'M';
+        dayPicker.dataset.teacherAvatarColor = '#4F7A62';
+        dayPicker.dataset.bookSlotUrl = '/dashboard/student/book-slot/';
+        dayPicker.dataset.selectedLessonOption = 'trial';
+        dayPicker.dataset.currentDuration = '25';
+        dayPicker.dataset.preselectedStartAt = preselectedStartAt;
+        dayPicker.dataset.isEmailVerified = isVerified ? 'true' : 'false';
+        dayPicker.dataset.verificationStatusUrl = '/accounts/verification-status/';
+        dayPicker.dataset.resendNext = `/dashboard/student/booking/?lesson_option=trial&start_at=${encodeURIComponent(preselectedStartAt)}`;
+
+        const slotBtn = doc.createElement('button');
+        slotBtn.className = 'slot-pill slot-open';
+        slotBtn.dataset.weekday = 'Sun, Dec 20';
+        slotBtn.dataset.startAt = preselectedStartAt;
+        slotBtn.dataset.start = '14:00';
+        slotBtn.dataset.end = '14:25';
+        dayPicker.appendChild(slotBtn);
+
+        const banner = doc.createElement('div');
+        banner.id = 'studentVerificationBanner';
+        banner.dataset.resendUrl = '/accounts/verify/resend/';
+        banner.dataset.resendNext = dayPicker.dataset.resendNext;
+        banner.dataset.verificationStatusUrl = '/accounts/verification-status/';
+        const bannerResendBtn = doc.createElement('button');
+        bannerResendBtn.id = 'bannerResendBtn';
+        bannerResendBtn.textContent = 'Resend link';
+        const bannerFeedback = doc.createElement('span');
+        bannerFeedback.id = 'bannerResendFeedback';
+        banner.appendChild(bannerResendBtn);
+        banner.appendChild(bannerFeedback);
+
+        const byId = {
+            confirmBookingModal: modalEl,
+            confirmBookingBtn: confirmBtn,
+            modalVerificationAlert: verificationAlert,
+            modalInsufficientBalanceAlert: insufficientAlert,
+            modalInsufficientBalanceText: insufficientText,
+            modalTopupLink,
+            modalLessonType,
+            modalLessonDate,
+            modalLessonTime,
+            dayPicker,
+            studentVerificationBanner: banner,
+            bannerResendBtn,
+            bannerResendFeedback: bannerFeedback,
+        };
+
+        doc.cookie = 'csrftoken=csrf-abc';
+        doc.getElementById = (id) => byId[id] || null;
+        doc.querySelector = (sel) => {
+            if (sel === '.lesson-option-card.selected' || sel === '.lesson-option-card') return card;
+            return MockDocument.prototype.querySelector.call(doc, sel);
+        };
+        doc.querySelectorAll = (sel) => {
+            if (sel === '.slot-open') return [slotBtn];
+            return MockDocument.prototype.querySelectorAll.call(doc, sel);
+        };
+        doc.appendChild(card);
+        doc.appendChild(dayPicker);
+        doc.appendChild(banner);
+        doc.appendChild(modalEl);
+
+        return { doc, dayPicker, slotBtn, banner, bannerResendBtn, confirmBtn, modalLessonDate, modalLessonTime };
+    }
+
+    test('auto-opens #confirmBookingModal immediately when verified user arrives with preselected start_at', () => {
+        const { initBookingModal } = require('./main.js');
+        const startAt = '2026-12-20T14:00:00+00:00';
+        const dom = buildStudentBookingDom({ isVerified: true, preselectedStartAt: startAt });
+
+        let modalShown = 0;
+        global.document = dom.doc;
+        global.bootstrap = {
+            Modal: class {
+                show() { modalShown += 1; }
+                hide() {}
+            },
+        };
+        global.window = { sessionStorage: null, addEventListener() {} };
+
+        initBookingModal();
+
+        assert.strictEqual(modalShown, 1);
+        assert.strictEqual(dom.confirmBtn.dataset.startAt, startAt);
+        assert.strictEqual(dom.slotBtn.classList.contains('slot-preselected'), true);
+        assert.strictEqual(dom.modalLessonTime.textContent, '14:00 - 14:25');
+    });
+
+    test('verification polling sends next on Resend link, unlocks banner when verified, and opens #confirmBookingModal', async () => {
+        const { initBookingModal, initVerificationBanner } = require('./main.js');
+        const startAt = '2026-12-20T14:00:00+00:00';
+        const dom = buildStudentBookingDom({ isVerified: false, preselectedStartAt: startAt });
+
+        let modalShown = 0;
+        let intervalFn = null;
+        let clearedId = null;
+        let verifiedOnServer = false;
+        const fetchCalls = [];
+
+        global.document = dom.doc;
+        global.bootstrap = {
+            Modal: class {
+                show() { modalShown += 1; }
+                hide() {}
+            },
+        };
+        global.window = {
+            sessionStorage: null,
+            addEventListener() {},
+            setInterval: (fn) => {
+                intervalFn = fn;
+                return 777;
+            },
+            clearInterval: (id) => {
+                clearedId = id;
+            },
+        };
+        global.fetch = async (url, options = {}) => {
+            fetchCalls.push({ url, options });
+            if (url === '/accounts/verify/resend/') {
+                return { ok: true, status: 200, json: async () => ({ status: 'ok' }) };
+            }
+            if (url === '/accounts/verification-status/') {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({ is_email_verified: verifiedOnServer }),
+                };
+            }
+            throw new Error(`Unexpected fetch: ${url}`);
+        };
+
+        initBookingModal();
+        initVerificationBanner();
+
+        // Modal stays closed while unverified
+        assert.strictEqual(modalShown, 0);
+        assert.strictEqual(typeof intervalFn, 'function');
+
+        // Resend link posts next URL so resent email keeps slot continuity
+        await dom.bannerResendBtn.dispatchEvent({ type: 'click' });
+        const resendCall = fetchCalls.find((c) => c.url === '/accounts/verify/resend/');
+        assert.ok(resendCall);
+        assert.ok(String(resendCall.options.body || '').includes('next='));
+
+        // First poll while still unverified -> stays locked
+        await intervalFn();
+        assert.strictEqual(modalShown, 0);
+        assert.strictEqual(dom.banner.classList.contains('d-none'), false);
+
+        // User verifies in another tab/device -> next poll unlocks & auto-opens modal
+        verifiedOnServer = true;
+        await intervalFn();
+        assert.strictEqual(clearedId, 777);
+        assert.strictEqual(dom.dayPicker.dataset.isEmailVerified, 'true');
+        assert.strictEqual(dom.banner.classList.contains('d-none'), true);
+        assert.strictEqual(modalShown, 1);
+        assert.strictEqual(dom.confirmBtn.dataset.startAt, startAt);
+    });
+
+    test('submitBooking clears start_at and lesson_option=trial from URL before reload', async () => {
+        const { initBookingModal } = require('./main.js');
+        const startAt = '2026-12-20T14:00:00+00:00';
+        const dom = buildStudentBookingDom({ isVerified: true, preselectedStartAt: startAt });
+        dom.dayPicker.dataset.currentWeekStart = '2026-12-20';
+
+        const replaceCalls = [];
+        let reloaded = 0;
+
+        global.document = dom.doc;
+        global.bootstrap = {
+            Modal: class {
+                show() {}
+                hide() {}
+            },
+        };
+        global.window = {
+            sessionStorage: null,
+            addEventListener() {},
+            location: {
+                pathname: '/dashboard/student/booking/',
+                search: `?lesson_option=trial&week_start=2026-12-20&start_at=${encodeURIComponent(startAt)}`,
+                hash: '',
+                reload: () => {
+                    reloaded += 1;
+                },
+            },
+            history: {
+                replaceState: (_s, _t, u) => replaceCalls.push(u),
+            },
+        };
+        global.fetch = async (url) => {
+            if (url === '/dashboard/student/book-slot/') {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({ status: 'confirmed' }),
+                };
+            }
+            throw new Error(`Unexpected fetch: ${url}`);
+        };
+
+        initBookingModal();
+        dom.confirmBtn.dispatchEvent({ type: 'click' });
+        await new Promise((r) => setTimeout(r, 10));
+
+        assert.strictEqual(reloaded, 1);
+        assert.strictEqual(replaceCalls.length, 1);
+        const parsed = new URL(replaceCalls[0], 'https://example.test');
+        assert.strictEqual(parsed.searchParams.get('week_start'), '2026-12-20');
+        assert.strictEqual(parsed.searchParams.get('start_at'), null);
+        assert.strictEqual(parsed.searchParams.get('lesson_option'), null);
+    });
+});
+
 

@@ -31,6 +31,7 @@ class SitemapTests(TestCase):
             locs,
             [
                 "https://englishwithmary.ir/",
+                "https://englishwithmary.ir/book/",
                 "https://englishwithmary.ir/guide/",
                 "https://englishwithmary.ir/terms/",
                 "https://englishwithmary.ir/privacy/",
@@ -63,6 +64,7 @@ class SitemapTests(TestCase):
         body = response.content.decode("utf-8")
         self.assertNotIn("example.com", body)
         self.assertIn("<loc>https://englishwithmary.ir/</loc>", body)
+        self.assertIn("<loc>https://englishwithmary.ir/book/</loc>", body)
         self.assertIn("<loc>https://englishwithmary.ir/guide/</loc>", body)
         self.assertIn("<loc>https://englishwithmary.ir/terms/</loc>", body)
         self.assertIn("<loc>https://englishwithmary.ir/privacy/</loc>", body)

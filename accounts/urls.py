@@ -19,6 +19,11 @@ urlpatterns = [
         views.resend_verification_email,
         name="resend_verification_email",
     ),
+    path(
+        "verification-status/",
+        views.verification_status,
+        name="verification_status",
+    ),
     path("resend-verification/", views.resend_verification_email),
     path("verify-email/<str:token>/", views.verify_email, name="verify_email"),
     path("verify/<str:token>/", views.verify_email),
