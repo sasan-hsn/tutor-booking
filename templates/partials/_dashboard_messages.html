@@ -1,0 +1,21 @@
+{% if messages %}
+<div class="mb-3" id="dashboardFlashMessages" aria-live="polite">
+    {% for message in messages %}
+    <div class="alert alert-{% if 'error' in message.tags %}danger{% elif 'warning' in message.tags %}warning{% elif 'info' in message.tags %}info{% else %}success{% endif %} alert-dismissible fade show d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2" role="status">
+        <div class="d-flex align-items-center gap-2">
+            <i class="bi {% if 'error' in message.tags %}bi-exclamation-circle-fill{% elif 'warning' in message.tags %}bi-exclamation-triangle-fill{% elif 'info' in message.tags %}bi-info-circle-fill{% else %}bi-check-circle-fill{% endif %} flex-shrink-0" aria-hidden="true"></i>
+            <span>{{ message }}</span>
+        </div>
+        <div class="d-flex align-items-center gap-2 ms-auto">
+            {% if 'booking_requested' in message.tags %}
+            <a href="{% if request.resolver_match.url_name == 'student_dashboard' %}#pendingRequestsStrip{% else %}{% url 'booking:student_dashboard' %}#pendingRequestsStrip{% endif %}"
+                class="btn btn-sm btn-success fw-semibold text-nowrap" id="bookingSuccessPendingLink">
+                View Pending Requests &rarr;
+            </a>
+            {% endif %}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}

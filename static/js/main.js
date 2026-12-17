@@ -52,6 +52,14 @@ function normalizeBrowserTimezone(rawZone, availableValues = [], aliasMap = null
     const cleaned = typeof rawZone === 'string' ? rawZone.trim() : '';
     if (cleaned) {
         const mapped = aliases[cleaned] || aliasLower[cleaned.toLowerCase()] || cleaned;
+        if (validList.length === 0) {
+            try {
+                new Intl.DateTimeFormat('en-US', { timeZone: mapped });
+                return mapped;
+            } catch (_) {
+                return 'UTC';
+            }
+        }
         if (validSet.has(mapped)) {
             return mapped;
         }
@@ -60,47 +68,69 @@ function normalizeBrowserTimezone(rawZone, availableValues = [], aliasMap = null
             return matchedCase;
         }
     }
+    if (validList.length === 0) {
+        return 'UTC';
+    }
     if (validSet.has('UTC')) {
         return 'UTC';
     }
     return validList[0] || '';
 }
 
-function _detectInitialSignupTimezone(tzSelect, availableValues) {
+function detectBrowserTimezone(availableValues = [], aliasMap = null) {
     let detectedRaw = '';
     try {
         detectedRaw = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
     } catch (e) {
         detectedRaw = '';
     }
-    const canonical = normalizeBrowserTimezone(detectedRaw, availableValues);
+    return normalizeBrowserTimezone(detectedRaw, availableValues, aliasMap);
+}
+
+function _detectInitialSignupTimezone(tzSelect, availableValues) {
+    const canonical = detectBrowserTimezone(availableValues);
     if (canonical) {
         tzSelect.value = canonical;
     }
 }
 
-function initSignupTimezonePicker(fieldWrap, tzSelect, availableValues, hasPreselected) {
+function initSearchableTimezonePicker({
+    fieldWrap,
+    availableValues = [],
+    initialValue = 'UTC',
+    prefixText = 'Detected:',
+    hideElement = null,
+    onSelect = null,
+}) {
+    if (!fieldWrap) return null;
+
     const pillRow = fieldWrap.querySelector('.tz-pill-row');
     const pillPrefix = fieldWrap.querySelector('.tz-pill-prefix');
     const pillLabel = fieldWrap.querySelector('.tz-pill-label');
     const changeBtn = fieldWrap.querySelector('.tz-pill-change-btn');
-    const nativeWrap = fieldWrap.querySelector('.tz-native-wrap');
     const panel = fieldWrap.querySelector('.tz-picker-panel');
     const searchInput = fieldWrap.querySelector('.tz-picker-search');
     const listEl = fieldWrap.querySelector('.tz-picker-list');
 
+    let currentValue = initialValue || 'UTC';
+
+    const setDisplay = (value, nextPrefix) => {
+        if (value) currentValue = value;
+        if (pillLabel) pillLabel.textContent = currentValue;
+        if (pillPrefix && nextPrefix) pillPrefix.textContent = nextPrefix;
+    };
+
     if (pillRow && pillLabel) {
         pillRow.hidden = false;
-        if (nativeWrap) {
-            nativeWrap.hidden = true;
+        if (hideElement) {
+            hideElement.hidden = true;
         }
-        pillLabel.textContent = tzSelect.value || 'UTC';
-        if (pillPrefix) {
-            pillPrefix.textContent = hasPreselected ? 'Selected:' : 'Detected:';
-        }
+        setDisplay(currentValue, prefixText);
     }
 
-    if (!panel || !searchInput || !listEl || !changeBtn) return;
+    if (!panel || !searchInput || !listEl || !changeBtn) {
+        return { setDisplay };
+    }
 
     let isOpen = false;
 
@@ -115,19 +145,9 @@ function initSignupTimezonePicker(fieldWrap, tzSelect, availableValues, hasPrese
 
     const selectTimezone = (tzValue) => {
         if (!tzValue) return;
-        tzSelect.value = tzValue;
-        if (pillLabel) {
-            pillLabel.textContent = tzValue;
-        }
-        if (pillPrefix) {
-            pillPrefix.textContent = 'Selected:';
-        }
-        if (typeof tzSelect.dispatchEvent === 'function') {
-            if (typeof Event === 'function') {
-                tzSelect.dispatchEvent(new Event('change', { bubbles: true }));
-            } else {
-                tzSelect.dispatchEvent({ type: 'change' });
-            }
+        setDisplay(tzValue, 'Selected:');
+        if (typeof onSelect === 'function') {
+            onSelect(tzValue);
         }
         closePanel({ returnFocus: true });
     };
@@ -155,11 +175,11 @@ function initSignupTimezonePicker(fieldWrap, tzSelect, availableValues, hasPrese
             const itemBtn = document.createElement('button');
             itemBtn.type = 'button';
             itemBtn.className = 'tz-picker-option';
-            if (tz === tzSelect.value) {
+            if (tz === currentValue) {
                 itemBtn.classList.add('is-selected');
             }
             itemBtn.setAttribute('role', 'option');
-            itemBtn.setAttribute('aria-selected', tz === tzSelect.value ? 'true' : 'false');
+            itemBtn.setAttribute('aria-selected', tz === currentValue ? 'true' : 'false');
             itemBtn.dataset.timezoneValue = tz;
             itemBtn.textContent = tz;
             itemBtn.addEventListener('click', (e) => {
@@ -216,6 +236,29 @@ function initSignupTimezonePicker(fieldWrap, tzSelect, availableValues, hasPrese
             }
         });
     }
+
+    return { setDisplay };
+}
+
+function initSignupTimezonePicker(fieldWrap, tzSelect, availableValues, hasPreselected) {
+    const nativeWrap = fieldWrap.querySelector('.tz-native-wrap');
+    return initSearchableTimezonePicker({
+        fieldWrap,
+        availableValues,
+        initialValue: tzSelect.value || 'UTC',
+        prefixText: hasPreselected ? 'Selected:' : 'Detected:',
+        hideElement: nativeWrap,
+        onSelect: (tzValue) => {
+            tzSelect.value = tzValue;
+            if (typeof tzSelect.dispatchEvent === 'function') {
+                if (typeof Event === 'function') {
+                    tzSelect.dispatchEvent(new Event('change', { bubbles: true }));
+                } else {
+                    tzSelect.dispatchEvent({ type: 'change' });
+                }
+            }
+        },
+    });
 }
 
 function initSignupTimezoneDetection() {
@@ -555,7 +598,18 @@ function scrollToTargetLessonCard() {
 /* --------------------------------------------------------------------------
    4. Student Booking Flow
    -------------------------------------------------------------------------- */
-function syncBookingUrlState(weekStart, lessonOption) {
+function syncBookingUrlState(
+    weekStart,
+    lessonOption,
+    {
+        startAt = '',
+        tzName = '',
+        includeTz = false,
+        clearStartAt = false,
+        clearWeekStart = false,
+        clearLessonOption = false,
+    } = {},
+) {
     if (
         typeof window === 'undefined'
         || !window.location
@@ -566,15 +620,85 @@ function syncBookingUrlState(weekStart, lessonOption) {
     }
     const params = new URLSearchParams(window.location.search || '');
     params.delete('week');
-    if (weekStart) {
+    if (clearStartAt) {
+        params.delete('start_at');
+    } else if (startAt) {
+        params.set('start_at', startAt);
+    }
+    if (clearWeekStart) {
+        params.delete('week_start');
+    } else if (weekStart) {
         params.set('week_start', weekStart);
     }
-    if (lessonOption) {
+    if (clearLessonOption) {
+        params.delete('lesson_option');
+    } else if (lessonOption) {
         params.set('lesson_option', lessonOption);
+    }
+    if (includeTz && tzName) {
+        params.set('tz', tzName);
     }
     const queryString = params.toString();
     const nextUrl = `${window.location.pathname || ''}${queryString ? `?${queryString}` : ''}${window.location.hash || ''}`;
     window.history.replaceState(null, '', nextUrl);
+}
+
+function buildBookingNextUrl(dayPicker, weekStart, lessonOption, startAt = '') {
+    const baseUrl = (dayPicker && dayPicker.dataset && dayPicker.dataset.studentBookingUrl)
+        || '/dashboard/student/booking/';
+    const params = new URLSearchParams();
+    if (lessonOption) params.set('lesson_option', lessonOption);
+    if (weekStart) params.set('week_start', weekStart);
+    if (startAt) params.set('start_at', startAt);
+    const qs = params.toString();
+    return qs ? `${baseUrl}?${qs}` : baseUrl;
+}
+
+function syncBookingVerificationState(dayPicker, slotBtn, lessonOption) {
+    if (!dayPicker || !dayPicker.dataset) return;
+    const weekStart = dayPicker.dataset.currentWeekStart || '';
+    const activeOption = lessonOption || dayPicker.dataset.selectedLessonOption || '';
+    const startAt = slotBtn && slotBtn.dataset ? (slotBtn.dataset.startAt || '') : '';
+    dayPicker.dataset.preselectedStartAt = startAt;
+
+    const nextUrl = buildBookingNextUrl(dayPicker, weekStart, activeOption, startAt);
+    dayPicker.dataset.resendNext = nextUrl;
+
+    if (typeof dayPicker.querySelectorAll === 'function') {
+        dayPicker.querySelectorAll('.slot-preselected').forEach((el) => {
+            if (el !== slotBtn && el.classList) el.classList.remove('slot-preselected');
+        });
+    }
+    if (slotBtn && slotBtn.classList) {
+        slotBtn.classList.add('slot-preselected');
+    }
+    if (startAt) {
+        syncBookingUrlState(weekStart, activeOption, { startAt });
+    }
+
+    const banner = typeof document !== 'undefined'
+        ? document.getElementById('studentVerificationBanner')
+        : null;
+    if (!banner || !banner.dataset) return;
+    banner.dataset.resendNext = nextUrl;
+    if (!startAt || !slotBtn || !slotBtn.dataset) return;
+
+    const bannerTitle = document.getElementById('verificationBannerTitle');
+    if (bannerTitle) {
+        bannerTitle.textContent = 'One step left: verify your email';
+        if (bannerTitle.classList) bannerTitle.classList.remove('d-none');
+    }
+    const bannerText = document.getElementById('verificationBannerText');
+    if (bannerText) {
+        const tz = dayPicker.dataset.viewerTimezone || '';
+        const slotSummary = `${slotBtn.dataset.weekday || ''} at ${slotBtn.dataset.start || ''}`.trim();
+        bannerText.textContent = `Click the verification link we sent to your inbox to confirm your ${slotSummary}${tz ? ` (${tz})` : ''} slot automatically.`;
+    }
+    const bannerResendBtn = document.getElementById('bannerResendBtn');
+    if (bannerResendBtn) {
+        bannerResendBtn.textContent = 'Resend link';
+        bannerResendBtn.className = 'btn btn-sm btn-warning fw-semibold text-dark';
+    }
 }
 
 function syncMobileDayStrip(dayPickerEl) {
@@ -599,9 +723,14 @@ function syncMobileDayStrip(dayPickerEl) {
         });
     }
 
+    const preselectedCol = Array.from(cols).find(
+        (col) => typeof col.querySelector === 'function' && Boolean(col.querySelector('.slot-preselected'))
+    );
     const firstOpenPill = Array.from(pills).find((p) => p.dataset.hasSlots === 'true');
     const hasAnySlots = Boolean(firstOpenPill);
-    const initialIdx = firstOpenPill ? firstOpenPill.dataset.dayIndex : (pills[0].dataset.dayIndex || '0');
+    const initialIdx = preselectedCol
+        ? preselectedCol.dataset.dayIndex
+        : (firstOpenPill ? firstOpenPill.dataset.dayIndex : (pills[0].dataset.dayIndex || '0'));
     activateDay(initialIdx);
 
     if (emptyState) {
@@ -628,7 +757,7 @@ function syncMobileDayStrip(dayPickerEl) {
 
 function initWeekNav() {
     const dayPicker = document.getElementById('dayPicker');
-    if (!dayPicker) return;
+    if (!dayPicker || dayPicker.dataset.previewMode === 'true') return;
 
     const prevBtn = document.getElementById('weekPrevBtn');
     const nextBtn = document.getElementById('weekNextBtn');
@@ -656,7 +785,7 @@ function initWeekNav() {
             prevBtn.disabled = !data.can_go_prev;
 
             nextBtn.dataset.weekStart = data.next_week_start;
-            dayPicker.dataset.currentWeekStart = weekStart;
+            dayPicker.dataset.currentWeekStart = data.week_start || weekStart;
             dayPicker.dataset.currentDuration = data.duration_minutes || duration;
 
             if (resetBtn) {
@@ -667,7 +796,16 @@ function initWeekNav() {
             }
 
             syncMobileDayStrip(dayPicker);
-            syncBookingUrlState(weekStart, dayPicker.dataset.selectedLessonOption || '');
+            syncBookingUrlState(
+                dayPicker.dataset.currentWeekStart,
+                dayPicker.dataset.selectedLessonOption || '',
+                { clearStartAt: true },
+            );
+            if (dayPicker.dataset.isEmailVerified === 'false') {
+                syncBookingVerificationState(dayPicker, null, dayPicker.dataset.selectedLessonOption || '');
+            } else {
+                dayPicker.dataset.preselectedStartAt = '';
+            }
         } catch (err) {
             console.error('Error loading week slots:', err);
         } finally {
@@ -711,7 +849,12 @@ function initWeekNav() {
         const currentLoadedDuration = parseInt(dayPicker.dataset.currentDuration, 10);
         const currentWeekStart = dayPicker.dataset.currentWeekStart || '';
         syncBookingPaymentSourceSelector(newOption, newDuration);
-        syncBookingUrlState(currentWeekStart, newOption);
+        syncBookingUrlState(currentWeekStart, newOption, { clearStartAt: true });
+        if (dayPicker.dataset.isEmailVerified === 'false') {
+            syncBookingVerificationState(dayPicker, null, newOption);
+        } else {
+            dayPicker.dataset.preselectedStartAt = '';
+        }
         if (newDuration !== currentLoadedDuration) {
             loadWeek(currentWeekStart, newDuration);
         }
@@ -1094,6 +1237,71 @@ function initTermsAcceptanceModal() {
     });
 }
 
+function findSlotButtonByStartAt(dayPicker, targetStartAt) {
+    if (!dayPicker || !targetStartAt || typeof dayPicker.querySelectorAll !== 'function') return null;
+    const buttons = Array.from(dayPicker.querySelectorAll('.slot-open'));
+    const exactMatch = buttons.find((btn) => btn.dataset && btn.dataset.startAt === targetStartAt);
+    if (exactMatch) return exactMatch;
+    const targetMs = Date.parse(targetStartAt);
+    if (Number.isNaN(targetMs)) return null;
+    return buttons.find((btn) => {
+        if (!btn.dataset || !btn.dataset.startAt) return false;
+        return Date.parse(btn.dataset.startAt) === targetMs;
+    }) || null;
+}
+
+async function sendResendVerificationRequest({ btn, feedbackEl, resendUrl, resendNext = '', feedbackBaseClass = 'small' }) {
+    if (!btn || !resendUrl) return;
+    btn.disabled = true;
+    const originalText = btn.textContent;
+    btn.textContent = 'Sending...';
+    if (feedbackEl) {
+        feedbackEl.textContent = '';
+        feedbackEl.className = feedbackBaseClass;
+    }
+
+    try {
+        const fetchOptions = {
+            method: 'POST',
+            headers: { 'Accept': 'application/json' },
+        };
+        if (resendNext) {
+            fetchOptions.headers['Content-Type'] = 'application/x-www-form-urlencoded';
+            fetchOptions.body = `next=${encodeURIComponent(resendNext)}`;
+        }
+        const response = await csrfFetch(resendUrl, fetchOptions);
+        let data = null;
+        try {
+            data = await response.json();
+        } catch (e) {}
+
+        if (response.ok) {
+            if (feedbackEl) {
+                feedbackEl.textContent = 'Verification email sent! Check your inbox.';
+                feedbackEl.className = `${feedbackBaseClass} text-success fw-semibold`;
+            }
+        } else if (response.status === 429) {
+            if (feedbackEl) {
+                feedbackEl.textContent = (data && data.error) ? data.error : 'Please wait before requesting another email.';
+                feedbackEl.className = `${feedbackBaseClass} text-danger`;
+            }
+        } else {
+            if (feedbackEl) {
+                feedbackEl.textContent = (data && data.error) ? data.error : 'Failed to send email. Please try again.';
+                feedbackEl.className = `${feedbackBaseClass} text-danger`;
+            }
+        }
+    } catch (err) {
+        if (feedbackEl) {
+            feedbackEl.textContent = 'Network error. Please try again.';
+            feedbackEl.className = `${feedbackBaseClass} text-danger`;
+        }
+    } finally {
+        btn.disabled = false;
+        btn.textContent = originalText;
+    }
+}
+
 function initBookingModal() {
     const dayPicker = document.getElementById('dayPicker');
     const modalEl = document.getElementById('confirmBookingModal');
@@ -1187,6 +1395,10 @@ function initBookingModal() {
         if (verificationAlert) {
             verificationAlert.classList.add('d-none');
         }
+        const alertTextEl = document.getElementById('modalVerificationAlertText');
+        if (alertTextEl) {
+            alertTextEl.textContent = 'Email verification is required before you can book a lesson. Please check your inbox or resend the verification link.';
+        }
         if (resendFeedback) {
             resendFeedback.textContent = '';
             resendFeedback.className = 'small ms-2';
@@ -1207,57 +1419,19 @@ function initBookingModal() {
     }
 
     if (resendBtn && resendUrl) {
-        resendBtn.addEventListener('click', async () => {
-            resendBtn.disabled = true;
-            const originalText = resendBtn.textContent;
-            resendBtn.textContent = 'Sending...';
-            if (resendFeedback) {
-                resendFeedback.textContent = '';
-                resendFeedback.className = 'small ms-2';
-            }
-
-            try {
-                const response = await csrfFetch(resendUrl, {
-                    method: 'POST',
-                    headers: { 'Accept': 'application/json' },
-                });
-                let data = null;
-                try {
-                    data = await response.json();
-                } catch (e) {}
-
-                if (response.ok) {
-                    if (resendFeedback) {
-                        resendFeedback.textContent = 'Verification email sent! Check your inbox.';
-                        resendFeedback.className = 'small ms-2 text-success fw-semibold';
-                    }
-                } else if (response.status === 429) {
-                    if (resendFeedback) {
-                        resendFeedback.textContent = (data && data.error) ? data.error : 'Please wait before requesting another email.';
-                        resendFeedback.className = 'small ms-2 text-danger';
-                    }
-                } else {
-                    if (resendFeedback) {
-                        resendFeedback.textContent = (data && data.error) ? data.error : 'Could not resend email.';
-                        resendFeedback.className = 'small ms-2 text-danger';
-                    }
-                }
-            } catch (err) {
-                if (resendFeedback) {
-                    resendFeedback.textContent = 'Network error. Please try again.';
-                    resendFeedback.className = 'small ms-2 text-danger';
-                }
-            } finally {
-                resendBtn.disabled = false;
-                resendBtn.textContent = originalText;
-            }
+        resendBtn.addEventListener('click', () => {
+            sendResendVerificationRequest({
+                btn: resendBtn,
+                feedbackEl: resendFeedback,
+                resendUrl,
+                resendNext: dayPicker.dataset.resendNext || '',
+                feedbackBaseClass: 'small ms-2',
+            });
         });
     }
 
-    document.addEventListener('click', (e) => {
-        const slotBtn = e.target.closest('.slot-open');
+    function openConfirmModalForSlot(slotBtn) {
         if (!slotBtn) return;
-
         resetVerificationAlert();
 
         const selectedCard = document.querySelector('.lesson-option-card.selected') ||
@@ -1312,8 +1486,51 @@ function initBookingModal() {
         syncBookingPaymentSourceSelector(lessonOption, durationNum);
         updateModalFundingDisplay(priceDisplay, lessonOption, durationNum);
 
+        if (dayPicker.dataset.isEmailVerified === 'false') {
+            syncBookingVerificationState(dayPicker, slotBtn, lessonOption);
+            if (verificationAlert) {
+                verificationAlert.classList.remove('d-none');
+            }
+            const alertTextEl = document.getElementById('modalVerificationAlertText');
+            if (alertTextEl) {
+                const tz = dayPicker.dataset.viewerTimezone || '';
+                const slotSummary = `${slotBtn.dataset.weekday || ''} at ${slotBtn.dataset.start || ''}`.trim();
+                alertTextEl.textContent = `Email verification is required before confirming your ${slotSummary}${tz ? ` (${tz})` : ''} slot. We saved this time—click the verification link in your inbox or resend it below.`;
+            }
+            confirmBtn.disabled = true;
+        }
+
         modal.show();
+    }
+
+    document.addEventListener('click', (e) => {
+        const slotBtn = e.target.closest('.slot-open');
+        if (!slotBtn) return;
+        openConfirmModalForSlot(slotBtn);
     });
+
+    function applyPreselectedSlot(autoOpen) {
+        const targetStartAt = dayPicker.dataset.preselectedStartAt || '';
+        if (!targetStartAt) return;
+        const preselectedBtn = findSlotButtonByStartAt(dayPicker, targetStartAt);
+        if (!preselectedBtn) return;
+        preselectedBtn.classList.add('slot-preselected');
+        syncMobileDayStrip(dayPicker);
+        if (autoOpen) {
+            openConfirmModalForSlot(preselectedBtn);
+        }
+    }
+
+    applyPreselectedSlot(dayPicker.dataset.isEmailVerified === 'true');
+
+    if (typeof document.addEventListener === 'function') {
+        document.addEventListener('tutor:email-verified', () => {
+            dayPicker.dataset.isEmailVerified = 'true';
+            resetVerificationAlert();
+            updateModalFundingDisplay();
+            applyPreselectedSlot(true);
+        });
+    }
 
     const modalSourceSelect = document.getElementById('bookingPaymentSourceSelector');
     if (modalSourceSelect && modalSourceSelect.dataset.fundingBound !== 'true') {
@@ -1429,7 +1646,44 @@ function initBookingModal() {
             }
 
             modal.hide();
-            syncBookingUrlState(dayPicker.dataset.currentWeekStart || '', lessonOptionVal);
+            const successMsg = (data && data.message)
+                ? data.message
+                : 'Booking request sent — awaiting tutor confirmation.';
+            const pendingUrl = (data && data.pending_requests_url)
+                ? data.pending_requests_url
+                : (dayPicker.dataset.pendingRequestsUrl || '/dashboard/student/#pendingRequestsStrip');
+
+            const bookedBtn = findSlotButtonByStartAt(dayPicker, startAtVal);
+            if (bookedBtn) {
+                bookedBtn.disabled = true;
+                if (bookedBtn.classList) {
+                    bookedBtn.classList.remove('slot-open', 'slot-preselected');
+                }
+            }
+
+            const successBanner = document.getElementById('bookingSuccessBanner');
+            if (successBanner) {
+                const bannerText = document.getElementById('bookingSuccessBannerText');
+                if (bannerText) bannerText.textContent = successMsg;
+                const bannerLink = document.getElementById('bookingSuccessBannerLink');
+                if (bannerLink && typeof bannerLink.setAttribute === 'function') {
+                    bannerLink.setAttribute('href', pendingUrl);
+                }
+                if (successBanner.classList) successBanner.classList.remove('d-none');
+            }
+            if (typeof showAppToast === 'function' && document.getElementById('notificationToastContainer')) {
+                showAppToast(successMsg, 'success');
+            }
+
+            syncBookingUrlState(
+                '',
+                lessonOptionVal,
+                {
+                    clearStartAt: true,
+                    clearWeekStart: true,
+                    clearLessonOption: lessonOptionVal === 'trial',
+                },
+            );
             window.location.reload();
         } catch (err) {
             alert('Network error. Please check your connection and try again.');
@@ -4066,53 +4320,79 @@ function initVerificationBanner() {
     const resendBtn = document.getElementById('bannerResendBtn');
     const feedbackEl = document.getElementById('bannerResendFeedback');
     const resendUrl = banner.dataset.resendUrl;
-    if (!resendBtn || !resendUrl) return;
+    const statusUrl = banner.dataset.verificationStatusUrl || '';
 
-    resendBtn.addEventListener('click', async () => {
-        resendBtn.disabled = true;
-        const originalText = resendBtn.textContent;
-        resendBtn.textContent = 'Sending...';
-        if (feedbackEl) {
-            feedbackEl.textContent = '';
-            feedbackEl.className = 'small';
+    if (resendBtn && resendUrl) {
+        resendBtn.addEventListener('click', () => {
+            sendResendVerificationRequest({
+                btn: resendBtn,
+                feedbackEl,
+                resendUrl,
+                resendNext: banner.dataset.resendNext || '',
+                feedbackBaseClass: 'small',
+            });
+        });
+    }
+
+    if (!statusUrl) return;
+
+    let pollTimer = null;
+    let isChecking = false;
+    let isVerified = false;
+    const winRef = typeof window !== 'undefined' ? window : null;
+
+    const stopPolling = () => {
+        if (pollTimer !== null && winRef && typeof winRef.clearInterval === 'function') {
+            winRef.clearInterval(pollTimer);
+            pollTimer = null;
         }
+    };
 
+    const checkVerificationStatus = async () => {
+        if (isVerified || isChecking || typeof fetch !== 'function') return;
+        isChecking = true;
         try {
-            const response = await csrfFetch(resendUrl, {
-                method: 'POST',
+            const response = await fetch(statusUrl, {
                 headers: { 'Accept': 'application/json' },
             });
-            let data = null;
-            try {
-                data = await response.json();
-            } catch (e) {}
-
-            if (response.ok) {
-                if (feedbackEl) {
-                    feedbackEl.textContent = 'Verification email sent! Check your inbox.';
-                    feedbackEl.className = 'small text-success fw-semibold';
+            if (response.status === 401) {
+                stopPolling();
+                return;
+            }
+            if (!response.ok) return;
+            const data = await response.json();
+            if (data && data.is_email_verified === true) {
+                isVerified = true;
+                stopPolling();
+                banner.classList.add('d-none');
+                if (typeof showAppToast === 'function' && document.getElementById('notificationToastContainer')) {
+                    showAppToast('Email verified! You can now confirm your booking.', 'success');
                 }
-            } else if (response.status === 429) {
-                if (feedbackEl) {
-                    feedbackEl.textContent = (data && data.error) ? data.error : 'Please wait before requesting another email.';
-                    feedbackEl.className = 'small text-danger';
-                }
-            } else {
-                if (feedbackEl) {
-                    feedbackEl.textContent = (data && data.error) ? data.error : 'Failed to send email. Please try again.';
-                    feedbackEl.className = 'small text-danger';
+                if (typeof document.dispatchEvent === 'function') {
+                    const evt = typeof CustomEvent === 'function'
+                        ? new CustomEvent('tutor:email-verified')
+                        : { type: 'tutor:email-verified' };
+                    document.dispatchEvent(evt);
                 }
             }
-        } catch (err) {
-            if (feedbackEl) {
-                feedbackEl.textContent = 'Network error. Please try again.';
-                feedbackEl.className = 'small text-danger';
-            }
+        } catch (_) {
+            // Keep polling quietly on transient network hiccups
         } finally {
-            resendBtn.disabled = false;
-            resendBtn.textContent = originalText;
+            isChecking = false;
         }
-    });
+    };
+
+    if (winRef && typeof winRef.setInterval === 'function') {
+        pollTimer = winRef.setInterval(checkVerificationStatus, 3000);
+    }
+    if (typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) checkVerificationStatus();
+        });
+    }
+    if (winRef && typeof winRef.addEventListener === 'function') {
+        winRef.addEventListener('focus', checkVerificationStatus);
+    }
 }
 
 /* --------------------------------------------------------------------------
@@ -4490,6 +4770,288 @@ function initAutoOpenModals(documentRef = typeof document !== 'undefined' ? docu
     });
 }
 
+function initAvailabilityPreview() {
+    const dayPicker = document.getElementById('dayPicker');
+    if (!dayPicker || dayPicker.dataset.previewMode !== 'true') return;
+    if (dayPicker.dataset.previewInit === 'true') return;
+    dayPicker.dataset.previewInit = 'true';
+
+    const prevBtn = document.getElementById('weekPrevBtn');
+    const nextBtn = document.getElementById('weekNextBtn');
+    const resetBtn = document.getElementById('weekResetBtn');
+    const label = document.getElementById('weekRangeLabel');
+    const weekAjaxUrl = dayPicker.dataset.weekAjaxUrl;
+    const tzFieldWrap = document.querySelector('.preview-tz-field');
+    const optionTabs = Array.from(document.querySelectorAll('.preview-option-tab'));
+
+    syncMobileDayStrip(dayPicker);
+
+    let availableZones = [];
+    const choicesScript = document.getElementById('timezone-choices-data');
+    if (choicesScript && choicesScript.textContent) {
+        try {
+            const parsed = JSON.parse(choicesScript.textContent);
+            if (Array.isArray(parsed)) availableZones = parsed.filter(Boolean);
+        } catch (_) {}
+    }
+
+    const loadPreviewWeek = async (weekStart, lessonOption, tzName, explicitTz) => {
+        if (!weekAjaxUrl) return;
+        const targetWeek = weekStart || dayPicker.dataset.currentWeekStart || '';
+        const targetOption = lessonOption || dayPicker.dataset.selectedLessonOption || 'trial';
+        const targetTz = tzName || dayPicker.dataset.currentTz || 'UTC';
+        const query = new URLSearchParams({
+            week_start: targetWeek,
+            lesson_option: targetOption,
+            tz: targetTz,
+        });
+
+        try {
+            dayPicker.style.opacity = '0.5';
+            const response = await fetch(`${weekAjaxUrl}?${query.toString()}`);
+            if (!response.ok) return;
+            const data = await response.json();
+
+            dayPicker.innerHTML = data.html;
+            if (label && data.week_label) label.textContent = data.week_label;
+            if (prevBtn) {
+                prevBtn.dataset.weekStart = data.prev_week_start;
+                prevBtn.disabled = !data.can_go_prev;
+            }
+            if (nextBtn) {
+                nextBtn.dataset.weekStart = data.next_week_start;
+            }
+            if (resetBtn) {
+                resetBtn.classList.toggle('d-none', !data.is_future_week);
+                if (data.today_week_start) {
+                    resetBtn.dataset.weekStart = data.today_week_start;
+                }
+            }
+            dayPicker.dataset.currentWeekStart = data.week_start || targetWeek;
+            dayPicker.dataset.currentDuration = String(data.duration_minutes || dayPicker.dataset.currentDuration || 25);
+            dayPicker.dataset.selectedLessonOption = data.lesson_option || targetOption;
+            dayPicker.dataset.currentTz = data.viewer_timezone || targetTz;
+            if (explicitTz) {
+                dayPicker.dataset.tzExplicit = 'true';
+            }
+
+            syncMobileDayStrip(dayPicker);
+            syncBookingUrlState(
+                dayPicker.dataset.currentWeekStart,
+                dayPicker.dataset.selectedLessonOption,
+                {
+                    tzName: dayPicker.dataset.currentTz,
+                    includeTz: dayPicker.dataset.tzExplicit === 'true',
+                },
+            );
+        } catch (err) {
+            console.error('Error loading preview slots:', err);
+        } finally {
+            dayPicker.style.opacity = '1';
+        }
+    };
+
+    let pickerApi = null;
+    const isExplicit = dayPicker.dataset.tzExplicit === 'true';
+    let initialTz = dayPicker.dataset.currentTz || 'UTC';
+    let detectedChanged = false;
+    if (!isExplicit && availableZones.length > 0) {
+        const detectedTz = detectBrowserTimezone(availableZones);
+        if (detectedTz) {
+            detectedChanged = detectedTz !== initialTz;
+            initialTz = detectedTz;
+        }
+    }
+
+    if (tzFieldWrap) {
+        pickerApi = initSearchableTimezonePicker({
+            fieldWrap: tzFieldWrap,
+            availableValues: availableZones,
+            initialValue: initialTz,
+            prefixText: isExplicit ? 'Selected:' : 'Detected:',
+            onSelect: (selectedTz) => {
+                loadPreviewWeek(
+                    dayPicker.dataset.currentWeekStart,
+                    dayPicker.dataset.selectedLessonOption,
+                    selectedTz,
+                    true
+                );
+            },
+        });
+    }
+
+    if (!isExplicit && detectedChanged) {
+        if (pickerApi) pickerApi.setDisplay(initialTz, 'Detected:');
+        loadPreviewWeek(
+            dayPicker.dataset.currentWeekStart,
+            dayPicker.dataset.selectedLessonOption,
+            initialTz,
+            false
+        );
+    }
+
+    optionTabs.forEach((tabBtn) => {
+        tabBtn.addEventListener('click', () => {
+            const newOption = tabBtn.dataset.lessonOption;
+            if (!newOption || tabBtn.classList.contains('active')) return;
+            optionTabs.forEach((t) => {
+                const active = t === tabBtn;
+                t.classList.toggle('active', active);
+                t.setAttribute('aria-selected', active ? 'true' : 'false');
+            });
+            dayPicker.dataset.selectedLessonOption = newOption;
+            loadPreviewWeek(
+                dayPicker.dataset.currentWeekStart,
+                newOption,
+                dayPicker.dataset.currentTz,
+                dayPicker.dataset.tzExplicit === 'true'
+            );
+        });
+    });
+
+    if (prevBtn) {
+        prevBtn.addEventListener('click', () => {
+            loadPreviewWeek(
+                prevBtn.dataset.weekStart,
+                dayPicker.dataset.selectedLessonOption,
+                dayPicker.dataset.currentTz,
+                dayPicker.dataset.tzExplicit === 'true'
+            );
+        });
+    }
+    if (nextBtn) {
+        nextBtn.addEventListener('click', () => {
+            loadPreviewWeek(
+                nextBtn.dataset.weekStart,
+                dayPicker.dataset.selectedLessonOption,
+                dayPicker.dataset.currentTz,
+                dayPicker.dataset.tzExplicit === 'true'
+            );
+        });
+    }
+    if (resetBtn) {
+        resetBtn.addEventListener('click', () => {
+            loadPreviewWeek(
+                resetBtn.dataset.weekStart,
+                dayPicker.dataset.selectedLessonOption,
+                dayPicker.dataset.currentTz,
+                dayPicker.dataset.tzExplicit === 'true'
+            );
+        });
+    }
+}
+
+function initHomeNextTimesStrip() {
+    const stripEl = document.getElementById('next-times');
+    if (!stripEl) return;
+    if (stripEl.dataset && stripEl.dataset.viewerTzFixed === 'true') return;
+
+    const browserTz = detectBrowserTimezone([]);
+    if (!browserTz) return;
+
+    const tzLabel = document.getElementById('nextTimesTzLabel');
+    if (tzLabel) {
+        tzLabel.textContent = browserTz;
+    }
+
+    const calendarLink = document.getElementById('nextTimesCalendarLink');
+    if (calendarLink && typeof calendarLink.getAttribute === 'function') {
+        const baseHref = calendarLink.getAttribute('href') || '/book/';
+        const [pathPart, queryPart = ''] = baseHref.split('?');
+        const calParams = new URLSearchParams(queryPart);
+        calParams.set('tz', browserTz);
+        calendarLink.setAttribute('href', `${pathPart}?${calParams.toString()}`);
+    }
+
+    let dayFmt;
+    let timeFmt;
+    let isoDateFmt;
+    try {
+        dayFmt = new Intl.DateTimeFormat('en-US', {
+            timeZone: browserTz,
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
+        });
+        timeFmt = new Intl.DateTimeFormat('en-GB', {
+            timeZone: browserTz,
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+            hourCycle: 'h23',
+        });
+        isoDateFmt = new Intl.DateTimeFormat('en-CA', {
+            timeZone: browserTz,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        });
+    } catch (_) {
+        return;
+    }
+
+    const formatIsoDate = (dateObj) => {
+        if (typeof isoDateFmt.formatToParts === 'function') {
+            const parts = isoDateFmt.formatToParts(dateObj);
+            const year = (parts.find((p) => p.type === 'year') || {}).value;
+            const month = (parts.find((p) => p.type === 'month') || {}).value;
+            const day = (parts.find((p) => p.type === 'day') || {}).value;
+            if (year && month && day) return `${year}-${month}-${day}`;
+        }
+        return isoDateFmt.format(dateObj);
+    };
+
+    const todayIso = formatIsoDate(new Date());
+    const todayUtcMs = Date.parse(`${todayIso}T00:00:00Z`);
+
+    const pills = Array.from(stripEl.querySelectorAll('.next-time-pill'));
+    pills.forEach((pill) => {
+        const rawStartAt = pill.dataset && pill.dataset.startAt;
+        if (!rawStartAt) return;
+        const parsedDate = new Date(rawStartAt);
+        if (Number.isNaN(parsedDate.getTime())) return;
+
+        const dayEl = pill.querySelector('.next-time-pill-day');
+        const timeEl = pill.querySelector('.next-time-pill-time');
+        if (dayEl) dayEl.textContent = dayFmt.format(parsedDate);
+        if (timeEl) {
+            const formattedTime = timeFmt.format(parsedDate);
+            timeEl.textContent = formattedTime.startsWith('24:') ? `00:${formattedTime.slice(3)}` : formattedTime;
+        }
+
+        if (pill.tagName === 'A' && typeof pill.getAttribute === 'function') {
+            const slotIsoDate = formatIsoDate(parsedDate);
+            const slotUtcMs = Date.parse(`${slotIsoDate}T00:00:00Z`);
+            const diffDays = Number.isNaN(todayUtcMs) || Number.isNaN(slotUtcMs)
+                ? 0
+                : Math.max(0, Math.floor((slotUtcMs - todayUtcMs) / 86400000));
+            const weekIndex = Math.floor(diffDays / 7);
+            const weekStartDate = new Date(todayUtcMs + weekIndex * 7 * 86400000);
+            const weekStartIso = Number.isNaN(weekStartDate.getTime())
+                ? slotIsoDate
+                : weekStartDate.toISOString().slice(0, 10);
+
+            const lessonOption = (pill.dataset && pill.dataset.lessonOption) || 'trial';
+            const bookingBase = (pill.dataset && pill.dataset.bookingUrl) || '/dashboard/student/booking/';
+            const signupBase = (pill.dataset && pill.dataset.signupUrl) || '/accounts/signup/';
+            const isStudent = pill.dataset && pill.dataset.isStudent === 'true';
+
+            const bookingParams = new URLSearchParams({
+                lesson_option: lessonOption,
+                week_start: weekStartIso,
+                start_at: rawStartAt,
+            });
+            const bookingTarget = `${bookingBase}?${bookingParams.toString()}`;
+            if (isStudent) {
+                pill.setAttribute('href', bookingTarget);
+            } else {
+                const signupParams = new URLSearchParams({ next: bookingTarget });
+                pill.setAttribute('href', `${signupBase}?${signupParams.toString()}`);
+            }
+        }
+    });
+}
+
 /* --------------------------------------------------------------------------
    12. Single Application Bootstrap
    -------------------------------------------------------------------------- */
@@ -4501,6 +5063,8 @@ if (typeof document !== 'undefined') {
         initCancellationHashModal();
         initLessonCardsScroll();
         initWeekNav();
+        initAvailabilityPreview();
+        initHomeNextTimesStrip();
         initTermsAcceptanceModal();
         initBookingModal();
         initVerificationBanner();
@@ -4539,6 +5103,8 @@ if (typeof module !== 'undefined' && module.exports) {
         initTermsAcceptanceModal,
         openTermsAcceptanceModal,
         initBookingModal,
+        initVerificationBanner,
+        findSlotButtonByStartAt,
         initLessonJoinWindowWatcher,
         updateLessonJoinWindows,
         updateLessonRequestsBadge,
@@ -4553,8 +5119,12 @@ if (typeof module !== 'undefined' && module.exports) {
         updateModalFundingDisplay,
         getSelectedBookingFundingInfo,
         syncBookingUrlState,
+        buildBookingNextUrl,
         syncMobileDayStrip,
         initWeekNav,
+        initAvailabilityPreview,
+        initHomeNextTimesStrip,
+        detectBrowserTimezone,
         initPasswordToggles,
         initSignupTimezoneDetection,
         normalizeBrowserTimezone,

@@ -1,6 +1,73 @@
 {% extends "dashboard_base.html" %}
 
+{% block verification_banner %}
+{% if user.is_authenticated and not is_email_verified and user.role == 'student' %}
+<div class="verification-banner px-3 py-2 bg-warning-subtle text-warning-emphasis border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2"
+    id="studentVerificationBanner"
+    data-resend-url="{% url 'accounts:resend_verification_email' %}"
+    data-resend-next="{{ current_booking_next_url }}"
+    data-verification-status-url="{% url 'accounts:verification_status' %}">
+    <div class="d-flex align-items-start gap-2">
+        <i class="bi bi-envelope-check-fill text-warning mt-1" aria-hidden="true"></i>
+        <div>
+            <strong class="d-block {% if not has_preserved_slot %}d-none{% endif %}" id="verificationBannerTitle">One step left: verify your email</strong>
+            <span class="small" id="verificationBannerText">
+                {% if has_preserved_slot %}
+                    {% if preselected_slot_label %}
+                    Click the verification link we sent to your inbox to confirm your <strong>{{ preselected_slot_label }}</strong> ({{ viewer_timezone }}) slot automatically.
+                    {% else %}
+                    Click the verification link we sent to your inbox—this page updates automatically as soon as you verify.
+                    {% endif %}
+                {% else %}
+                    Please verify your email address to book lessons. Check your inbox for the verification link.
+                {% endif %}
+            </span>
+        </div>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+        <button type="button" class="btn btn-sm {% if has_preserved_slot %}btn-warning fw-semibold text-dark{% else %}btn-outline-warning text-dark border-warning{% endif %}" id="bannerResendBtn">
+            {% if has_preserved_slot %}Resend link{% else %}Resend verification email{% endif %}
+        </button>
+        <span id="bannerResendFeedback" class="small"></span>
+    </div>
+</div>
+{% else %}
+{{ block.super }}
+{% endif %}
+{% endblock %}
+
 {% block page_content %}
+{% include "partials/_dashboard_messages.html" %}
+
+<div class="alert alert-success d-none d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3" id="bookingSuccessBanner" role="status">
+    <div class="d-flex align-items-center gap-2">
+        <i class="bi bi-check-circle-fill flex-shrink-0" aria-hidden="true"></i>
+        <span id="bookingSuccessBannerText"></span>
+    </div>
+    <a href="{% url 'booking:student_dashboard' %}#pendingRequestsStrip" class="btn btn-sm btn-success fw-semibold text-nowrap" id="bookingSuccessBannerLink">
+        View Pending Requests &rarr;
+    </a>
+</div>
+
+{% if trial_ineligible_fallback %}
+<div class="alert alert-info d-flex align-items-start gap-2 mb-3" id="trialFallbackBanner" role="status">
+    <i class="bi bi-info-circle-fill flex-shrink-0 mt-1" aria-hidden="true"></i>
+    <div>
+        {% if preselected_slot_available %}
+        Trial lessons are for first-time students. We kept your selected time and switched your option to <strong>Regular Lesson (25m)</strong>.
+        {% else %}
+        Trial lessons are for first-time students. We switched your selection to <strong>Regular Lesson (25m)</strong>.
+        {% endif %}
+    </div>
+</div>
+{% endif %}
+
+{% if preselected_slot_unavailable %}
+<div class="alert alert-warning d-flex align-items-start gap-2 mb-3" id="slotUnavailableBanner" role="alert">
+    <i class="bi bi-calendar-x-fill flex-shrink-0 mt-1" aria-hidden="true"></i>
+    <div>That slot was just booked—pick another open time below</div>
+</div>
+{% endif %}
 <div class="booking-page-header d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
     <h1 class="page-title mb-0">Book a Lesson</h1>
     <a href="{% url 'accounts:profile_settings' %}" class="booking-tz-pill" title="Change timezone in profile settings">
@@ -80,8 +147,14 @@
     data-week-ajax-url="{% url 'booking:student_booking_week_ajax' %}"
     data-student-booking-url="{% url 'booking:student_booking' %}"
     data-book-slot-url="{% url 'booking:book_slot' %}"
+    data-pending-requests-url="{% url 'booking:student_dashboard' %}#pendingRequestsStrip"
+    data-viewer-timezone="{{ viewer_timezone }}"
     data-topup-url="{% url 'wallet:student_wallet' %}?topup=1"
     data-resend-verification-url="{% url 'accounts:resend_verification_email' %}"
+    data-verification-status-url="{% url 'accounts:verification_status' %}"
+    data-resend-next="{{ current_booking_next_url }}"
+    data-preselected-start-at="{{ preselected_start_at }}"
+    data-is-email-verified="{% if is_email_verified %}true{% else %}false{% endif %}"
     data-current-week-start="{{ week_start|date:'Y-m-d' }}"
     data-current-duration="{{ duration_minutes }}"
     data-selected-lesson-option="{{ selected_option.key }}"
@@ -108,7 +181,7 @@
                     <div class="d-flex align-items-start gap-2">
                         <i class="bi bi-exclamation-triangle-fill flex-shrink-0 mt-1"></i>
                         <div>
-                            <div>Email verification is required before you can book a lesson. Please check your inbox or resend the verification link.</div>
+                            <div id="modalVerificationAlertText">Email verification is required before you can book a lesson. Please check your inbox or resend the verification link.</div>
                             <div class="mt-2">
                                 <button type="button" class="btn btn-sm btn-outline-warning text-dark border-warning" id="modalResendVerificationBtn">
                                     Resend verification link

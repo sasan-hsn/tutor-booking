@@ -2068,6 +2068,14 @@ select.form-select::-ms-expand {
 .pending-requests-section {
     margin-top: 1.75rem;
     margin-bottom: 0;
+    scroll-margin-top: 1.25rem;
+    border-radius: var(--radius-lg);
+}
+
+.pending-requests-section:target {
+    background-color: var(--status-warning-soft);
+    padding: 0.9rem 1rem;
+    outline: 2px solid var(--status-warning);
 }
 
 .pending-requests-count {
@@ -7668,6 +7676,135 @@ details.finance-history-disclosure > summary {
     color: var(--text-muted);
     text-align: center;
 }
+
+/* --------------------------------------------------------------------------
+   Availability Preview (/book/)
+   -------------------------------------------------------------------------- */
+.preview-tz-field {
+    position: relative;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.preview-tz-picker-panel {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.35rem);
+    width: min(320px, calc(100vw - 2rem));
+    z-index: 40;
+}
+
+@media (max-width: 767.98px) {
+    .preview-tz-picker-panel {
+        left: 0;
+        right: auto;
+    }
+}
+
+.preview-option-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.preview-option-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.preview-option-price {
+    font-size: 0.78rem;
+    font-weight: 700;
+    opacity: 0.85;
+}
+
+.preview-slot-link {
+    display: block;
+}
+
+/* --------------------------------------------------------------------------
+   Homepage "Next Available Times" Strip
+   -------------------------------------------------------------------------- */
+.next-times-section {
+    padding: 1.5rem 0;
+    background-color: var(--bg-surface);
+    border-bottom: 1px solid var(--border-soft);
+}
+
+.next-times-scroll {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 0.55rem;
+    overflow-x: auto;
+    max-width: 100%;
+    padding-bottom: 0.3rem;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+}
+
+.next-time-pill {
+    flex: 0 0 auto;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.1rem;
+    padding: 0.5rem 0.85rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--sage-border, var(--border-default));
+    background-color: var(--primary-blue-light);
+    color: var(--text-main);
+    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+    white-space: nowrap;
+}
+
+a.next-time-pill:hover,
+a.next-time-pill:focus-visible {
+    background-color: var(--primary-blue);
+    border-color: var(--primary-blue);
+    color: #ffffff;
+    transform: translateY(-1px);
+    outline: none;
+}
+
+a.next-time-pill:hover .next-time-pill-day,
+a.next-time-pill:focus-visible .next-time-pill-day {
+    color: rgba(255, 255, 255, 0.88);
+}
+
+a.next-time-pill:hover .next-time-pill-time,
+a.next-time-pill:focus-visible .next-time-pill-time {
+    color: #ffffff;
+}
+
+.next-time-pill-day {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    line-height: 1.1;
+}
+
+.next-time-pill-time {
+    font-family: 'Outfit', sans-serif;
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--primary-blue);
+    line-height: 1.15;
+}
+
+.next-time-pill-preview {
+    opacity: 0.85;
+    cursor: default;
+}
+
+.slot-open.slot-preselected {
+    background-color: var(--primary-blue);
+    color: #ffffff;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-blue) 35%, transparent);
+}
+
+
+
 
 
 

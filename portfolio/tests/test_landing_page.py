@@ -182,11 +182,11 @@ class StorefrontTabsAndOffersTests(RoleTestCase):
         paid_res = self.student_client.get(reverse("portfolio:landing_page"))
         self.assertContains(paid_res, 'data-checkout-single="trial"')
 
-        # Paid trial -> login redirect for logged-out visitor
+        # Paid trial -> signup redirect preserving buy_single=trial for logged-out visitor
         anon_paid_res = self.client.get(reverse("portfolio:landing_page"))
         self.assertContains(
             anon_paid_res,
-            f'{reverse("accounts:login")}?next=/?buy_single=trial',
+            f'{reverse("accounts:student_signup")}?next=/?buy_single=trial',
         )
 
         # Free trial -> direct link to booking (no checkout trigger)
@@ -232,7 +232,16 @@ class StorefrontTabsAndOffersTests(RoleTestCase):
         anon_res = self.client.get(reverse("portfolio:landing_page"))
         self.assertContains(
             anon_res,
-            f'{reverse("accounts:login")}?next=/?buy_offer={offer.id}',
+            f'{reverse("accounts:student_signup")}?next=/?buy_offer={offer.id}',
+        )
+
+        # Sign up page Log in link preserves ?next=/?buy_offer=<id>
+        signup_page = self.client.get(
+            f"{reverse('accounts:student_signup')}?next=/?buy_offer={offer.id}"
+        )
+        self.assertContains(
+            signup_page,
+            f"{reverse('accounts:login')}?next=%2F%3Fbuy_offer%3D{offer.id}",
         )
 
         login_res = self.client.post(
@@ -346,7 +355,12 @@ class LandingPageHeroAndHowItWorksTests(RoleTestCase):
         self.assertEqual(response.status_code, 200)
         html = response.content.decode()
 
-        self.assertIn("Book a Lesson", html)
+        # Free trial is enabled by default -> Hero CTA says Book Free Trial and routes to Sign Up
+        self.assertIn("Book Free Trial", html)
+        self.assertIn(
+            f'{reverse("accounts:student_signup")}?next={reverse("booking:student_booking")}%3Flesson_option%3Dtrial',
+            html,
+        )
         self.assertIn('href="#rates"', html)
         self.assertIn("View Lesson Rates", html)
         self.assertIn('class="landing-prose"', html)
@@ -356,6 +370,28 @@ class LandingPageHeroAndHowItWorksTests(RoleTestCase):
         self.assertIn("Learn 1-on-1 Live", html)
         self.assertIn(f'href="{reverse("portfolio:visual_guide")}"', html)
         self.assertIn('id="howItWorksGuideLink"', html)
+
+    def test_hero_cta_falls_back_to_book_a_lesson_when_trial_disabled_or_paid(self):
+        self.teacher.offers_trial = False
+        self.teacher.save(update_fields=["offers_trial"])
+        no_trial_html = self.client.get(
+            reverse("portfolio:landing_page")
+        ).content.decode()
+        self.assertIn("Book a Lesson", no_trial_html)
+        self.assertNotIn("Book Free Trial", no_trial_html)
+        self.assertIn(
+            f'{reverse("accounts:student_signup")}?next={reverse("booking:student_booking")}',
+            no_trial_html,
+        )
+
+        self.teacher.offers_trial = True
+        self.teacher.trial_price = Decimal("10.00")
+        self.teacher.save(update_fields=["offers_trial", "trial_price"])
+        paid_trial_html = self.client.get(
+            reverse("portfolio:landing_page")
+        ).content.decode()
+        self.assertIn("Book a Lesson", paid_trial_html)
+        self.assertNotIn("Book Free Trial", paid_trial_html)
 
     def test_teacher_hero_cta_still_links_to_dashboard(self):
         response = self.teacher_client.get(reverse("portfolio:landing_page"))
@@ -630,3 +666,114 @@ class LandingPageRatesClarityAndFallbackTests(RoleTestCase):
         rates_start = html.index('id="rates"')
         rates_end = html.index("</section>", rates_start)
         self.assertNotIn("rates-payment-strip", html[rates_start:rates_end])
+
+
+class LandingPageNextAvailableTimesTests(RoleTestCase):
+    """Ensure homepage Next Available Times strip renders compact slot pills and Sign Up links."""
+
+    def setUp(self):
+        super().setUp()
+        self.teacher = self.teacher_user.teacher_profile
+        self.teacher.lesson_price = Decimal("40.00")
+        self.teacher.lesson_price_25 = Decimal("22.00")
+        self.teacher.offers_trial = True
+        self.teacher.trial_price = None
+        self.teacher.save()
+        self.teacher_user.timezone = "UTC"
+        self.teacher_user.save(update_fields=["timezone"])
+
+    def test_homepage_next_available_times_strip_links_visitor_to_signup_and_book(
+        self,
+    ):
+        from datetime import datetime, time, timedelta
+        from urllib.parse import parse_qs, urlparse
+        from zoneinfo import ZoneInfo
+
+        from django.utils import timezone
+
+        from booking.models import RegularAvailability
+
+        future_day = timezone.localdate() + timedelta(days=2)
+        RegularAvailability.objects.create(
+            teacher=self.teacher,
+            day_of_week=future_day.weekday(),
+            start_time=time(10, 0),
+            end_time=time(11, 0),
+        )
+        expected_start = datetime.combine(
+            future_day, time(10, 0), tzinfo=ZoneInfo("UTC")
+        )
+
+        res = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode("utf-8")
+
+        self.assertIn('id="next-times"', html)
+        self.assertIn("Next Available Times", html)
+        self.assertIn("See full calendar", html)
+        self.assertIn(f'href="{reverse("portfolio:availability_preview")}"', html)
+        self.assertIn("next-time-pill", html)
+
+        # Guest rates and trial CTAs route to Sign Up, not Log In
+        self.assertNotIn(f'{reverse("accounts:login")}?next=', html)
+
+        slots = res.context["next_available_slots"]
+        self.assertTrue(len(slots) >= 2)
+        for slot in slots:
+            parsed = urlparse(slot["cta_url"])
+            self.assertEqual(parsed.path, reverse("accounts:student_signup"))
+            next_target = parse_qs(parsed.query)["next"][0]
+            parsed_next = urlparse(next_target)
+            self.assertEqual(parsed_next.path, reverse("booking:student_booking"))
+            next_qs = parse_qs(parsed_next.query)
+            self.assertEqual(next_qs["lesson_option"], ["trial"])
+            self.assertEqual(
+                datetime.fromisoformat(next_qs["start_at"][0]), slot["start_at"]
+            )
+            self.assertIn("week_start", next_qs)
+            self.assertIn(slot["cta_url"].replace("&", "&amp;"), html)
+
+        first_next_qs = parse_qs(
+            urlparse(parse_qs(urlparse(slots[0]["cta_url"]).query)["next"][0]).query
+        )
+        self.assertEqual(
+            datetime.fromisoformat(first_next_qs["start_at"][0]), expected_start
+        )
+
+    def test_homepage_strip_uses_50_min_when_trial_disabled_and_direct_booking_for_student(
+        self,
+    ):
+        from datetime import time, timedelta
+        from urllib.parse import parse_qs, urlparse
+
+        from django.utils import timezone
+
+        from booking.models import RegularAvailability
+
+        future_day = timezone.localdate() + timedelta(days=2)
+        RegularAvailability.objects.create(
+            teacher=self.teacher,
+            day_of_week=future_day.weekday(),
+            start_time=time(14, 0),
+            end_time=time(15, 0),
+        )
+        self.teacher.offers_trial = False
+        self.teacher.save(update_fields=["offers_trial"])
+
+        student_res = self.student_client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(student_res.status_code, 200)
+        slots = student_res.context["next_available_slots"]
+        self.assertTrue(len(slots) >= 1)
+        parsed = urlparse(slots[0]["cta_url"])
+        self.assertEqual(parsed.path, reverse("booking:student_booking"))
+        qs = parse_qs(parsed.query)
+        self.assertEqual(qs["lesson_option"], ["regular_50"])
+        self.assertIn("start_at", qs)
+        self.assertIn("week_start", qs)
+
+    def test_homepage_strip_empty_state_when_no_upcoming_slots(self):
+        res = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode("utf-8")
+        self.assertIn("Next Available Times", html)
+        self.assertIn(f'href="{reverse("portfolio:availability_preview")}"', html)

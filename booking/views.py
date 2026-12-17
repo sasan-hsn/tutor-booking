@@ -1,10 +1,13 @@
 import json
 import logging
+import re
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
@@ -53,7 +56,9 @@ from .notifications import (
 )
 from .services import (
     SlotUnavailableError,
+    build_week_navigation_payload,
     can_open_dispute,
+    compute_containing_week_start,
     create_booking_with_hold,
     expire_stale_bookings,
     get_availability_windows,
@@ -64,7 +69,11 @@ from .services import (
     get_week_data,
 )
 from .services import open_dispute as open_dispute_service
-from .services import resolve_lesson_option, should_show_teacher_name_on_calendar
+from .services import (
+    parse_week_start_param,
+    resolve_lesson_option,
+    should_show_teacher_name_on_calendar,
+)
 from .tasks import (
     safe_send_booking_cancelled_email,
     safe_send_booking_confirmed_email,
@@ -248,33 +257,66 @@ def student_dashboard(request):
     )
 
 
+_ISO_SPACE_OFFSET_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?) (\d{2}:\d{2})$"
+)
+
+
+def _parse_aware_start_at(raw_value: str | None) -> datetime | None:
+    """Parse an ISO-8601 aware start_at query parameter safely."""
+    cleaned = (raw_value or "").strip()
+    if not cleaned:
+        return None
+    if cleaned.endswith("Z"):
+        cleaned = f"{cleaned[:-1]}+00:00"
+    space_match = _ISO_SPACE_OFFSET_RE.match(cleaned)
+    if space_match:
+        cleaned = f"{space_match.group(1)}+{space_match.group(2)}"
+    try:
+        parsed = datetime.fromisoformat(cleaned)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed
+
+
 @student_required
 def student_booking(request):
     student_tz = ZoneInfo(request.user.timezone)
     today = timezone.localtime(timezone.now(), student_tz).date()
-
-    week_start_param = request.GET.get("week_start") or request.GET.get("week")
-    if week_start_param:
-        try:
-            week_start = date.fromisoformat(week_start_param)
-        except ValueError:
-            week_start = today
-    else:
-        week_start = today
-
-    if week_start < today:
-        week_start = today
-
-    week_days = [week_start + timedelta(days=i) for i in range(7)]
     teacher = TeacherProfile.objects.select_related("user").first()
 
     lesson_options = get_eligible_lesson_options(teacher, request.user)
     requested_option = (request.GET.get("lesson_option") or "").strip()
+    trial_ineligible_fallback = False
+    if requested_option == "trial" and not any(
+        opt["key"] == "trial" for opt in lesson_options
+    ):
+        trial_ineligible_fallback = bool(teacher and teacher.offers_trial)
+        requested_option = "regular_25"
+
     if requested_option and any(
         opt["key"] == requested_option for opt in lesson_options
     ):
         for opt in lesson_options:
             opt["is_selected"] = opt["key"] == requested_option
+
+    target_start_at = _parse_aware_start_at(request.GET.get("start_at"))
+    week_start_param = (
+        request.GET.get("week_start") or request.GET.get("week") or ""
+    ).strip()
+    week_start = parse_week_start_param(week_start_param, today)
+
+    if target_start_at is not None:
+        target_local_date = timezone.localtime(target_start_at, student_tz).date()
+        outside_explicit_week = bool(week_start_param) and not (
+            week_start <= target_local_date < week_start + timedelta(days=7)
+        )
+        if not week_start_param or outside_explicit_week:
+            week_start = compute_containing_week_start(target_local_date, today)
+
+    week_days = [week_start + timedelta(days=i) for i in range(7)]
 
     booking_sources = get_student_booking_payment_sources(
         teacher, request.user, student_tz
@@ -332,6 +374,39 @@ def student_booking(request):
     )
     week_data = get_week_data(teacher, student_tz, week_days, duration_minutes)
 
+    preselected_start_at = ""
+    preselected_slot_available = False
+    preselected_slot_unavailable = False
+    preselected_slot_label = ""
+    if target_start_at is not None:
+        matched_slot = next(
+            (
+                slot
+                for day_info in week_data
+                for slot in day_info["slots"]
+                if slot["start_at"] == target_start_at
+            ),
+            None,
+        )
+        if matched_slot is not None:
+            preselected_slot_available = True
+            preselected_start_at = matched_slot["start_at"].isoformat()
+            local_slot_dt = timezone.localtime(matched_slot["start_at"], student_tz)
+            preselected_slot_label = local_slot_dt.strftime("%a, %b %d at %H:%M")
+        else:
+            preselected_slot_unavailable = True
+
+    has_preserved_slot = target_start_at is not None
+    next_params = {
+        "lesson_option": (selected_option["key"] if selected_option else "regular_50"),
+        "week_start": week_start.isoformat(),
+    }
+    if target_start_at is not None:
+        next_params["start_at"] = preselected_start_at or target_start_at.isoformat()
+    current_booking_next_url = (
+        f"{reverse('booking:student_booking')}?{urlencode(next_params)}"
+    )
+
     prev_week_start = week_start - timedelta(days=7)
     can_go_prev = prev_week_start >= today
 
@@ -377,6 +452,14 @@ def student_booking(request):
         "terms_accepted": terms_accepted,
         "terms_version": settings.TERMS_CURRENT_VERSION,
         "terms_html": render_terms_html(load_terms_markdown()),
+        "is_email_verified": bool(request.user.is_email_verified),
+        "has_preserved_slot": has_preserved_slot,
+        "preselected_start_at": preselected_start_at,
+        "preselected_slot_available": preselected_slot_available,
+        "preselected_slot_unavailable": preselected_slot_unavailable,
+        "preselected_slot_label": preselected_slot_label,
+        "trial_ineligible_fallback": trial_ineligible_fallback,
+        "current_booking_next_url": current_booking_next_url,
     }
     return render(request, "booking/student_booking.html", context)
 
@@ -386,14 +469,7 @@ def student_booking_week_ajax(request):
     student_tz = ZoneInfo(request.user.timezone)
     today = timezone.localtime(timezone.now(), student_tz).date()
 
-    week_start_param = request.GET.get("week_start")
-    try:
-        week_start = date.fromisoformat(week_start_param)
-    except (TypeError, ValueError):
-        week_start = today
-
-    if week_start < today:
-        week_start = today
+    week_start = parse_week_start_param(request.GET.get("week_start"), today)
 
     week_days = [week_start + timedelta(days=i) for i in range(7)]
     teacher = TeacherProfile.objects.select_related("user").first()
@@ -429,25 +505,19 @@ def student_booking_week_ajax(request):
 
     week_data = get_week_data(teacher, student_tz, week_days, duration_minutes)
 
-    prev_week_start = week_start - timedelta(days=7)
-    can_go_prev = prev_week_start >= today
-
     html = render_to_string(
         "partials/_day_picker_columns.html", {"week_data": week_data}, request=request
     )
 
     return JsonResponse(
-        {
-            "html": html,
-            "week_label": f"{week_start.strftime('%b %d')} – {week_days[-1].strftime('%b %d, %Y')}",
-            "prev_week_start": prev_week_start.isoformat(),
-            "next_week_start": (week_start + timedelta(days=7)).isoformat(),
-            "can_go_prev": can_go_prev,
-            "is_future_week": week_start > today,
-            "today_week_start": today.isoformat(),
-            "viewer_timezone": request.user.timezone,
-            "duration_minutes": duration_minutes,
-        }
+        build_week_navigation_payload(
+            html=html,
+            week_start=week_start,
+            week_days=week_days,
+            today=today,
+            viewer_timezone=request.user.timezone,
+            duration_minutes=duration_minutes,
+        )
     )
 
 
@@ -535,6 +605,14 @@ def book_slot(request):
             status=500,
         )
 
+    confirmation_message = "Booking request sent — awaiting tutor confirmation."
+    messages.success(
+        request,
+        confirmation_message,
+        extra_tags="booking_requested",
+        fail_silently=True,
+    )
+
     return JsonResponse(
         {
             "success": True,
@@ -542,6 +620,8 @@ def book_slot(request):
             "lesson_type": booking.get_lesson_type_display(),
             "price": str(booking.price) if booking.price is not None else "Free",
             "duration_minutes": booking.duration_minutes,
+            "message": confirmation_message,
+            "pending_requests_url": f"{reverse('booking:student_dashboard')}#pendingRequestsStrip",
         }
     )
 

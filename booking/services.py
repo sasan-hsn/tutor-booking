@@ -217,6 +217,52 @@ def get_available_start_times(teacher, date_val: date, duration_minutes: int):
     return sorted(set(available_times))
 
 
+def get_next_available_slots(
+    teacher,
+    viewer_tz: ZoneInfo,
+    duration_minutes: int,
+    *,
+    limit: int = 8,
+    lookahead_days: int = 14,
+) -> list[dict]:
+    """
+    Return up to `limit` upcoming open slots in `viewer_tz` across the next
+    `lookahead_days` using `get_available_start_times` as the single source of truth.
+    """
+    if (
+        not teacher
+        or not getattr(teacher, "user", None)
+        or not getattr(teacher.user, "is_email_verified", False)
+    ):
+        return []
+
+    teacher_tz = ZoneInfo(teacher.user.timezone)
+    teacher_today = timezone.localtime(timezone.now(), teacher_tz).date()
+    duration_delta = timedelta(minutes=duration_minutes)
+
+    collected = []
+    seen = set()
+    for offset in range(lookahead_days):
+        t_day = teacher_today + timedelta(days=offset)
+        for slot_start in get_available_start_times(teacher, t_day, duration_minutes):
+            if slot_start in seen:
+                continue
+            seen.add(slot_start)
+            local_start = timezone.localtime(slot_start, viewer_tz)
+            local_end = timezone.localtime(slot_start + duration_delta, viewer_tz)
+            collected.append(
+                {
+                    "start_at": slot_start,
+                    "local_date": local_start.date(),
+                    "local_start_time": local_start.time(),
+                    "local_end_time": local_end.time(),
+                }
+            )
+            if len(collected) >= limit:
+                return collected
+    return collected
+
+
 def is_trial_eligible(teacher, student) -> bool:
     """
     Returns True if the student is eligible to book a trial lesson with the teacher.
@@ -242,6 +288,42 @@ def is_trial_eligible(teacher, student) -> bool:
     return not has_previous_lesson
 
 
+def _build_lesson_option_item(
+    *,
+    key: str,
+    title: str,
+    duration_minutes: int,
+    price: Decimal | None,
+    price_display: str,
+    is_selected: bool,
+    lesson_type: str | None = None,
+    subtitle: str = "",
+) -> dict:
+    item = {
+        "key": key,
+        "title": title,
+        "duration_minutes": duration_minutes,
+        "duration_display": f"{duration_minutes} min",
+        "price": price,
+        "price_display": price_display,
+        "is_selected": is_selected,
+    }
+    if lesson_type is not None:
+        item["lesson_type"] = lesson_type
+        item["lesson_type_display"] = dict(Booking.LessonType.choices)[lesson_type]
+    if subtitle:
+        item["subtitle"] = subtitle
+    return item
+
+
+def _format_regular_price(price: Decimal | None) -> str:
+    return f"${price:.2f}" if price is not None else "$0.00"
+
+
+def _format_trial_price(price: Decimal | None) -> str:
+    return f"${price:.2f}" if price else "Free"
+
+
 def get_eligible_lesson_options(teacher, student):
     """
     Returns the list of selectable lesson options for a student based on eligibility.
@@ -254,71 +336,153 @@ def get_eligible_lesson_options(teacher, student):
     options = []
 
     if trial_eligible:
-        trial_price_display = (
-            f"${teacher.trial_price}" if teacher.trial_price else "Free"
-        )
         options.append(
-            {
-                "key": "trial",
-                "title": "Trial Lesson",
-                "duration_minutes": 25,
-                "duration_display": "25 min",
-                "price": teacher.trial_price,
-                "price_display": trial_price_display,
-                "lesson_type": Booking.LessonType.TRIAL,
-                "lesson_type_display": dict(Booking.LessonType.choices)[
-                    Booking.LessonType.TRIAL
-                ],
-                "is_selected": True,
-                "subtitle": "Introductory session",
-            }
+            _build_lesson_option_item(
+                key="trial",
+                title="Trial Lesson",
+                duration_minutes=25,
+                price=teacher.trial_price,
+                price_display=_format_trial_price(teacher.trial_price),
+                is_selected=True,
+                lesson_type=Booking.LessonType.TRIAL,
+                subtitle="Introductory session",
+            )
         )
 
-    price_25_display = (
-        f"${teacher.lesson_price_25}"
-        if (teacher and teacher.lesson_price_25 is not None)
-        else "$0.00"
-    )
     options.append(
-        {
-            "key": "regular_25",
-            "title": "Regular Lesson (25m)",
-            "duration_minutes": 25,
-            "duration_display": "25 min",
-            "price": teacher.lesson_price_25 if teacher else None,
-            "price_display": price_25_display,
-            "lesson_type": Booking.LessonType.REGULAR,
-            "lesson_type_display": dict(Booking.LessonType.choices)[
-                Booking.LessonType.REGULAR
-            ],
-            "is_selected": False,
-            "subtitle": "Quick focused session",
-        }
+        _build_lesson_option_item(
+            key="regular_25",
+            title="Regular Lesson (25m)",
+            duration_minutes=25,
+            price=teacher.lesson_price_25 if teacher else None,
+            price_display=_format_regular_price(
+                teacher.lesson_price_25 if teacher else None
+            ),
+            is_selected=False,
+            lesson_type=Booking.LessonType.REGULAR,
+            subtitle="Quick focused session",
+        )
     )
 
-    price_50_display = (
-        f"${teacher.lesson_price}"
-        if (teacher and teacher.lesson_price is not None)
-        else "$0.00"
-    )
     options.append(
-        {
-            "key": "regular_50",
-            "title": "Regular Lesson (50m)",
-            "duration_minutes": 50,
-            "duration_display": "50 min",
-            "price": teacher.lesson_price if teacher else None,
-            "price_display": price_50_display,
-            "lesson_type": Booking.LessonType.REGULAR,
-            "lesson_type_display": dict(Booking.LessonType.choices)[
-                Booking.LessonType.REGULAR
-            ],
-            "is_selected": not trial_eligible,
-            "subtitle": "Standard comprehensive session",
-        }
+        _build_lesson_option_item(
+            key="regular_50",
+            title="Regular Lesson (50m)",
+            duration_minutes=50,
+            price=teacher.lesson_price if teacher else None,
+            price_display=_format_regular_price(
+                teacher.lesson_price if teacher else None
+            ),
+            is_selected=not trial_eligible,
+            lesson_type=Booking.LessonType.REGULAR,
+            subtitle="Standard comprehensive session",
+        )
     )
 
     return options
+
+
+def get_public_preview_lesson_options(teacher):
+    """
+    Return public Availability Preview lesson options ('trial' if offered, 'regular_25',
+    'regular_50') without requiring an authenticated student account.
+    """
+    options = []
+    offers_trial = bool(teacher and teacher.offers_trial)
+
+    if offers_trial:
+        trial_is_free = teacher.trial_price is None or teacher.trial_price == Decimal(
+            "0.00"
+        )
+        options.append(
+            _build_lesson_option_item(
+                key="trial",
+                title=(
+                    "Free Trial (25 min)" if trial_is_free else "Trial Lesson (25 min)"
+                ),
+                duration_minutes=25,
+                price=teacher.trial_price,
+                price_display=_format_trial_price(teacher.trial_price),
+                is_selected=True,
+            )
+        )
+
+    options.append(
+        _build_lesson_option_item(
+            key="regular_25",
+            title="25 min",
+            duration_minutes=25,
+            price=teacher.lesson_price_25 if teacher else None,
+            price_display=_format_regular_price(
+                teacher.lesson_price_25 if teacher else None
+            ),
+            is_selected=False,
+        )
+    )
+
+    options.append(
+        _build_lesson_option_item(
+            key="regular_50",
+            title="50 min",
+            duration_minutes=50,
+            price=teacher.lesson_price if teacher else None,
+            price_display=_format_regular_price(
+                teacher.lesson_price if teacher else None
+            ),
+            is_selected=not offers_trial,
+        )
+    )
+
+    return options
+
+
+def parse_week_start_param(raw_value: str | None, today: date) -> date:
+    """Parse an ISO week_start query param, clamping safely to >= today."""
+    cleaned = (raw_value or "").strip()
+    if cleaned:
+        try:
+            parsed = date.fromisoformat(cleaned)
+            return max(parsed, today)
+        except ValueError:
+            pass
+    return today
+
+
+def compute_containing_week_start(target_date: date, today: date) -> date:
+    """Return the `today + 7*k` week_start date containing `target_date` (>= today)."""
+    if target_date <= today:
+        return today
+    week_offset = (target_date - today).days // 7
+    return today + timedelta(days=7 * week_offset)
+
+
+def build_week_navigation_payload(
+    *,
+    html: str,
+    week_start: date,
+    week_days: list[date],
+    today: date,
+    viewer_timezone: str,
+    duration_minutes: int,
+    extra: dict | None = None,
+) -> dict:
+    """Build the shared JSON payload for week-navigation AJAX endpoints."""
+    prev_week_start = week_start - timedelta(days=7)
+    payload = {
+        "html": html,
+        "week_start": week_start.isoformat(),
+        "week_label": f"{week_start.strftime('%b %d')} – {week_days[-1].strftime('%b %d, %Y')}",
+        "prev_week_start": prev_week_start.isoformat(),
+        "next_week_start": (week_start + timedelta(days=7)).isoformat(),
+        "can_go_prev": prev_week_start >= today,
+        "is_future_week": week_start > today,
+        "today_week_start": today.isoformat(),
+        "viewer_timezone": viewer_timezone,
+        "duration_minutes": duration_minutes,
+    }
+    if extra:
+        payload.update(extra)
+    return payload
 
 
 def build_duration_package_badge(duration_packages: list[dict]) -> str:

@@ -8,7 +8,7 @@ from django.http import HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls.exceptions import NoReverseMatch
 from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from .decorators import student_required
 from .forms import (
@@ -716,6 +716,18 @@ def resend_verification_email(request):
             return redirect("booking:teacher_dashboard")
         return redirect("booking:student_dashboard")
     return redirect("accounts:login")
+
+
+@require_GET
+def verification_status(request):
+    """Return uncached JSON verification state for cross-tab/cross-device polling."""
+    if not request.user.is_authenticated:
+        response = JsonResponse({"error": "authentication_required"}, status=401)
+        response["Cache-Control"] = "no-store"
+        return response
+    response = JsonResponse({"is_email_verified": bool(request.user.is_email_verified)})
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 @student_required

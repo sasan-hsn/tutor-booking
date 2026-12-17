@@ -24,11 +24,27 @@
 
             <div class="day-column-slots">
                 {% for slot in day_info.slots %}
+                {% if preview_mode %}
+                    {% if is_teacher_preview %}
+                    <button type="button" class="slot-pill slot-open" disabled aria-disabled="true" title="Teacher Preview">
+                        {{ slot.local_start_time|time:"H:i" }}
+                    </button>
+                    {% else %}
+                    <a href="{{ slot.signup_url }}" class="slot-pill slot-open text-decoration-none preview-slot-link"
+                        data-weekday="{{ day_info.day|date:'D, M d' }}"
+                        data-start-at="{{ slot.start_at.isoformat }}"
+                        data-start="{{ slot.local_start_time|time:'H:i' }}"
+                        data-end="{{ slot.local_end_time|time:'H:i' }}">
+                        {{ slot.local_start_time|time:"H:i" }}
+                    </a>
+                    {% endif %}
+                {% else %}
                 <button type="button" class="slot-pill slot-open" data-weekday="{{ day_info.day|date:'D, M d' }}"
                     data-start-at="{{ slot.start_at.isoformat }}" data-start="{{ slot.local_start_time|time:'H:i' }}"
                     data-end="{{ slot.local_end_time|time:'H:i' }}">
                     {{ slot.local_start_time|time:"H:i" }}
                 </button>
+                {% endif %}
                 {% empty %}
                 <span class="day-column-no-slots">&mdash;</span>
                 {% endfor %}

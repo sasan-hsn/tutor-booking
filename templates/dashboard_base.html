@@ -221,6 +221,7 @@
             </div>
         </header>
 
+        {% block verification_banner %}
         {% if user.is_authenticated and not user.is_email_verified and user.role == 'student' %}
         <div class="verification-banner px-3 py-2 bg-warning-subtle text-warning-emphasis border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2" id="studentVerificationBanner" data-resend-url="{% url 'accounts:resend_verification_email' %}">
             <div class="d-flex align-items-center gap-2">
@@ -235,6 +236,7 @@
             </div>
         </div>
         {% endif %}
+        {% endblock %}
 
         <!-- Page content -->
         <main class="dashboard-content{% block dashboard_content_class %}{% endblock %}">

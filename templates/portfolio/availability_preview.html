@@ -1,0 +1,140 @@
+{% extends "landing_base.html" %}
+{% load static %}
+
+{% block title %}{{ seo_title|default:default_seo_title }}{% endblock %}
+{% block meta_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
+{% block og_title %}{{ seo_title|default:default_seo_title }}{% endblock %}
+{% block og_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
+
+{% block page_content %}
+<section class="py-4 py-md-5 availability-preview-section">
+    <div class="container max-w-5xl px-4">
+        <div class="d-flex flex-column flex-md-row align-items-md-end justify-content-between gap-3 mb-4">
+            <div>
+                <span class="badge bg-primary-subtle text-primary-brand fw-semibold mb-2">Availability Preview</span>
+                <h1 class="h2 fw-bold mb-1">Check Open Lesson Times</h1>
+                <p class="text-muted mb-0">
+                    Pick a time that fits your schedule—you’ll create your account on the next step to confirm.
+                </p>
+            </div>
+
+            <div class="preview-tz-field tz-timezone-field" data-preview-tz-field>
+                <div class="tz-pill-row" data-timezone-pill>
+                    <span class="tz-pill-badge">
+                        <span class="tz-pill-dot" aria-hidden="true"></span>
+                        <span class="tz-pill-text">
+                            <span class="tz-pill-prefix" data-timezone-prefix>{% if tz_explicit %}Selected:{% else %}Timezone:{% endif %}</span>
+                            <strong class="tz-pill-label" data-timezone-pill-label>{{ viewer_timezone }}</strong>
+                        </span>
+                    </span>
+                    <button
+                        type="button"
+                        class="tz-pill-change-btn"
+                        data-timezone-change
+                        aria-expanded="false"
+                        aria-controls="preview-tz-picker-panel"
+                    >Change</button>
+                </div>
+                <div id="preview-tz-picker-panel" class="tz-picker-panel preview-tz-picker-panel" data-timezone-panel hidden>
+                    <input
+                        type="search"
+                        class="form-control form-control-sm tz-picker-search"
+                        data-timezone-search
+                        placeholder="Search city or region (e.g. Taipei, Tokyo)..."
+                        aria-label="Search timezones"
+                        autocomplete="off"
+                    >
+                    <div
+                        class="tz-picker-list"
+                        role="listbox"
+                        aria-label="Timezones"
+                        data-timezone-list
+                    ></div>
+                </div>
+            </div>
+        </div>
+
+        {% if is_teacher_preview %}
+        <div class="alert alert-info py-2 px-3 small mb-4 d-flex align-items-center justify-content-between flex-wrap gap-2">
+            <span><i class="bi bi-eye me-1" aria-hidden="true"></i><strong>Teacher Preview:</strong> Visitors see clickable slots that carry their chosen time into Sign Up.</span>
+            <a href="{% url 'booking:teacher_dashboard' %}" class="fw-semibold text-decoration-none">Go to Dashboard &rarr;</a>
+        </div>
+        {% endif %}
+
+        {% if teacher %}
+        <div class="mb-4">
+            <ul class="nav sage-pill-tabs preview-option-tabs" id="previewOptionTabs" role="tablist" aria-label="Lesson option">
+                {% for option in lesson_options %}
+                <li class="nav-item" role="presentation">
+                    <button
+                        type="button"
+                        class="nav-link preview-option-tab {% if option.is_selected %}active{% endif %}"
+                        role="tab"
+                        aria-selected="{% if option.is_selected %}true{% else %}false{% endif %}"
+                        data-lesson-option="{{ option.key }}"
+                        data-duration="{{ option.duration_minutes }}"
+                    >
+                        <span>{{ option.title }}</span>
+                        <span class="preview-option-price ms-1">{{ option.price_display }}</span>
+                    </button>
+                </li>
+                {% endfor %}
+            </ul>
+        </div>
+
+        <div class="booking-week-nav">
+            <div class="booking-week-nav-side booking-week-nav-left">
+                <button type="button" class="week-reset-pill {% if not is_future_week %}d-none{% endif %}" id="weekResetBtn"
+                    data-week-start="{{ today|date:'Y-m-d' }}">
+                    <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                    <span>This week</span>
+                </button>
+            </div>
+
+            <div class="booking-week-nav-center">
+                <button type="button" class="week-nav-arrow" id="weekPrevBtn" data-week-start="{{ prev_week_start|date:'Y-m-d' }}"
+                    {% if not can_go_prev %}disabled{% endif %} aria-label="Previous week">
+                    <i class="bi bi-chevron-left"></i>
+                </button>
+
+                <span class="week-range-label" id="weekRangeLabel">
+                    {{ week_start|date:"M d" }} – {{ week_data.6.day|date:"M d, Y" }}
+                </span>
+
+                <button type="button" class="week-nav-arrow" id="weekNextBtn" data-week-start="{{ next_week_start|date:'Y-m-d' }}"
+                    aria-label="Next week">
+                    <i class="bi bi-chevron-right"></i>
+                </button>
+            </div>
+
+            <div class="booking-week-nav-side booking-week-nav-right" aria-hidden="true"></div>
+        </div>
+
+        <div class="day-picker" id="dayPicker"
+            data-preview-mode="true"
+            data-week-ajax-url="{% url 'portfolio:availability_preview_week_ajax' %}"
+            data-current-week-start="{{ week_start|date:'Y-m-d' }}"
+            data-current-duration="{{ duration_minutes }}"
+            data-selected-lesson-option="{{ selected_option.key }}"
+            data-current-tz="{{ viewer_timezone }}"
+            data-tz-explicit="{% if tz_explicit %}true{% else %}false{% endif %}">
+            {% include "partials/_day_picker_columns.html" with preview_mode=True is_teacher_preview=is_teacher_preview %}
+        </div>
+
+        <div class="text-center mt-4 pt-2">
+            <p class="small text-muted mb-1">
+                Already have an account?
+                <a href="{% url 'accounts:login' %}?next={% url 'booking:student_booking' %}" class="text-primary-brand fw-semibold text-decoration-none">Log in to book</a>
+            </p>
+        </div>
+        {% else %}
+        <div class="glass-card p-4 text-center">
+            <h2 class="h4 mb-2">Schedule Coming Soon</h2>
+            <p class="text-muted mb-0">Open lesson times will appear here once the teacher profile is published.</p>
+        </div>
+        {% endif %}
+    </div>
+    {{ timezone_aliases|json_script:"timezone-aliases-data" }}
+    {{ timezone_choices|json_script:"timezone-choices-data" }}
+</section>
+{% endblock %}

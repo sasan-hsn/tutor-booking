@@ -14,6 +14,7 @@ class StaticViewSitemap(Sitemap):
     def items(self):
         return [
             "portfolio:landing_page",
+            "portfolio:availability_preview",
             "portfolio:visual_guide",
             "portfolio:terms_of_service",
             "portfolio:privacy_policy",
@@ -25,7 +26,7 @@ class StaticViewSitemap(Sitemap):
     def priority(self, item):
         if item == "portfolio:landing_page":
             return 1.0
-        if item == "portfolio:visual_guide":
+        if item in ("portfolio:availability_preview", "portfolio:visual_guide"):
             return 0.8
         return 0.5
 
