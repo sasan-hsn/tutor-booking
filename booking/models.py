@@ -222,6 +222,14 @@ class Booking(models.Model):
         blank=True,
         related_name="bookings",
     )
+    trial_claim = models.ForeignKey(
+        "booking.TrialClaim",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="bookings",
+    )
+    trial_claim_settled = models.BooleanField(default=False)
     start_at = models.DateTimeField()
     end_at = models.DateTimeField()
     duration_minutes = models.PositiveSmallIntegerField(
@@ -527,3 +535,37 @@ class TeacherDailyDigestRecord(models.Model):
 
     def __str__(self):
         return f"Daily Digest for {self.teacher} on {self.target_date} ({self.get_status_display()})"
+
+
+class TrialClaim(models.Model):
+    class Status(models.TextChoices):
+        ACTIVE_HOLD = "ACTIVE_HOLD", "Active Hold"
+        CONSUMED = "CONSUMED", "Consumed"
+        RELEASED = "RELEASED", "Released"
+
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.PROTECT,
+        related_name="trial_claims",
+    )
+    canonical_email_hash = models.CharField(max_length=64, db_index=True)
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.ACTIVE_HOLD,
+    )
+    timely_cancel_count = models.PositiveSmallIntegerField(default=0)
+    first_claimed_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "canonical_email_hash"],
+                name="unique_tenant_trial_claim_hash",
+            ),
+        ]
+
+    def __str__(self):
+        return f"TrialClaim #{self.id} | {self.tenant} | {self.status}"

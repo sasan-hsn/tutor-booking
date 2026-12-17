@@ -18,6 +18,20 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 SECRET_KEY = os.getenv("SECRET_KEY", "django-insecure-dummy-key-for-ci-and-testing")
 
+# Stable HMAC key for canonical-email TrialClaim deduplication (falls back to SECRET_KEY when unset)
+TRIAL_CLAIM_HMAC_KEY = os.getenv("TRIAL_CLAIM_HMAC_KEY", "").strip()
+
+# Trusted proxy settings for anti-spoofing client IP extraction in rate limiting.
+# Defaults leave get_client_ip() backward-compatible; in production behind host Nginx/Cloudflare,
+# configure RATE_LIMIT_TRUSTED_PROXY_COUNT (e.g. 1 or 2) or RATE_LIMIT_TRUST_CF_CONNECTING_IP=True.
+_raw_trusted_proxy_count = os.getenv("RATE_LIMIT_TRUSTED_PROXY_COUNT", "").strip()
+RATE_LIMIT_TRUSTED_PROXY_COUNT = (
+    int(_raw_trusted_proxy_count) if _raw_trusted_proxy_count else None
+)
+RATE_LIMIT_TRUST_CF_CONNECTING_IP = os.getenv(
+    "RATE_LIMIT_TRUST_CF_CONNECTING_IP", "False"
+).strip().lower() in ("true", "1")
+
 DEBUG = os.getenv("DEBUG", "False") == "True"
 
 ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "127.0.0.1,localhost").split(",")

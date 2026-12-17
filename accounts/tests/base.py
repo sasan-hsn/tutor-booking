@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import TestCase
 
 User = get_user_model()
@@ -27,6 +28,7 @@ class RoleTestCase(TestCase):
         )
 
     def setUp(self):
+        cache.clear()
         self.teacher_client = self.client_class()
         self.teacher_client.force_login(self.teacher_user)
 
@@ -34,3 +36,7 @@ class RoleTestCase(TestCase):
         self.student_client.force_login(self.student_user)
 
         self.anon_client = self.client_class()
+
+    def tearDown(self):
+        cache.clear()
+        super().tearDown()

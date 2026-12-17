@@ -16,6 +16,7 @@ from .utils import (
     generate_unique_student_username,
     get_canonical_timezone_choices,
     get_timezone_choices,
+    is_disposable_email_domain,
     normalize_timezone_name,
     resolve_login_username,
 )
@@ -132,6 +133,14 @@ class StudentSignUpForm(EmailNormalizationAndUniquenessMixin, forms.ModelForm):
 
     def clean_last_name(self):
         return (self.cleaned_data.get("last_name") or "").strip()
+
+    def clean_email(self):
+        email = super().clean_email()
+        if email and is_disposable_email_domain(email):
+            raise forms.ValidationError(
+                "Disposable or temporary email addresses are not allowed. Please use a permanent email address."
+            )
+        return email
 
     def _post_clean(self):
         super()._post_clean()

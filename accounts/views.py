@@ -23,9 +23,11 @@ from .models import TermsAcceptance, User
 from .rate_limiting import (
     check_login_rate_limit,
     check_resend_rate_limit,
+    check_signup_rate_limit,
     get_client_ip,
     record_login_failure,
     record_resend_attempt,
+    record_signup_attempt,
     reset_login_rate_limit,
 )
 from .services import (
@@ -54,6 +56,35 @@ def student_signup(request):
     safe_next = get_safe_redirect_url(request, next_url)
 
     if request.method == "POST":
+        client_ip = get_client_ip(request)
+        is_allowed, retry_after = check_signup_rate_limit(client_ip)
+        if not is_allowed:
+            form = StudentSignUpForm(
+                initial={"timezone": request.POST.get("timezone", "")}
+            )
+            form.cleaned_data = {}
+            minutes = max(1, round(retry_after / 60))
+            form.add_error(
+                None,
+                (
+                    f"Too many sign-up attempts from this IP address. Please try again "
+                    f"in {minutes} minute{'s' if minutes != 1 else ''}."
+                ),
+            )
+            response = render(
+                request,
+                "accounts/student_signup.html",
+                {
+                    "form": form,
+                    "next": safe_next or "",
+                    "timezone_aliases": TIMEZONE_ALIASES,
+                },
+                status=429,
+            )
+            response["Retry-After"] = str(retry_after)
+            return response
+
+        record_signup_attempt(client_ip)
         form = StudentSignUpForm(request.POST)
         if form.is_valid():
             user = form.save()

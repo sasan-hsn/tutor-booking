@@ -5,11 +5,14 @@ from django.core.exceptions import ValidationError
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 
+from tutor_booking.admin import ReadOnlyModelAdmin
+
 from .models import (
     Booking,
     RegularAvailability,
     Review,
     TeacherDailyDigestRecord,
+    TrialClaim,
     WeeklyOverride,
 )
 
@@ -90,3 +93,25 @@ class TeacherDailyDigestRecordAdmin(admin.ModelAdmin):
     list_filter = ("status", "target_date")
     search_fields = ("teacher__user__username", "teacher__user__email")
     readonly_fields = ("sent_at",)
+
+
+@admin.register(TrialClaim)
+class TrialClaimAdmin(ReadOnlyModelAdmin):
+    list_display = (
+        "id",
+        "tenant",
+        "status",
+        "timely_cancel_count",
+        "first_claimed_at",
+        "updated_at",
+    )
+    list_filter = ("status", "tenant")
+    search_fields = ("canonical_email_hash",)
+    readonly_fields = (
+        "tenant",
+        "canonical_email_hash",
+        "status",
+        "timely_cancel_count",
+        "first_claimed_at",
+        "updated_at",
+    )

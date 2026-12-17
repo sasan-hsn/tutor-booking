@@ -1,18 +1,79 @@
 import logging
 import math
+import threading
 import time
+import uuid
 
+from django.conf import settings
 from django.core.cache import cache
+from django.core.cache.backends.redis import RedisCacheClient
 
 logger = logging.getLogger(__name__)
 
+_LOCAL_CACHE_LOCK = threading.Lock()
+
+_SLIDING_WINDOW_APPEND_LUA = """
+local key = KEYS[1]
+local cutoff = tonumber(ARGV[1])
+local score = tonumber(ARGV[2])
+local member = ARGV[3]
+local ttl = tonumber(ARGV[4])
+redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
+redis.call('ZADD', key, score, member)
+if ttl > 0 then
+    redis.call('EXPIRE', key, ttl)
+end
+return 1
+"""
+
+
+def _get_redis_client_and_key(key: str, *, write: bool = False):
+    """Return `(redis_client, namespaced_key)` when the active cache backend is Redis."""
+    cache_backend = getattr(cache, "_cache", None)
+    if isinstance(cache_backend, RedisCacheClient):
+        make_key = getattr(cache, "make_and_validate_key", None) or cache.make_key
+        redis_key = make_key(key)
+        return cache_backend.get_client(redis_key, write=write), redis_key
+    return None, None
+
 
 def get_client_ip(request) -> str:
-    """Extract client IP address, respecting reverse proxy headers."""
-    x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
+    """
+    Extract client IP address from reverse proxy headers with anti-spoofing guards.
+
+    SECURITY: Leftmost `X-Forwarded-For` values can be forged by clients if a CDN or
+    Nginx proxy appends (rather than overwrites) the header. In production:
+    - Overwrite `X-Forwarded-For` / `CF-Connecting-IP` at host Nginx, OR
+    - Enable `RATE_LIMIT_TRUST_CF_CONNECTING_IP = True` when origin only accepts
+      Cloudflare / Nginx overwrites `CF-Connecting-IP`, OR
+    - Set `RATE_LIMIT_TRUSTED_PROXY_COUNT` (e.g., `1` behind host Nginx using
+      `$proxy_add_x_forwarded_for`, or `2` behind Cloudflare + host Nginx) so the IP
+      is selected right-to-left rather than trusting index `[0]`.
+
+    When neither setting is configured (`None` / `False`), falls back to leftmost
+    `X-Forwarded-For` for backward compatibility in local development and tests.
+    """
+    if getattr(settings, "RATE_LIMIT_TRUST_CF_CONNECTING_IP", False):
+        cf_ip = (request.META.get("HTTP_CF_CONNECTING_IP") or "").strip()
+        if cf_ip:
+            return cf_ip
+
+    x_forwarded_for = (request.META.get("HTTP_X_FORWARDED_FOR") or "").strip()
+    remote_addr = (request.META.get("REMOTE_ADDR") or "").strip()
+    trusted_proxy_count = getattr(settings, "RATE_LIMIT_TRUSTED_PROXY_COUNT", None)
+
+    if trusted_proxy_count is not None:
+        proxy_count = int(trusted_proxy_count)
+        if proxy_count <= 0 or not x_forwarded_for:
+            return remote_addr
+        hops = [part.strip() for part in x_forwarded_for.split(",") if part.strip()]
+        if not hops:
+            return remote_addr
+        return hops[-min(len(hops), proxy_count)]
+
     if x_forwarded_for:
         return x_forwarded_for.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR", "")
+    return remote_addr
 
 
 def _get_identifiers(
@@ -130,6 +191,18 @@ def _get_login_ip_cache_key(ip: str | None) -> str | None:
 
 def _get_valid_timestamps(key: str, window_seconds: int, now: float) -> list[float]:
     try:
+        redis_client, redis_key = _get_redis_client_and_key(key, write=False)
+        if redis_client is not None and redis_key is not None:
+            cutoff = now - window_seconds
+            entries = redis_client.zrangebyscore(
+                redis_key,
+                f"({repr(cutoff)}",
+                "+inf",
+                withscores=True,
+            )
+            timestamps = [float(score) for _, score in entries]
+            return sorted(t for t in timestamps if now - t < window_seconds)
+
         timestamps = cache.get(key) or []
         return [t for t in timestamps if now - t < window_seconds]
     except Exception as exc:
@@ -153,9 +226,30 @@ def _check_window_limit(
 
 
 def _append_timestamp(key: str, window_seconds: int, now: float) -> None:
-    valid_timestamps = _get_valid_timestamps(key, window_seconds, now)
-    valid_timestamps.append(now)
-    cache.set(key, valid_timestamps, timeout=window_seconds)
+    try:
+        redis_client, redis_key = _get_redis_client_and_key(key, write=True)
+        if redis_client is not None and redis_key is not None:
+            cutoff = now - window_seconds
+            ttl = max(1, math.ceil(window_seconds))
+            member = f"{now:.6f}:{uuid.uuid4().hex}"
+            redis_client.eval(
+                _SLIDING_WINDOW_APPEND_LUA,
+                1,
+                redis_key,
+                repr(cutoff),
+                repr(now),
+                member,
+                str(ttl),
+            )
+            return
+
+        with _LOCAL_CACHE_LOCK:
+            timestamps = cache.get(key) or []
+            valid_timestamps = [t for t in timestamps if now - t < window_seconds]
+            valid_timestamps.append(now)
+            cache.set(key, valid_timestamps, timeout=window_seconds)
+    except Exception as exc:
+        logger.warning("Cache write failed for key %s: %s", key, exc)
 
 
 def check_login_ip_rate_limit(
@@ -309,3 +403,148 @@ def reset_login_ip_rate_limit(ip: str | None) -> None:
         logger.warning(
             "Cache failure while resetting IP login rate limit for ip %s: %s", ip, exc
         )
+
+
+SIGNUP_IP_LIMIT = 5
+SIGNUP_IP_WINDOW_SECONDS = 3600
+
+TRIAL_BOOKING_IP_LIMIT = 5
+TRIAL_BOOKING_IP_WINDOW_SECONDS = 3600
+
+
+def _check_ip_window_rate_limit(
+    prefix: str,
+    ip: str | None,
+    *,
+    limit: int,
+    window_seconds: int,
+) -> tuple[bool, int]:
+    try:
+        clean_ip = ip.strip() if ip else ""
+        if not clean_ip:
+            return True, 0
+        now = time.time()
+        key = f"rl:{prefix}:ip:{clean_ip}"
+        allowed, retry_after = _check_window_limit(key, limit, window_seconds, now)
+        if not allowed:
+            logger.warning(
+                "%s rate limit exceeded: ip=%s, retry_after=%s",
+                prefix,
+                clean_ip,
+                retry_after,
+            )
+        return allowed, retry_after
+    except Exception as exc:
+        logger.warning("Cache failure while checking %s rate limit: %s", prefix, exc)
+        return True, 0
+
+
+def _record_ip_window_attempt(
+    prefix: str,
+    ip: str | None,
+    *,
+    window_seconds: int,
+) -> None:
+    try:
+        clean_ip = ip.strip() if ip else ""
+        if not clean_ip:
+            return
+        now = time.time()
+        key = f"rl:{prefix}:ip:{clean_ip}"
+        _append_timestamp(key, window_seconds, now)
+    except Exception as exc:
+        logger.warning("Cache failure while recording %s attempt: %s", prefix, exc)
+
+
+def check_signup_rate_limit(
+    ip: str | None,
+    *,
+    limit: int | None = None,
+    window_seconds: int | None = None,
+) -> tuple[bool, int]:
+    """Check whether a student signup request is permitted for the given client IP."""
+    resolved_limit = (
+        limit
+        if limit is not None
+        else int(getattr(settings, "SIGNUP_IP_LIMIT", SIGNUP_IP_LIMIT))
+    )
+    resolved_window = (
+        window_seconds
+        if window_seconds is not None
+        else int(
+            getattr(settings, "SIGNUP_IP_WINDOW_SECONDS", SIGNUP_IP_WINDOW_SECONDS)
+        )
+    )
+    return _check_ip_window_rate_limit(
+        "signup",
+        ip,
+        limit=resolved_limit,
+        window_seconds=resolved_window,
+    )
+
+
+def record_signup_attempt(
+    ip: str | None,
+    *,
+    window_seconds: int | None = None,
+) -> None:
+    """Record a student signup POST attempt for per-IP sliding-window throttling."""
+    resolved_window = (
+        window_seconds
+        if window_seconds is not None
+        else int(
+            getattr(settings, "SIGNUP_IP_WINDOW_SECONDS", SIGNUP_IP_WINDOW_SECONDS)
+        )
+    )
+    _record_ip_window_attempt("signup", ip, window_seconds=resolved_window)
+
+
+def check_trial_booking_rate_limit(
+    ip: str | None,
+    *,
+    limit: int | None = None,
+    window_seconds: int | None = None,
+) -> tuple[bool, int]:
+    """Check whether a trial booking request is permitted for the given client IP."""
+    resolved_limit = (
+        limit
+        if limit is not None
+        else int(getattr(settings, "TRIAL_BOOKING_IP_LIMIT", TRIAL_BOOKING_IP_LIMIT))
+    )
+    resolved_window = (
+        window_seconds
+        if window_seconds is not None
+        else int(
+            getattr(
+                settings,
+                "TRIAL_BOOKING_IP_WINDOW_SECONDS",
+                TRIAL_BOOKING_IP_WINDOW_SECONDS,
+            )
+        )
+    )
+    return _check_ip_window_rate_limit(
+        "trial_book",
+        ip,
+        limit=resolved_limit,
+        window_seconds=resolved_window,
+    )
+
+
+def record_trial_booking_attempt(
+    ip: str | None,
+    *,
+    window_seconds: int | None = None,
+) -> None:
+    """Record a trial booking POST attempt for per-IP sliding-window throttling."""
+    resolved_window = (
+        window_seconds
+        if window_seconds is not None
+        else int(
+            getattr(
+                settings,
+                "TRIAL_BOOKING_IP_WINDOW_SECONDS",
+                TRIAL_BOOKING_IP_WINDOW_SECONDS,
+            )
+        )
+    )
+    _record_ip_window_attempt("trial_book", ip, window_seconds=resolved_window)

@@ -16,10 +16,10 @@ from django.utils import timezone
 from accounts.models import Tenant
 from notifications.models import Notification
 from portfolio.models import TeacherProfile
-from wallet.services import settle_booking
 
 from . import emails, notifications
 from .models import Booking, TeacherDailyDigestRecord
+from .services import finalize_booking_settlement
 
 logger = logging.getLogger(__name__)
 
@@ -772,12 +772,12 @@ def _settle_booking_batch(
                 if tenant is None:
                     continue
 
-                settle_booking(
-                    tenant=tenant,
+                finalize_booking_settlement(
                     booking=booking,
                     action=action,
-                    actor=None,
                     reason=reason,
+                    actor=None,
+                    tenant=tenant,
                 )
                 apply_post_settlement(booking)
                 settled_count += 1
