@@ -7,6 +7,8 @@ from django.urls import reverse
 from accounts.models import Tenant
 from accounts.tests.base import RoleTestCase
 from chat.models import GuestInquiry
+from chat.services import create_guest_inquiry
+from notifications.models import Notification
 
 User = get_user_model()
 
@@ -63,22 +65,25 @@ class TeacherGuestInquiriesInboxTests(RoleTestCase):
     def test_teacher_can_view_filter_resolve_and_reopen_guest_inquiries(self):
         inquiries_url = reverse("chat:guest_inquiries")
 
-        # Default view shows open inquiries with clean editorial list & neutral Copy label
+        # Default view shows open inquiries with clean editorial list & pill buttons
         res_open = self.teacher_client.get(inquiries_url)
         self.assertEqual(res_open.status_code, 200)
         self.assertContains(res_open, "guest-inquiries-list")
+        self.assertContains(res_open, "guest-inquiry-action-pill is-resolve")
         self.assertContains(res_open, "Mei-Ling Wu")
         self.assertContains(res_open, "Alternative payment")
         self.assertContains(res_open, "Copy: LINE: meiling_tw")
+        self.assertNotContains(res_open, "btn-outline-secondary")
         self.assertNotContains(res_open, "guest-inquiry-resolved-tag")
         self.assertNotContains(res_open, "General question")
         self.assertNotContains(res_open, "Kenji Sato")
 
-        # ?status=resolved shows resolved inquiries with Reply via Email link
+        # ?status=resolved shows resolved inquiries with Reply via Email link and Reopen pill
         res_resolved = self.teacher_client.get(f"{inquiries_url}?status=resolved")
         self.assertEqual(res_resolved.status_code, 200)
         self.assertContains(res_resolved, "Kenji Sato")
         self.assertContains(res_resolved, "Reply via Email")
+        self.assertContains(res_resolved, "guest-inquiry-action-pill is-reopen")
         self.assertContains(res_resolved, 'href="mailto:kenji@example.com"')
         self.assertContains(res_resolved, "guest-inquiry-resolved-tag")
         self.assertNotContains(res_resolved, "Mei-Ling Wu")
@@ -148,3 +153,30 @@ class TeacherGuestInquiriesInboxTests(RoleTestCase):
         self.assertEqual(other_toggle.status_code, 404)
         self.open_inquiry.refresh_from_db()
         self.assertFalse(self.open_inquiry.is_resolved)
+
+    def test_resolving_created_guest_inquiry_marks_bell_notification_read(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            created = create_guest_inquiry(
+                tenant=self.tenant,
+                name="Sora Takahashi",
+                contact="LINE: sora_jp",
+                topic=GuestInquiry.Topic.GENERAL,
+                message="Hello, are weekday mornings open?",
+            )
+
+        notif = Notification.objects.get(
+            recipient=self.teacher_user,
+            event_type=Notification.EventType.GUEST_INQUIRY_RECEIVED,
+            metadata__guest_inquiry_id=created.id,
+        )
+        self.assertFalse(notif.is_read)
+
+        toggle_url = reverse(
+            "chat:toggle_guest_inquiry_resolved",
+            kwargs={"inquiry_id": created.id},
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.teacher_client.post(toggle_url)
+        self.assertEqual(res.status_code, 302)
+        notif.refresh_from_db()
+        self.assertTrue(notif.is_read)

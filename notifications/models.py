@@ -32,6 +32,7 @@ class Notification(models.Model):
         TOPUP_SECURITY_ALERT = "topup_security_alert", "Top-Up Security Alert"
         PACKAGE_ACTIVATED = "package_activated", "Package Activated"
         PACKAGE_EXPIRY_WARNING = "package_expiry_warning", "Package Expiry Warning"
+        GUEST_INQUIRY_RECEIVED = "guest_inquiry_received", "Guest Inquiry Received"
 
     class Level(models.TextChoices):
         INFO = "info", "Info"

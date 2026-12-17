@@ -103,13 +103,15 @@
                             <input type="hidden" name="status" value="{{ status_filter }}">
                             {% if inquiry.is_resolved %}
                             <input type="hidden" name="action" value="reopen">
-                            <button type="submit" class="btn btn-sm btn-outline-secondary guest-inquiry-secondary-action">
-                                <i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i>Reopen
+                            <button type="submit" class="guest-inquiry-action-pill is-reopen">
+                                <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                                <span>Reopen</span>
                             </button>
                             {% else %}
                             <input type="hidden" name="action" value="resolve">
-                            <button type="submit" class="btn btn-sm btn-outline-secondary guest-inquiry-secondary-action">
-                                <i class="bi bi-check2 me-1" aria-hidden="true"></i>Mark Resolved
+                            <button type="submit" class="guest-inquiry-action-pill is-resolve">
+                                <i class="bi bi-check2" aria-hidden="true"></i>
+                                <span>Mark Resolved</span>
                             </button>
                             {% endif %}
                         </form>

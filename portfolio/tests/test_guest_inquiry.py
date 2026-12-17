@@ -7,7 +7,11 @@ from django.urls import reverse
 from accounts.models import Tenant
 from accounts.tests.base import RoleTestCase
 from chat.models import GuestInquiry
-from chat.services import build_guest_inquiry_timing_token
+from chat.services import (
+    build_guest_inquiry_timing_token,
+    get_total_unread_chat_count,
+)
+from notifications.models import Notification
 
 
 class GuestInquirySubmissionTests(RoleTestCase):
@@ -66,6 +70,27 @@ class GuestInquirySubmissionTests(RoleTestCase):
         self.assertIn("Alex Chen", email.body)
         self.assertIn("Alternative payment", email.subject)
 
+        notif = Notification.objects.get(
+            recipient=self.teacher_user,
+            event_type=Notification.EventType.GUEST_INQUIRY_RECEIVED,
+        )
+        self.assertFalse(notif.is_read)
+        self.assertEqual(notif.title, "New payment inquiry from Alex Chen")
+        self.assertEqual(
+            notif.action_url, f"{reverse('chat:guest_inquiries')}?status=open"
+        )
+        self.assertEqual(notif.metadata.get("guest_inquiry_id"), inquiry.id)
+        self.assertEqual(get_total_unread_chat_count(self.teacher_user), 0)
+
+        dash_res = self.teacher_client.get(reverse("booking:teacher_dashboard"))
+        self.assertEqual(dash_res.status_code, 200)
+        self.assertEqual(dash_res.context["unread_notifications_count"], 1)
+        self.assertEqual(dash_res.context["unread_chat_count"], 0)
+        self.assertContains(dash_res, "New payment inquiry from Alex Chen")
+        self.assertContains(
+            dash_res, f'data-action-url="{reverse("chat:guest_inquiries")}?status=open"'
+        )
+
     def test_valid_submission_with_chat_handle_leaves_reply_to_empty(self):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(
@@ -78,6 +103,11 @@ class GuestInquirySubmissionTests(RoleTestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].reply_to, [])
         self.assertIn("WeChat: alex_tw_88", mail.outbox[0].body)
+        notif = Notification.objects.get(recipient=self.teacher_user)
+        self.assertEqual(notif.title, "New guest inquiry from Alex Chen")
+        self.assertEqual(
+            notif.action_url, f"{reverse('chat:guest_inquiries')}?status=open"
+        )
 
     def test_teacher_contact_email_fallback_when_user_email_blank(self):
         self.teacher_user.email = ""
@@ -105,6 +135,7 @@ class GuestInquirySubmissionTests(RoleTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(GuestInquiry.objects.count(), 0)
         self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(Notification.objects.count(), 0)
 
     def test_missing_tampered_and_sub_minimum_timing_tokens_block_cleanly(self):
         cases = [
@@ -150,6 +181,7 @@ class GuestInquirySubmissionTests(RoleTestCase):
         self.assertEqual(blocked_res.status_code, 429)
         self.assertEqual(GuestInquiry.objects.count(), 3)
         self.assertEqual(len(mail.outbox), 3)
+        self.assertEqual(Notification.objects.count(), 3)
 
         # Request from IP B still succeeds independently
         with self.captureOnCommitCallbacks(execute=True):
@@ -171,6 +203,7 @@ class GuestInquirySubmissionTests(RoleTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(GuestInquiry.objects.count(), 0)
         self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(Notification.objects.count(), 0)
 
     def test_display_label_topic_normalizes_to_alternative_payment_choice(self):
         with self.captureOnCommitCallbacks(execute=True):

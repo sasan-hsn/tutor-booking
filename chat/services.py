@@ -541,6 +541,49 @@ def get_unresolved_guest_inquiry_count(teacher_user) -> int:
     ).count()
 
 
+def _notify_teacher_guest_inquiry(inquiry: GuestInquiry) -> None:
+    """Emit an in-app Bell notification for the teacher when a new GuestInquiry is created."""
+    from notifications.models import Notification
+    from notifications.services import create_and_send_notification
+
+    teacher_profile = getattr(inquiry.tenant, "teacher_profile", None)
+    teacher_user = getattr(teacher_profile, "user", None)
+    if teacher_user is None:
+        return
+
+    try:
+        if inquiry.topic == GuestInquiry.Topic.ALTERNATIVE_PAYMENT:
+            title = f"New payment inquiry from {inquiry.name}"
+        else:
+            title = f"New guest inquiry from {inquiry.name}"
+
+        normalized_body = " ".join((inquiry.message or "").split())
+        if len(normalized_body) > 120:
+            preview = normalized_body[:117].rstrip() + "..."
+        else:
+            preview = normalized_body
+        message_text = preview or f"Reply via {inquiry.contact}"
+
+        create_and_send_notification(
+            recipient=teacher_user,
+            actor=None,
+            event_type=Notification.EventType.GUEST_INQUIRY_RECEIVED,
+            level=Notification.Level.INFO,
+            title=title,
+            message=message_text,
+            action_url=f"{reverse('chat:guest_inquiries')}?status=open",
+            metadata={
+                "guest_inquiry_id": inquiry.id,
+                "topic": inquiry.topic,
+                "sender_name": inquiry.name,
+            },
+        )
+    except Exception:
+        logger.exception(
+            "Failed to emit in-app notification for GuestInquiry #%s", inquiry.id
+        )
+
+
 def create_guest_inquiry(
     *,
     tenant,
@@ -550,7 +593,7 @@ def create_guest_inquiry(
     message: str,
     on_saved=None,
 ) -> GuestInquiry:
-    """Persist a validated GuestInquiry and schedule teacher notification email on commit."""
+    """Persist a validated GuestInquiry, emit Bell notification, and schedule email on commit."""
     from .tasks import safe_enqueue_guest_inquiry_email
 
     with transaction.atomic():
@@ -561,6 +604,7 @@ def create_guest_inquiry(
             topic=topic,
             message=message,
         )
+        _notify_teacher_guest_inquiry(inquiry)
         if callable(on_saved):
             on_saved(inquiry)
         transaction.on_commit(lambda: safe_enqueue_guest_inquiry_email(inquiry.id))
@@ -573,7 +617,10 @@ def set_guest_inquiry_resolved(
     actor,
     is_resolved: bool,
 ) -> GuestInquiry:
-    """Update resolution status and audit fields for a GuestInquiry."""
+    """Update resolution status, audit fields, and sync Bell read state for a GuestInquiry."""
+    from notifications.models import Notification
+    from notifications.services import mark_guest_inquiry_notifications_as_read
+
     inquiry.is_resolved = is_resolved
     if is_resolved:
         inquiry.resolved_at = timezone.now()
@@ -582,4 +629,13 @@ def set_guest_inquiry_resolved(
         inquiry.resolved_at = None
         inquiry.resolved_by = None
     inquiry.save(update_fields=["is_resolved", "resolved_at", "resolved_by"])
+    if is_resolved:
+        teacher_profile = getattr(inquiry.tenant, "teacher_profile", None)
+        teacher_user = getattr(teacher_profile, "user", None) or actor
+        if teacher_user is not None:
+            mark_guest_inquiry_notifications_as_read(
+                teacher_user,
+                inquiry.id,
+                event_types=[Notification.EventType.GUEST_INQUIRY_RECEIVED],
+            )
     return inquiry
