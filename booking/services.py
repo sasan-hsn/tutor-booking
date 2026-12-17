@@ -12,7 +12,7 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from accounts.models import Tenant
-from accounts.utils import compute_canonical_email_hash
+from accounts.utils import compute_canonical_email_hash, is_anonymized_email
 from packages.exceptions import (
     InsufficientPackageCreditsError,
     PackageBookingHorizonError,
@@ -53,10 +53,17 @@ class DisputeConflictError(Exception):
     status_code: int = 409
 
 
-def expire_stale_bookings(teacher=None, student=None, now=None):
+def expire_stale_bookings(
+    teacher=None,
+    student=None,
+    now=None,
+    *,
+    trial_claim: TrialClaim | None = None,
+    booking_ids: list[int] | None = None,
+):
     """
     Finds all PENDING bookings with start_at <= now and transitions them to EXPIRED.
-    Optionally scoped by teacher and/or student.
+    Optionally scoped by teacher, student, trial_claim, and/or booking_ids.
     Wraps each booking's expiration and hold release in its own atomic transaction
     preserving the TeacherProfile -> Booking -> Wallet lock hierarchy.
     Emits real-time booking_expired notifications to both student and teacher.
@@ -73,6 +80,10 @@ def expire_stale_bookings(teacher=None, student=None, now=None):
         qs = qs.filter(teacher=teacher)
     if student is not None:
         qs = qs.filter(student=student)
+    if trial_claim is not None:
+        qs = qs.filter(trial_claim=trial_claim)
+    if booking_ids is not None:
+        qs = qs.filter(pk__in=booking_ids)
 
     candidates = list(qs.order_by("id").values_list("id", "teacher_id"))
     if not candidates:
@@ -284,9 +295,17 @@ TRIAL_CONSUMING_SETTLEMENT_REASONS = frozenset(
 TRIAL_TIMELY_RESCHEDULE_LIMIT = 1
 
 
-def _get_student_trial_email_hash(student) -> str:
+def is_timely_cancellation(booking: Booking, *, now: datetime | None = None) -> bool:
+    """Return True when now falls at or before the free cancellation cutoff (>24h prior to start)."""
+    effective_now = now or timezone.now()
+    window_hours = int(getattr(settings, "CANCELLATION_WINDOW_HOURS", 24))
+    cutoff = booking.start_at - timedelta(hours=window_hours)
+    return effective_now <= cutoff
+
+
+def get_student_trial_email_hash(student) -> str:
     email = (getattr(student, "email", "") or "").strip().lower()
-    if not email or email.endswith("@anonymized.local"):
+    if is_anonymized_email(email):
         return ""
     return compute_canonical_email_hash(email)
 
@@ -294,7 +313,7 @@ def _get_student_trial_email_hash(student) -> str:
 def _acquire_trial_claim_hold(*, tenant: Tenant | None, student) -> TrialClaim | None:
     if tenant is None:
         return None
-    email_hash = _get_student_trial_email_hash(student)
+    email_hash = get_student_trial_email_hash(student)
     if not email_hash:
         return None
 
@@ -327,18 +346,44 @@ def settle_trial_claim_for_booking(
     *,
     reason: str,
     tenant: Tenant | None = None,
+    now: datetime | None = None,
 ) -> TrialClaim | None:
     """
     Update the TrialClaim associated with a Trial booking atomically on settlement.
-    Must be called inside an atomic transaction after locking TeacherProfile and Booking.
+    Idempotent per Booking (via Booking.trial_claim_settled) and preserves the
+    TeacherProfile -> Booking -> TrialClaim lock hierarchy.
     """
     if booking.lesson_type != Booking.LessonType.TRIAL:
+        return None
+
+    if (
+        reason != Booking.SettlementReason.STUDENT_CANCELLED
+        and reason not in TRIAL_CONSUMING_SETTLEMENT_REASONS
+        and reason not in TRIAL_RESTORING_SETTLEMENT_REASONS
+    ):
         return None
 
     if tenant is None:
         tenant = Tenant.objects.filter(teacher_profile_id=booking.teacher_id).first()
     if tenant is None:
         return None
+
+    if getattr(booking, "pk", None) is not None:
+        updated = Booking.objects.filter(
+            pk=booking.pk, trial_claim_settled=False
+        ).update(trial_claim_settled=True)
+        if not updated:
+            if booking.trial_claim_id is not None:
+                return TrialClaim.objects.filter(
+                    pk=booking.trial_claim_id, tenant=tenant
+                ).first()
+            email_hash = get_student_trial_email_hash(booking.student)
+            if not email_hash:
+                return None
+            return TrialClaim.objects.filter(
+                tenant=tenant, canonical_email_hash=email_hash
+            ).first()
+        booking.trial_claim_settled = True
 
     claim = None
     if booking.trial_claim_id is not None:
@@ -348,7 +393,7 @@ def settle_trial_claim_for_booking(
             .first()
         )
     if claim is None:
-        email_hash = _get_student_trial_email_hash(booking.student)
+        email_hash = get_student_trial_email_hash(booking.student)
         if not email_hash:
             return None
         claim = (
@@ -364,18 +409,29 @@ def settle_trial_claim_for_booking(
                 timely_cancel_count=0,
             )
         booking.trial_claim = claim
-        Booking.objects.filter(pk=booking.pk).update(trial_claim=claim)
+        if getattr(booking, "pk", None) is not None:
+            Booking.objects.filter(pk=booking.pk).update(trial_claim=claim)
 
     if claim.status == TrialClaim.Status.CONSUMED:
         return claim
 
+    effective_now = now or timezone.now()
     if reason == Booking.SettlementReason.STUDENT_CANCELLED:
-        claim.timely_cancel_count += 1
-        claim.status = (
-            TrialClaim.Status.CONSUMED
-            if claim.timely_cancel_count > TRIAL_TIMELY_RESCHEDULE_LIMIT
-            else TrialClaim.Status.RELEASED
-        )
+        if booking.start_at <= effective_now:
+            claim.status = (
+                TrialClaim.Status.CONSUMED
+                if claim.timely_cancel_count > TRIAL_TIMELY_RESCHEDULE_LIMIT
+                else TrialClaim.Status.RELEASED
+            )
+        elif not is_timely_cancellation(booking, now=effective_now):
+            claim.status = TrialClaim.Status.CONSUMED
+        else:
+            claim.timely_cancel_count += 1
+            claim.status = (
+                TrialClaim.Status.CONSUMED
+                if claim.timely_cancel_count > TRIAL_TIMELY_RESCHEDULE_LIMIT
+                else TrialClaim.Status.RELEASED
+            )
     elif reason in TRIAL_CONSUMING_SETTLEMENT_REASONS:
         claim.status = TrialClaim.Status.CONSUMED
     elif reason in TRIAL_RESTORING_SETTLEMENT_REASONS:
@@ -384,11 +440,165 @@ def settle_trial_claim_for_booking(
             if claim.timely_cancel_count > TRIAL_TIMELY_RESCHEDULE_LIMIT
             else TrialClaim.Status.RELEASED
         )
-    else:
-        return claim
 
     claim.save(update_fields=["status", "timely_cancel_count", "updated_at"])
     return claim
+
+
+def backfill_trial_claims(*, dry_run: bool = False) -> dict[str, int]:
+    """
+    Idempotently backfill TrialClaim rows and Booking.trial_claim links/flags for
+    historical Trial bookings using the active TRIAL_CLAIM_HMAC_KEY.
+    """
+    counts = {
+        "scanned": 0,
+        "created_claims": 0,
+        "updated_claims": 0,
+        "linked_bookings": 0,
+        "skipped_settled": 0,
+        "skipped_missing_email": 0,
+        "skipped_missing_tenant": 0,
+    }
+    in_flight_statuses = (
+        Booking.Status.PENDING,
+        Booking.Status.CONFIRMED,
+        Booking.Status.DISPUTING,
+    )
+    tenant_cache: dict[int, Tenant | None] = {}
+
+    with transaction.atomic():
+        trial_ids = list(
+            Booking.objects.filter(lesson_type=Booking.LessonType.TRIAL)
+            .order_by("created_at", "id")
+            .values_list("id", flat=True)
+        )
+        for booking_id in trial_ids:
+            counts["scanned"] += 1
+            meta = (
+                Booking.objects.filter(pk=booking_id)
+                .values("teacher_id", "student_id", "trial_claim_settled")
+                .first()
+            )
+            if meta is None:
+                continue
+
+            teacher_id = meta["teacher_id"]
+            if teacher_id not in tenant_cache:
+                tenant_cache[teacher_id] = Tenant.objects.filter(
+                    teacher_profile_id=teacher_id
+                ).first()
+            tenant = tenant_cache[teacher_id]
+            if tenant is None:
+                counts["skipped_missing_tenant"] += 1
+                continue
+
+            TeacherProfile.objects.select_for_update().get(pk=teacher_id)
+            booking = (
+                Booking.objects.select_for_update()
+                .select_related("student")
+                .get(pk=booking_id)
+            )
+            email_hash = get_student_trial_email_hash(booking.student)
+            if not email_hash:
+                counts["skipped_missing_email"] += 1
+                continue
+
+            claim = (
+                TrialClaim.objects.select_for_update()
+                .filter(tenant=tenant, canonical_email_hash=email_hash)
+                .first()
+            )
+            created_claim = False
+            if claim is None:
+                claim = TrialClaim.objects.create(
+                    tenant=tenant,
+                    canonical_email_hash=email_hash,
+                    status=TrialClaim.Status.ACTIVE_HOLD,
+                    timely_cancel_count=0,
+                )
+                created_claim = True
+                counts["created_claims"] += 1
+
+            booking_changed = False
+            if booking.trial_claim_id != claim.id:
+                booking.trial_claim = claim
+                booking_changed = True
+                counts["linked_bookings"] += 1
+
+            if booking.trial_claim_settled:
+                if booking_changed:
+                    booking.save(update_fields=["trial_claim", "updated_at"])
+                counts["skipped_settled"] += 1
+                continue
+
+            claim_changed = False
+            if booking.status in in_flight_statuses:
+                if (
+                    claim.status == TrialClaim.Status.RELEASED
+                    and claim.timely_cancel_count <= TRIAL_TIMELY_RESCHEDULE_LIMIT
+                ):
+                    claim.status = TrialClaim.Status.ACTIVE_HOLD
+                    claim_changed = True
+            else:
+                reason = booking.settlement_reason
+                has_other_inflight = (
+                    Booking.objects.filter(
+                        trial_claim=claim,
+                        status__in=in_flight_statuses,
+                    )
+                    .exclude(pk=booking.pk)
+                    .exists()
+                )
+                if (
+                    booking.status == Booking.Status.COMPLETED
+                    or reason in TRIAL_CONSUMING_SETTLEMENT_REASONS
+                ):
+                    if claim.status != TrialClaim.Status.CONSUMED:
+                        claim.status = TrialClaim.Status.CONSUMED
+                        claim_changed = True
+                elif reason == Booking.SettlementReason.STUDENT_CANCELLED:
+                    if claim.status != TrialClaim.Status.CONSUMED:
+                        claim.timely_cancel_count += 1
+                        if claim.timely_cancel_count > TRIAL_TIMELY_RESCHEDULE_LIMIT:
+                            claim.status = TrialClaim.Status.CONSUMED
+                        elif has_other_inflight:
+                            claim.status = TrialClaim.Status.ACTIVE_HOLD
+                        else:
+                            claim.status = TrialClaim.Status.RELEASED
+                        claim_changed = True
+                elif reason in TRIAL_RESTORING_SETTLEMENT_REASONS or booking.status in (
+                    Booking.Status.EXPIRED,
+                    Booking.Status.RESOLVED,
+                    Booking.Status.CANCELLED,
+                ):
+                    if claim.status != TrialClaim.Status.CONSUMED:
+                        if claim.timely_cancel_count > TRIAL_TIMELY_RESCHEDULE_LIMIT:
+                            claim.status = TrialClaim.Status.CONSUMED
+                        elif has_other_inflight:
+                            claim.status = TrialClaim.Status.ACTIVE_HOLD
+                        else:
+                            claim.status = TrialClaim.Status.RELEASED
+                        claim_changed = True
+
+                booking.trial_claim_settled = True
+                booking_changed = True
+
+            if claim_changed:
+                claim.save(
+                    update_fields=["status", "timely_cancel_count", "updated_at"]
+                )
+                if not created_claim:
+                    counts["updated_claims"] += 1
+
+            if booking_changed:
+                booking.save(
+                    update_fields=["trial_claim", "trial_claim_settled", "updated_at"]
+                )
+
+        if dry_run:
+            transaction.set_rollback(True)
+
+    return counts
 
 
 def finalize_booking_settlement(
@@ -443,7 +653,10 @@ def is_trial_eligible(teacher, student) -> bool:
 
     expire_stale_bookings(teacher=teacher, student=student)
 
-    student_bookings = Booking.objects.filter(student=student, teacher=teacher)
+    student_bookings = Booking.objects.filter(
+        student=student,
+        teacher=teacher,
+    )
     has_blocking_booking = student_bookings.filter(
         Q(
             status__in=[
@@ -453,7 +666,10 @@ def is_trial_eligible(teacher, student) -> bool:
                 Booking.Status.DISPUTING,
             ]
         )
-        | Q(settlement_reason__in=TRIAL_CONSUMING_SETTLEMENT_REASONS)
+        | Q(
+            lesson_type=Booking.LessonType.TRIAL,
+            settlement_reason__in=TRIAL_CONSUMING_SETTLEMENT_REASONS,
+        )
     ).exists()
     if has_blocking_booking:
         return False
@@ -466,12 +682,36 @@ def is_trial_eligible(teacher, student) -> bool:
         return False
 
     tenant = Tenant.objects.filter(teacher_profile=teacher).first()
-    email_hash = _get_student_trial_email_hash(student)
+    email_hash = get_student_trial_email_hash(student)
     if tenant is not None and email_hash:
         claim = TrialClaim.objects.filter(
             tenant=tenant,
             canonical_email_hash=email_hash,
         ).first()
+        if claim is not None and claim.status == TrialClaim.Status.ACTIVE_HOLD:
+            expire_stale_bookings(teacher=teacher, trial_claim=claim)
+            claim.refresh_from_db()
+            if claim.status == TrialClaim.Status.ACTIVE_HOLD:
+                now_ts = timezone.now()
+                stale_unlinked_ids = [
+                    candidate.id
+                    for candidate in Booking.objects.filter(
+                        teacher=teacher,
+                        lesson_type=Booking.LessonType.TRIAL,
+                        status=Booking.Status.PENDING,
+                        start_at__lte=now_ts,
+                        trial_claim__isnull=True,
+                    ).select_related("student")
+                    if get_student_trial_email_hash(candidate.student) == email_hash
+                ]
+                if stale_unlinked_ids:
+                    expire_stale_bookings(
+                        teacher=teacher,
+                        now=now_ts,
+                        booking_ids=stale_unlinked_ids,
+                    )
+                    claim.refresh_from_db()
+
         if claim is not None:
             if claim.status in (
                 TrialClaim.Status.ACTIVE_HOLD,

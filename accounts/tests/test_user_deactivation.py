@@ -208,6 +208,7 @@ class DeactivateAndAnonymizeUserTests(TestCase):
 
         self.student.refresh_from_db()
         claim.refresh_from_db()
+        self.assertFalse(self.student.is_active)
         self.assertEqual(
             self.student.email, f"deleted_{self.student.id}@anonymized.local"
         )
@@ -614,10 +615,17 @@ class DeactivateUserCommandTests(TestCase):
             canonical_email_hash=email_hash,
             status=TrialClaim.Status.CONSUMED,
         )
-        deactivate_and_anonymize_user(self.student)
+        out = StringIO()
+        call_command(
+            "deactivate_user",
+            user_id=self.student.id,
+            force_anonymize=True,
+            stdout=out,
+        )
 
         self.student.refresh_from_db()
         claim.refresh_from_db()
+        self.assertFalse(self.student.is_active)
         self.assertEqual(
             self.student.email, f"deleted_{self.student.id}@anonymized.local"
         )

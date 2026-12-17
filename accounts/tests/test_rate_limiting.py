@@ -1,8 +1,9 @@
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import SimpleTestCase
+from django.core.cache.backends.redis import RedisCacheClient
+from django.test import SimpleTestCase, override_settings
 
 from accounts.rate_limiting import (
     LOCKOUT_TYPE_COMPOUND,
@@ -10,10 +11,12 @@ from accounts.rate_limiting import (
     check_login_ip_rate_limit,
     check_login_rate_limit,
     check_resend_rate_limit,
+    check_signup_rate_limit,
     get_client_ip,
     normalize_username,
     record_login_failure,
     record_resend_attempt,
+    record_signup_attempt,
     reset_login_ip_rate_limit,
     reset_login_rate_limit,
 )
@@ -42,6 +45,97 @@ class RateLimitingUnitTests(SimpleTestCase):
             "REMOTE_ADDR": "127.0.0.1",
         }
         self.assertEqual(get_client_ip(request), "203.0.113.195")
+
+    @override_settings(RATE_LIMIT_TRUSTED_PROXY_COUNT=1)
+    def test_get_client_ip_trusted_proxy_count_1_defeats_leftmost_spoof(self):
+        request = MagicMock()
+        request.META = {
+            "HTTP_X_FORWARDED_FOR": "9.9.9.9, 198.51.100.77",
+            "REMOTE_ADDR": "127.0.0.1",
+        }
+        self.assertEqual(get_client_ip(request), "198.51.100.77")
+
+    @override_settings(RATE_LIMIT_TRUSTED_PROXY_COUNT=2)
+    def test_get_client_ip_trusted_proxy_count_2_resolves_client_before_proxies(self):
+        request = MagicMock()
+        request.META = {
+            "HTTP_X_FORWARDED_FOR": "9.9.9.9, 198.51.100.77, 172.68.1.5",
+            "REMOTE_ADDR": "127.0.0.1",
+        }
+        self.assertEqual(get_client_ip(request), "198.51.100.77")
+
+    @override_settings(RATE_LIMIT_TRUSTED_PROXY_COUNT=0)
+    def test_get_client_ip_zero_trusted_proxies_uses_remote_addr(self):
+        request = MagicMock()
+        request.META = {
+            "HTTP_X_FORWARDED_FOR": "9.9.9.9",
+            "REMOTE_ADDR": "192.0.2.44",
+        }
+        self.assertEqual(get_client_ip(request), "192.0.2.44")
+
+    @override_settings(RATE_LIMIT_TRUST_CF_CONNECTING_IP=True)
+    def test_get_client_ip_cf_connecting_ip_when_trusted(self):
+        request = MagicMock()
+        request.META = {
+            "HTTP_CF_CONNECTING_IP": "198.51.100.88",
+            "HTTP_X_FORWARDED_FOR": "9.9.9.9, 172.68.1.5",
+            "REMOTE_ADDR": "127.0.0.1",
+        }
+        self.assertEqual(get_client_ip(request), "198.51.100.88")
+
+    @override_settings(
+        CACHES={
+            "default": {
+                "BACKEND": "django.core.cache.backends.redis.RedisCache",
+                "LOCATION": "redis://127.0.0.1:6379/1",
+            }
+        }
+    )
+    def test_redis_zset_lua_sliding_window_and_fail_open(self):
+        zsets: dict[str, dict[str, float]] = {}
+
+        class FakeRedisClient:
+            def eval(self, script, numkeys, key, cutoff_s, score_s, member, ttl_s):
+                cutoff = float(cutoff_s)
+                score = float(score_s)
+                bucket = zsets.setdefault(key, {})
+                for k in [m for m, s in bucket.items() if s <= cutoff]:
+                    del bucket[k]
+                bucket[member] = score
+                return 1
+
+            def zrangebyscore(self, key, min_s, max_s, withscores=False):
+                cutoff = float(min_s.lstrip("("))
+                bucket = zsets.get(key, {})
+                items = [(m.encode(), s) for m, s in bucket.items() if s > cutoff]
+                items.sort(key=lambda item: item[1])
+                return items if withscores else [m for m, _ in items]
+
+        fake_client = FakeRedisClient()
+        ip = "198.51.100.123"
+        with patch.object(RedisCacheClient, "get_client", return_value=fake_client):
+            with patch("time.time", return_value=5000.0):
+                for _ in range(5):
+                    allowed, _ = check_signup_rate_limit(ip)
+                    self.assertTrue(allowed)
+                    record_signup_attempt(ip)
+
+                allowed, retry_after = check_signup_rate_limit(ip)
+                self.assertFalse(allowed)
+                self.assertEqual(retry_after, 3600)
+
+            with patch("time.time", return_value=8601.0):
+                allowed, retry_after = check_signup_rate_limit(ip)
+                self.assertTrue(allowed)
+                self.assertEqual(retry_after, 0)
+
+        # Redis failure fails open cleanly on both reads and writes
+        broken_client = MagicMock()
+        broken_client.eval.side_effect = ConnectionError("Redis down")
+        broken_client.zrangebyscore.side_effect = ConnectionError("Redis down")
+        with patch.object(RedisCacheClient, "get_client", return_value=broken_client):
+            self.assertEqual(check_signup_rate_limit(ip), (True, 0))
+            record_signup_attempt(ip)
 
     def test_first_request_permitted(self):
         allowed, reason, retry_after = check_resend_rate_limit(ip="10.0.0.1")

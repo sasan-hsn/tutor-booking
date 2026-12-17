@@ -294,6 +294,15 @@ def _get_trial_claim_hmac_key() -> bytes:
     return hashlib.sha256(f"trial-claim-hmac-v1:{secret}".encode("utf-8")).digest()
 
 
+ANONYMIZED_EMAIL_DOMAIN = "@anonymized.local"
+
+
+def is_anonymized_email(email: str | None) -> bool:
+    """Return True when the email is blank or uses the GDPR-anonymized placeholder domain."""
+    cleaned = (email or "").strip().lower()
+    return not cleaned or cleaned.endswith(ANONYMIZED_EMAIL_DOMAIN)
+
+
 def compute_canonical_email_hash(email: str | None) -> str:
     """Compute a keyed HMAC-SHA256 hex digest for the canonicalized email."""
     canonical = canonicalize_email(email)

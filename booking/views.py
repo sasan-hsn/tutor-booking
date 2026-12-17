@@ -72,6 +72,7 @@ from .services import (
     get_eligible_lesson_options,
     get_student_booking_payment_sources,
     get_week_data,
+    is_timely_cancellation,
 )
 from .services import open_dispute as open_dispute_service
 from .services import (
@@ -808,7 +809,13 @@ def respond_to_booking(request, booking_id):
                 settle_action = "consume" if was_confirmed else "release"
                 settle_reason = (
                     Booking.SettlementReason.LATE_CANCEL
-                    if was_confirmed
+                    if (
+                        was_confirmed
+                        or (
+                            booking.lesson_type == Booking.LessonType.TRIAL
+                            and not is_timely_cancellation(booking)
+                        )
+                    )
                     else Booking.SettlementReason.STUDENT_CANCELLED
                 )
                 _settle_booking_for_teacher(
@@ -1808,6 +1815,14 @@ def cancel_lesson_student(request, booking_id):
             )
 
         now = timezone.now()
+        if booking.status == Booking.Status.PENDING and booking.start_at <= now:
+            expire_stale_bookings(teacher=teacher, student=request.user, now=now)
+            mark_booking_requests_read(booking)
+            return JsonResponse(
+                {"error": "This lesson request has expired."},
+                status=400,
+            )
+
         if booking.status == Booking.Status.CONFIRMED:
             if booking.is_awaiting_resolution or now >= booking.start_at:
                 return JsonResponse(
@@ -1831,6 +1846,15 @@ def cancel_lesson_student(request, booking_id):
                 )
 
         was_pending = booking.status == Booking.Status.PENDING
+        settle_reason = (
+            Booking.SettlementReason.LATE_CANCEL
+            if (
+                was_pending
+                and booking.lesson_type == Booking.LessonType.TRIAL
+                and not is_timely_cancellation(booking, now=now)
+            )
+            else Booking.SettlementReason.STUDENT_CANCELLED
+        )
         booking.status = Booking.Status.CANCELLED
         booking.cancellation_requested = False
         booking.save()
@@ -1839,7 +1863,7 @@ def cancel_lesson_student(request, booking_id):
             booking=booking,
             action="release",
             actor=request.user,
-            reason=Booking.SettlementReason.STUDENT_CANCELLED,
+            reason=settle_reason,
         )
         if was_pending:
             mark_booking_requests_read(booking)

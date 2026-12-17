@@ -229,6 +229,7 @@ class Booking(models.Model):
         blank=True,
         related_name="bookings",
     )
+    trial_claim_settled = models.BooleanField(default=False)
     start_at = models.DateTimeField()
     end_at = models.DateTimeField()
     duration_minutes = models.PositiveSmallIntegerField(

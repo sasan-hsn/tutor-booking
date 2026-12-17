@@ -1,10 +1,13 @@
 from datetime import time, timedelta
 from decimal import Decimal
+from io import StringIO
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
@@ -18,9 +21,11 @@ from booking.models import Booking, RegularAvailability, TrialClaim
 from booking.services import (
     create_booking_with_hold,
     expire_stale_bookings,
+    finalize_booking_settlement,
     is_trial_eligible,
     open_dispute,
     resolve_dispute,
+    settle_trial_claim_for_booking,
 )
 from booking.tasks import auto_complete_lessons_task, expire_disputes_task
 from wallet.services import credit_wallet, get_or_create_wallet
@@ -751,3 +756,452 @@ class CrossAccountAliasAndDeactivationTests(TestCase):
             REMOTE_ADDR="198.51.100.9",
         )
         self.assertEqual(regular_resp.status_code, 200)
+
+
+class TrialClaimRegressionAndBackfillTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.teacher_user = User.objects.create_user(
+            username="teacher_reg_412",
+            email="teacher_reg_412@example.com",
+            password="password123",
+            role=User.Role.TEACHER,
+            is_email_verified=True,
+        )
+        self.teacher = self.teacher_user.teacher_profile
+        self.teacher.lesson_price = Decimal("30.00")
+        self.teacher.lesson_price_25 = Decimal("18.00")
+        self.teacher.offers_trial = True
+        self.teacher.trial_price = Decimal("0.00")
+        self.teacher.trial_duration_minutes = 25
+        self.teacher.instant_tutoring_enabled = True
+        self.teacher.save()
+
+        self.tenant = Tenant.objects.get(teacher_profile=self.teacher)
+        self.tenant.payments_enabled = True
+        self.tenant.save()
+
+        self.student_user = User.objects.create_user(
+            username="student_reg_412",
+            email="reg.learner@gmail.com",
+            password="password123",
+            role=User.Role.STUDENT,
+            is_email_verified=True,
+        )
+        TermsAcceptance.objects.create(
+            user=self.student_user,
+            tenant=self.tenant,
+            version=settings.TERMS_CURRENT_VERSION,
+            ip_address="127.0.0.1",
+            user_agent="TestSuite",
+        )
+        self.student_client = self.client_class()
+        self.student_client.force_login(self.student_user)
+
+        self.tz = ZoneInfo(self.teacher_user.timezone)
+        self.future_day = timezone.localdate() + timedelta(days=4)
+        RegularAvailability.objects.create(
+            teacher=self.teacher,
+            day_of_week=self.future_day.weekday(),
+            start_time=time(8, 0),
+            end_time=time(20, 0),
+        )
+        self.slot_1 = timezone.datetime.combine(
+            self.future_day, time(10, 0), tzinfo=self.tz
+        )
+        self.slot_2 = timezone.datetime.combine(
+            self.future_day, time(12, 0), tzinfo=self.tz
+        )
+
+    def tearDown(self):
+        cache.clear()
+        super().tearDown()
+
+    def test_regular_cancelled_settlements_do_not_block_trial_eligibility(self):
+        past = timezone.now() - timedelta(days=2)
+        for idx, reason_val in enumerate(
+            [
+                Booking.SettlementReason.LATE_CANCEL,
+                Booking.SettlementReason.STUDENT_ABSENT,
+                Booking.SettlementReason.STUDENT_CANCELLED,
+                Booking.SettlementReason.TEACHER_CANCELLED,
+            ]
+        ):
+            start_dt = past + timedelta(hours=idx)
+            Booking.objects.create(
+                student=self.student_user,
+                teacher=self.teacher,
+                start_at=start_dt,
+                end_at=start_dt + timedelta(minutes=50),
+                duration_minutes=50,
+                lesson_type=Booking.LessonType.REGULAR,
+                status=Booking.Status.CANCELLED,
+                payment_status=Booking.PaymentStatus.CONSUMED,
+                settlement_reason=reason_val,
+            )
+
+        self.assertTrue(is_trial_eligible(self.teacher, self.student_user))
+        resp = self.student_client.post(
+            reverse("booking:book_slot"),
+            {"start_at": self.slot_1.isoformat(), "lesson_option": "trial"},
+        )
+        self.assertEqual(resp.status_code, 200)
+
+    def test_student_cancelled_settlement_is_idempotent_across_replays(self):
+        resp_1 = self.student_client.post(
+            reverse("booking:book_slot"),
+            {"start_at": self.slot_1.isoformat(), "lesson_option": "trial"},
+        )
+        self.assertEqual(resp_1.status_code, 200)
+        booking_1 = Booking.objects.get(pk=resp_1.json()["booking_id"])
+        booking_1.status = Booking.Status.CANCELLED
+        booking_1.save(update_fields=["status", "updated_at"])
+
+        finalize_booking_settlement(
+            booking=booking_1,
+            action="release",
+            reason=Booking.SettlementReason.STUDENT_CANCELLED,
+            actor=self.student_user,
+            tenant=self.tenant,
+        )
+        # Replaying finalize_booking_settlement on the same booking must not double-count
+        finalize_booking_settlement(
+            booking=booking_1,
+            action="release",
+            reason=Booking.SettlementReason.STUDENT_CANCELLED,
+            actor=self.student_user,
+            tenant=self.tenant,
+        )
+
+        claim = TrialClaim.objects.get(
+            tenant=self.tenant,
+            canonical_email_hash=compute_canonical_email_hash(self.student_user.email),
+        )
+        self.assertEqual(claim.timely_cancel_count, 1)
+        self.assertEqual(claim.status, TrialClaim.Status.RELEASED)
+
+        # Book a second trial (claim is back in ACTIVE_HOLD) and replay settle directly on booking_1
+        resp_2 = self.student_client.post(
+            reverse("booking:book_slot"),
+            {"start_at": self.slot_2.isoformat(), "lesson_option": "trial"},
+        )
+        self.assertEqual(resp_2.status_code, 200)
+        settle_trial_claim_for_booking(
+            booking_1,
+            reason=Booking.SettlementReason.STUDENT_CANCELLED,
+            tenant=self.tenant,
+        )
+
+        claim.refresh_from_db()
+        self.assertEqual(claim.timely_cancel_count, 1)
+        self.assertEqual(claim.status, TrialClaim.Status.ACTIVE_HOLD)
+
+    def test_pending_trial_cancel_inside_24h_consumes_without_burning_timely_reschedule(
+        self,
+    ):
+        self.teacher.trial_price = Decimal("5.00")
+        self.teacher.save(update_fields=["trial_price"])
+        wallet = get_or_create_wallet(self.tenant, self.student_user)
+        credit_wallet(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("10.00"),
+            idempotency_key="pending-lt24h-seed",
+            reference_id="pending_lt24h_seed",
+            description="Seed",
+        )
+
+        soon_start = timezone.now() + timedelta(hours=6)
+        booking = create_booking_with_hold(
+            teacher=self.teacher,
+            student=self.student_user,
+            start_at=self.slot_1,
+            lesson_option="trial",
+        )
+        booking.start_at = soon_start
+        booking.end_at = soon_start + timedelta(minutes=25)
+        booking.save(update_fields=["start_at", "end_at"])
+
+        cancel_resp = self.student_client.post(
+            reverse("booking:cancel_lesson_student", kwargs={"booking_id": booking.id})
+        )
+        self.assertEqual(cancel_resp.status_code, 200)
+
+        booking.refresh_from_db()
+        wallet.refresh_from_db()
+        claim = booking.trial_claim
+        claim.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.CANCELLED)
+        self.assertEqual(booking.payment_status, Booking.PaymentStatus.RELEASED)
+        self.assertEqual(
+            booking.settlement_reason, Booking.SettlementReason.LATE_CANCEL
+        )
+        self.assertEqual(wallet.available_balance, Decimal("10.00"))
+        self.assertEqual(claim.status, TrialClaim.Status.CONSUMED)
+        self.assertEqual(claim.timely_cancel_count, 0)
+        self.assertFalse(is_trial_eligible(self.teacher, self.student_user))
+
+    def test_pending_trial_cancel_past_start_at_expires_and_restores_eligibility(self):
+        resp = self.student_client.post(
+            reverse("booking:book_slot"),
+            {"start_at": self.slot_1.isoformat(), "lesson_option": "trial"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        booking = Booking.objects.get(pk=resp.json()["booking_id"])
+        past_start = timezone.now() - timedelta(hours=1)
+        booking.start_at = past_start
+        booking.end_at = past_start + timedelta(minutes=25)
+        booking.save(update_fields=["start_at", "end_at"])
+
+        cancel_resp = self.student_client.post(
+            reverse("booking:cancel_lesson_student", kwargs={"booking_id": booking.id})
+        )
+        self.assertEqual(cancel_resp.status_code, 400)
+
+        booking.refresh_from_db()
+        claim = booking.trial_claim
+        claim.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.EXPIRED)
+        self.assertEqual(
+            booking.settlement_reason, Booking.SettlementReason.EXPIRED_PENDING
+        )
+        self.assertEqual(claim.status, TrialClaim.Status.RELEASED)
+        self.assertEqual(claim.timely_cancel_count, 0)
+        self.assertTrue(is_trial_eligible(self.teacher, self.student_user))
+
+    def test_is_trial_eligible_expires_stale_pending_hold_across_aliases(self):
+        resp = self.student_client.post(
+            reverse("booking:book_slot"),
+            {"start_at": self.slot_1.isoformat(), "lesson_option": "trial"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        booking = Booking.objects.get(pk=resp.json()["booking_id"])
+
+        alias_user = User.objects.create_user(
+            username="alias_stale_check",
+            email="r.e.g.l.e.a.r.n.e.r+alias@googlemail.com",
+            password="password123",
+            role=User.Role.STUDENT,
+            is_email_verified=True,
+        )
+        # Future pending hold blocks alias
+        self.assertFalse(is_trial_eligible(self.teacher, alias_user))
+
+        # Once start_at passes, alias eligibility check expires the stale hold automatically
+        past_start = timezone.now() - timedelta(minutes=15)
+        booking.start_at = past_start
+        booking.end_at = past_start + timedelta(minutes=25)
+        booking.save(update_fields=["start_at", "end_at"])
+
+        self.assertTrue(is_trial_eligible(self.teacher, alias_user))
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.EXPIRED)
+        self.assertEqual(
+            booking.settlement_reason, Booking.SettlementReason.EXPIRED_PENDING
+        )
+
+    def test_auto_complete_batch_routes_through_finalize_booking_settlement(self):
+        self.teacher.trial_price = Decimal("5.00")
+        self.teacher.save(update_fields=["trial_price"])
+        wallet = get_or_create_wallet(self.tenant, self.student_user)
+        credit_wallet(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("20.00"),
+            idempotency_key="batch-finalize-seed",
+            reference_id="batch_finalize_seed",
+            description="Seed",
+        )
+        booking = create_booking_with_hold(
+            teacher=self.teacher,
+            student=self.student_user,
+            start_at=self.slot_1,
+            lesson_option="trial",
+        )
+        old_end = timezone.now() - timedelta(hours=50)
+        booking.status = Booking.Status.CONFIRMED
+        booking.start_at = old_end - timedelta(minutes=25)
+        booking.end_at = old_end
+        booking.save()
+
+        with patch(
+            "booking.tasks.finalize_booking_settlement",
+            wraps=finalize_booking_settlement,
+        ) as spy_finalize:
+            completed = auto_complete_lessons_task()
+
+        self.assertEqual(completed, 1)
+        spy_finalize.assert_called_once()
+        booking.refresh_from_db()
+        booking.trial_claim.refresh_from_db()
+        self.assertTrue(booking.trial_claim_settled)
+        self.assertEqual(booking.settlement_reason, Booking.SettlementReason.COMPLETED)
+        self.assertEqual(booking.trial_claim.status, TrialClaim.Status.CONSUMED)
+
+    def test_backfill_trial_claims_command_handles_history_and_is_idempotent(self):
+        base_dt = timezone.now() - timedelta(days=10)
+
+        def _legacy_trial(student, *, offset_hours, status, reason=None):
+            start_dt = base_dt + timedelta(hours=offset_hours)
+            return Booking.objects.create(
+                student=student,
+                teacher=self.teacher,
+                start_at=start_dt,
+                end_at=start_dt + timedelta(minutes=25),
+                duration_minutes=25,
+                lesson_type=Booking.LessonType.TRIAL,
+                status=status,
+                payment_status=Booking.PaymentStatus.NOT_REQUIRED,
+                settlement_reason=reason,
+            )
+
+        u_completed = User.objects.create_user(
+            username="bf_completed",
+            email="BF.Completed+1@gmail.com",
+            password="password123",
+            role=User.Role.STUDENT,
+        )
+        u_one_cancel_pending = User.objects.create_user(
+            username="bf_resched_pending",
+            email="bf.resched@example.com",
+            password="password123",
+            role=User.Role.STUDENT,
+        )
+        u_two_cancels = User.objects.create_user(
+            username="bf_two_cancels",
+            email="bf.twocancel@gmail.com",
+            password="password123",
+            role=User.Role.STUDENT,
+        )
+        u_declined = User.objects.create_user(
+            username="bf_declined",
+            email="bf.declined@example.com",
+            password="password123",
+            role=User.Role.STUDENT,
+        )
+        u_anon = User.objects.create_user(
+            username="bf_anon",
+            email="deleted_999@anonymized.local",
+            password="password123",
+            role=User.Role.STUDENT,
+        )
+
+        b_comp = _legacy_trial(
+            u_completed,
+            offset_hours=1,
+            status=Booking.Status.COMPLETED,
+            reason=Booking.SettlementReason.COMPLETED,
+        )
+        b_resched_1 = _legacy_trial(
+            u_one_cancel_pending,
+            offset_hours=2,
+            status=Booking.Status.CANCELLED,
+            reason=Booking.SettlementReason.STUDENT_CANCELLED,
+        )
+        b_resched_pending = _legacy_trial(
+            u_one_cancel_pending,
+            offset_hours=200,
+            status=Booking.Status.PENDING,
+            reason=None,
+        )
+        b_two_1 = _legacy_trial(
+            u_two_cancels,
+            offset_hours=3,
+            status=Booking.Status.CANCELLED,
+            reason=Booking.SettlementReason.STUDENT_CANCELLED,
+        )
+        b_two_2 = _legacy_trial(
+            u_two_cancels,
+            offset_hours=4,
+            status=Booking.Status.CANCELLED,
+            reason=Booking.SettlementReason.STUDENT_CANCELLED,
+        )
+        b_dec = _legacy_trial(
+            u_declined,
+            offset_hours=5,
+            status=Booking.Status.CANCELLED,
+            reason=Booking.SettlementReason.TEACHER_DECLINED,
+        )
+        b_anon = _legacy_trial(
+            u_anon,
+            offset_hours=6,
+            status=Booking.Status.COMPLETED,
+            reason=Booking.SettlementReason.COMPLETED,
+        )
+
+        # Dry run must leave database untouched
+        dry_out = StringIO()
+        call_command(
+            "backfill_trial_claims", dry_run=True, stdout=dry_out, stderr=StringIO()
+        )
+        self.assertEqual(TrialClaim.objects.count(), 0)
+        self.assertIn("[DRY RUN]", dry_out.getvalue())
+
+        # First real run populates claims & links
+        out_1 = StringIO()
+        call_command("backfill_trial_claims", stdout=out_1, stderr=StringIO())
+        self.assertEqual(TrialClaim.objects.count(), 4)
+
+        claim_comp = TrialClaim.objects.get(
+            tenant=self.tenant,
+            canonical_email_hash=compute_canonical_email_hash(u_completed.email),
+        )
+        self.assertEqual(claim_comp.status, TrialClaim.Status.CONSUMED)
+        b_comp.refresh_from_db()
+        self.assertEqual(b_comp.trial_claim, claim_comp)
+        self.assertTrue(b_comp.trial_claim_settled)
+
+        claim_resched = TrialClaim.objects.get(
+            tenant=self.tenant,
+            canonical_email_hash=compute_canonical_email_hash(
+                u_one_cancel_pending.email
+            ),
+        )
+        self.assertEqual(claim_resched.timely_cancel_count, 1)
+        self.assertEqual(claim_resched.status, TrialClaim.Status.ACTIVE_HOLD)
+        b_resched_1.refresh_from_db()
+        b_resched_pending.refresh_from_db()
+        self.assertTrue(b_resched_1.trial_claim_settled)
+        self.assertFalse(b_resched_pending.trial_claim_settled)
+
+        claim_two = TrialClaim.objects.get(
+            tenant=self.tenant,
+            canonical_email_hash=compute_canonical_email_hash(u_two_cancels.email),
+        )
+        self.assertEqual(claim_two.timely_cancel_count, 2)
+        self.assertEqual(claim_two.status, TrialClaim.Status.CONSUMED)
+        b_two_1.refresh_from_db()
+        b_two_2.refresh_from_db()
+        self.assertTrue(b_two_1.trial_claim_settled)
+        self.assertTrue(b_two_2.trial_claim_settled)
+
+        claim_dec = TrialClaim.objects.get(
+            tenant=self.tenant,
+            canonical_email_hash=compute_canonical_email_hash(u_declined.email),
+        )
+        self.assertEqual(claim_dec.timely_cancel_count, 0)
+        self.assertEqual(claim_dec.status, TrialClaim.Status.RELEASED)
+        b_dec.refresh_from_db()
+        self.assertTrue(b_dec.trial_claim_settled)
+
+        b_anon.refresh_from_db()
+        self.assertIsNone(b_anon.trial_claim)
+        self.assertFalse(b_anon.trial_claim_settled)
+
+        # Canonical alias of legacy completed user is now blocked
+        alias_of_legacy = User.objects.create_user(
+            username="bf_completed_alias",
+            email="bfcompleted+alias@googlemail.com",
+            password="password123",
+            role=User.Role.STUDENT,
+        )
+        self.assertFalse(is_trial_eligible(self.teacher, alias_of_legacy))
+
+        # Second run must be completely idempotent (no duplicate increments)
+        out_2 = StringIO()
+        call_command("backfill_trial_claims", stdout=out_2, stderr=StringIO())
+        self.assertIn(
+            "created_claims=0, updated_claims=0, linked_bookings=0", out_2.getvalue()
+        )
+        claim_two.refresh_from_db()
+        self.assertEqual(claim_two.timely_cancel_count, 2)

@@ -174,8 +174,8 @@ class SignupAndTrialRateLimitingTests(TestCase):
                 self.assertTrue(allowed)
                 record_signup_attempt(ip)
 
-            blocked, retry_after = check_signup_rate_limit(ip)
-            self.assertFalse(blocked)
+            is_allowed, retry_after = check_signup_rate_limit(ip)
+            self.assertFalse(is_allowed)
             self.assertEqual(retry_after, 3600)
 
         # After sliding window passes, attempts are allowed again
@@ -192,8 +192,8 @@ class SignupAndTrialRateLimitingTests(TestCase):
                 self.assertTrue(allowed)
                 record_trial_booking_attempt(ip)
 
-            blocked, retry_after = check_trial_booking_rate_limit(ip)
-            self.assertFalse(blocked)
+            is_allowed, retry_after = check_trial_booking_rate_limit(ip)
+            self.assertFalse(is_allowed)
             self.assertEqual(retry_after, 3600)
 
         # Isolated by IP
