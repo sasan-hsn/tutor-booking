@@ -5064,6 +5064,110 @@ function _loadContactChannelPlaceholders() {
     }
 }
 
+const _CONTACT_PLATFORM_NAMES = {
+    whatsapp: 'WhatsApp',
+    line: 'LINE',
+    wechat: 'WeChat',
+    zalo: 'Zalo',
+    telegram: 'Telegram',
+    instagram: 'Instagram',
+    kakaotalk: 'KakaoTalk',
+    other: 'Contact',
+};
+
+function _resolveContactChannelPreview(platform, rawValue, rawCustomLabel) {
+    const value = (rawValue || '').trim();
+    const customLabel = (rawCustomLabel || '').trim();
+    const label = platform === 'other'
+        ? (customLabel || 'Custom channel')
+        : (_CONTACT_PLATFORM_NAMES[platform] || 'Contact');
+
+    if (!value) {
+        return platform === 'other' && !customLabel
+            ? 'Add a custom label and link or ID.'
+            : '';
+    }
+    if (value.startsWith('//')) {
+        return 'Use a full https:// URL or a plain handle/ID.';
+    }
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value) || value.includes('://')) {
+        if (/^https:\/\/[^\s<>'"]+$/i.test(value)) {
+            return `Opens link: ${value}`;
+        }
+        return 'Only https:// URLs or plain handles/IDs are allowed.';
+    }
+    if (platform === 'whatsapp') {
+        const waMatch = value.match(/^wa\.me\/(\d{6,20})\/?$/i);
+        const digits = waMatch ? waMatch[1] : value.replace(/\D/g, '');
+        if (digits.length >= 6 && digits.length <= 20) {
+            return `Opens link: https://wa.me/${digits}`;
+        }
+        return 'Enter a phone number with country code or https://wa.me/ link.';
+    }
+    if (platform === 'telegram') {
+        const tgMatch = value.match(/^(?:t\.me|telegram\.me)\/([A-Za-z0-9_.]{2,64})\/?$/i);
+        const handle = tgMatch ? tgMatch[1] : value.replace(/^@+/, '');
+        if (/^[A-Za-z0-9_.]{2,64}$/.test(handle)) {
+            return `Opens link: https://t.me/${handle}`;
+        }
+        return 'Enter a valid Telegram @username or https://t.me/ link.';
+    }
+    if (platform === 'instagram') {
+        const igMatch = value.match(/^(?:www\.)?instagram\.com\/([A-Za-z0-9_.]{1,64})\/?$/i);
+        const handle = igMatch ? igMatch[1] : value.replace(/^@+/, '');
+        if (/^[A-Za-z0-9_.]{1,64}$/.test(handle)) {
+            return `Opens link: https://instagram.com/${handle}`;
+        }
+        return 'Enter a valid Instagram @username or https://instagram.com/ link.';
+    }
+    if (platform === 'other' && !customLabel) {
+        return 'Enter a custom label so visitors know which app this is.';
+    }
+    return `1-tap copy ID for visitors (${label}: ${value})`;
+}
+
+function _markPortfolioSettingsDirty(anchorEl) {
+    const bar = document && typeof document.getElementById === 'function'
+        ? document.getElementById('portfolioStickySaveBar')
+        : null;
+    if (bar) {
+        bar.classList.remove('d-none');
+    }
+    const form = anchorEl && typeof anchorEl.closest === 'function'
+        ? anchorEl.closest('#portfolioSettingsForm')
+        : (document && typeof document.getElementById === 'function'
+            ? document.getElementById('portfolioSettingsForm')
+            : null);
+    if (form && typeof form.dispatchEvent === 'function') {
+        const evt = typeof CustomEvent === 'function'
+            ? new CustomEvent('portfolio:dirty')
+            : { type: 'portfolio:dirty' };
+        form.dispatchEvent(evt);
+    }
+}
+
+function initPortfolioSettingsDirtyBar() {
+    if (!document || typeof document.getElementById !== 'function') return;
+    const form = document.getElementById('portfolioSettingsForm');
+    const stickyBar = document.getElementById('portfolioStickySaveBar');
+    if (!form || !stickyBar) return;
+
+    if (form.dataset && form.dataset.dirtyBarBound === 'true') return;
+    if (form.dataset) form.dataset.dirtyBarBound = 'true';
+
+    const showBar = () => {
+        stickyBar.classList.remove('d-none');
+    };
+    const hideBar = () => {
+        stickyBar.classList.add('d-none');
+    };
+
+    form.addEventListener('input', showBar);
+    form.addEventListener('change', showBar);
+    form.addEventListener('portfolio:dirty', showBar);
+    form.addEventListener('submit', hideBar);
+}
+
 function initContactChannelsEditor(options = {}) {
     if (!document || typeof document.getElementById !== 'function') return;
     const editor = document.getElementById('contactChannelsEditor');
@@ -5075,6 +5179,7 @@ function initContactChannelsEditor(options = {}) {
     const maxChannels = parseInt(editor.dataset.maxChannels || '6', 10) || 6;
     const countBadge = document.getElementById('contactChannelsCount');
     const emptyMsg = document.getElementById('noContactChannelsMsg');
+    const tableWrap = document.getElementById('contactChannelsTable');
     const template = document.getElementById('contactChannelEmptyTemplate');
     const placeholders = options.placeholders || _loadContactChannelPlaceholders();
 
@@ -5099,7 +5204,24 @@ function initContactChannelsEditor(options = {}) {
         const count = visibleRows.length;
         if (countBadge) countBadge.textContent = `${count} / ${maxChannels}`;
         if (emptyMsg) emptyMsg.classList.toggle('d-none', count > 0);
+        if (tableWrap) tableWrap.classList.toggle('d-none', count === 0);
         addBtn.disabled = count >= maxChannels;
+    };
+
+    const updateRowPreview = (row) => {
+        const previewEl = row.querySelector('.contact-channel-preview');
+        if (!previewEl) return;
+        const platformSelect = row.querySelector('.contact-channel-platform');
+        const customInput = row.querySelector('.contact-channel-custom-label');
+        const valueInput = row.querySelector('.contact-channel-value');
+        const platform = (platformSelect && platformSelect.value) || 'whatsapp';
+        const previewText = _resolveContactChannelPreview(
+            platform,
+            valueInput ? valueInput.value : '',
+            customInput ? customInput.value : ''
+        );
+        previewEl.textContent = previewText;
+        previewEl.classList.toggle('d-none', !previewText);
     };
 
     const syncPlatformRow = (row) => {
@@ -5114,6 +5236,7 @@ function initContactChannelsEditor(options = {}) {
         if (valueInput && placeholders[platform]) {
             valueInput.setAttribute('placeholder', placeholders[platform]);
         }
+        updateRowPreview(row);
     };
 
     const moveRow = (row, direction) => {
@@ -5136,6 +5259,7 @@ function initContactChannelsEditor(options = {}) {
             }
         }
         syncRowState();
+        _markPortfolioSettingsDirty(editor);
     };
 
     const bindRow = (row) => {
@@ -5143,6 +5267,8 @@ function initContactChannelsEditor(options = {}) {
         if (row.dataset) row.dataset.channelRowBound = 'true';
 
         const platformSelect = row.querySelector('.contact-channel-platform');
+        const customInput = row.querySelector('.contact-channel-custom-label');
+        const valueInput = row.querySelector('.contact-channel-value');
         const upBtn = row.querySelector('.contact-channel-move-up');
         const downBtn = row.querySelector('.contact-channel-move-down');
         const removeBtn = row.querySelector('.contact-channel-remove');
@@ -5150,7 +5276,22 @@ function initContactChannelsEditor(options = {}) {
         syncPlatformRow(row);
 
         if (platformSelect) {
-            platformSelect.addEventListener('change', () => syncPlatformRow(row));
+            platformSelect.addEventListener('change', () => {
+                syncPlatformRow(row);
+                _markPortfolioSettingsDirty(editor);
+            });
+        }
+        if (customInput) {
+            customInput.addEventListener('input', () => {
+                updateRowPreview(row);
+                _markPortfolioSettingsDirty(editor);
+            });
+        }
+        if (valueInput) {
+            valueInput.addEventListener('input', () => {
+                updateRowPreview(row);
+                _markPortfolioSettingsDirty(editor);
+            });
         }
         if (upBtn) {
             upBtn.addEventListener('click', () => moveRow(row, -1));
@@ -5164,6 +5305,7 @@ function initContactChannelsEditor(options = {}) {
                 if (delInput) delInput.checked = true;
                 row.classList.add('d-none', 'is-deleted');
                 syncRowState();
+                _markPortfolioSettingsDirty(editor);
             });
         }
     };
@@ -5193,6 +5335,7 @@ function initContactChannelsEditor(options = {}) {
         list.appendChild(newRow);
         bindRow(newRow);
         syncRowState();
+        _markPortfolioSettingsDirty(editor);
     });
 }
 
@@ -5225,6 +5368,22 @@ function initContactCopyChips() {
     const chips = document.querySelectorAll('.contact-copy-chip');
     if (!chips || chips.length === 0) return;
 
+    const showTransientStatus = (statusEl, message, durationMs) => {
+        if (!statusEl) return;
+        const seq = String((parseInt((statusEl.dataset && statusEl.dataset.copySeq) || '0', 10) || 0) + 1);
+        if (statusEl.dataset) statusEl.dataset.copySeq = seq;
+        statusEl.textContent = message;
+        statusEl.classList.remove('d-none');
+        if (durationMs > 0 && typeof setTimeout === 'function') {
+            setTimeout(() => {
+                if (statusEl.dataset && statusEl.dataset.copySeq === seq) {
+                    statusEl.textContent = '';
+                    statusEl.classList.add('d-none');
+                }
+            }, durationMs);
+        }
+    };
+
     chips.forEach((chip) => {
         if (chip.dataset && chip.dataset.copyBound === 'true') return;
         if (chip.dataset) chip.dataset.copyBound = 'true';
@@ -5234,7 +5393,10 @@ function initContactCopyChips() {
                 event.preventDefault();
             }
             const copyValue = (chip.dataset && chip.dataset.copyValue) || '';
+            const channelLabel = (chip.dataset && chip.dataset.channelLabel) || '';
             const defaultLabel = (chip.dataset && chip.dataset.defaultLabel) || '';
+            const isIconOnly = Boolean(chip.dataset && chip.dataset.iconOnly === 'true');
+            const isIdleHidden = Boolean(chip.dataset && chip.dataset.idleHidden === 'true');
             const textEl = typeof chip.querySelector === 'function'
                 ? chip.querySelector('.contact-copy-chip-text')
                 : null;
@@ -5259,25 +5421,48 @@ function initContactCopyChips() {
 
             if (copied) {
                 if (chip.dataset) chip.dataset.copyState = 'copied';
-                if (textEl) textEl.textContent = 'Copied!';
+                if (textEl) {
+                    textEl.classList.remove('d-none');
+                    textEl.textContent = 'Copied!';
+                }
                 if (statusEl) {
-                    statusEl.classList.add('d-none');
-                    statusEl.textContent = '';
+                    if (isIconOnly) {
+                        const copyNote = channelLabel
+                            ? `Copied ${channelLabel}: ${copyValue}`
+                            : `Copied: ${copyValue}`;
+                        showTransientStatus(statusEl, copyNote, 2500);
+                    } else {
+                        statusEl.classList.add('d-none');
+                        statusEl.textContent = '';
+                    }
                 }
                 if (typeof setTimeout === 'function') {
                     setTimeout(() => {
                         if (chip.dataset && chip.dataset.copyState === 'copied') {
                             delete chip.dataset.copyState;
-                            if (textEl && defaultLabel) textEl.textContent = defaultLabel;
+                            if (textEl) {
+                                if (isIdleHidden) {
+                                    textEl.textContent = '';
+                                    textEl.classList.add('d-none');
+                                } else if (defaultLabel) {
+                                    textEl.textContent = defaultLabel;
+                                }
+                            }
                         }
                     }, 2000);
                 }
             } else {
                 if (chip.dataset) chip.dataset.copyState = 'error';
-                if (textEl) textEl.textContent = 'Copy manually';
+                if (textEl) {
+                    textEl.classList.remove('d-none');
+                    textEl.textContent = 'Copy manually';
+                }
                 if (statusEl) {
-                    statusEl.textContent = `Could not copy automatically. Copy manually: ${copyValue}`;
-                    statusEl.classList.remove('d-none');
+                    showTransientStatus(
+                        statusEl,
+                        `Could not copy automatically. Copy manually: ${copyValue}`,
+                        0
+                    );
                 }
             }
         });
@@ -5290,7 +5475,9 @@ function initQuickContactModal() {
     if (!modalEl) return;
 
     const form = document.getElementById('quickContactForm');
-    const topicSelect = document.getElementById('quickContactTopic');
+    const topicInput = document.getElementById('quickContactTopic');
+    const topicBanner = document.getElementById('quickContactTopicBanner');
+    const messageInput = document.getElementById('quickContactMessage');
     const errorAlert = document.getElementById('quickContactErrorAlert');
     const successBox = document.getElementById('quickContactSuccessBox');
     const successMsg = document.getElementById('quickContactSuccessMsg');
@@ -5299,8 +5486,21 @@ function initQuickContactModal() {
     let pendingTopic = 'general';
 
     const applyTopic = (topic) => {
-        if (!topicSelect) return;
-        topicSelect.value = topic || 'general';
+        const resolved = topic || 'general';
+        if (topicInput) {
+            topicInput.value = resolved;
+        }
+        if (topicBanner) {
+            topicBanner.classList.toggle('d-none', resolved !== 'alternative_payment');
+        }
+        if (messageInput && messageInput.dataset) {
+            const nextPlaceholder = resolved === 'alternative_payment'
+                ? messageInput.dataset.altpayPlaceholder
+                : messageInput.dataset.generalPlaceholder;
+            if (nextPlaceholder) {
+                messageInput.setAttribute('placeholder', nextPlaceholder);
+            }
+        }
     };
 
     const showError = (msg) => {
@@ -5379,7 +5579,7 @@ function initQuickContactModal() {
             const payload = new URLSearchParams({
                 name: nameEl ? (nameEl.value || '') : '',
                 contact: contactEl ? (contactEl.value || '') : '',
-                topic: topicSelect ? (topicSelect.value || 'general') : 'general',
+                topic: topicInput ? (topicInput.value || 'general') : 'general',
                 message: messageEl ? (messageEl.value || '') : '',
                 timing_token: timingEl ? (timingEl.value || '') : '',
                 website: hpEl ? (hpEl.value || '') : '',
@@ -5391,7 +5591,7 @@ function initQuickContactModal() {
                 if (cookieCsrf) payload.set('csrfmiddlewaretoken', cookieCsrf);
             }
 
-            const originalLabel = submitBtn ? submitBtn.textContent : 'Send Inquiry';
+            const originalLabel = submitBtn ? submitBtn.textContent : 'Send Message';
             if (submitBtn) {
                 submitBtn.disabled = true;
                 submitBtn.textContent = 'Sending...';
@@ -5433,7 +5633,7 @@ function initQuickContactModal() {
             } finally {
                 if (submitBtn) {
                     submitBtn.disabled = false;
-                    submitBtn.textContent = originalLabel || 'Send Inquiry';
+                    submitBtn.textContent = originalLabel || 'Send Message';
                 }
             }
         });
@@ -5480,6 +5680,7 @@ if (typeof document !== 'undefined') {
         initScheduleModal();
         initOverrideScheduleModal();
         initCalendarView();
+        initPortfolioSettingsDirtyBar();
         initContactChannelsEditor();
         initContactCopyChips();
         initQuickContactModal();
@@ -5545,6 +5746,7 @@ if (typeof module !== 'undefined' && module.exports) {
         initOverrideScheduleModal,
         initTabUrlPersistence,
         initTableScrollCues,
+        initPortfolioSettingsDirtyBar,
         initContactChannelsEditor,
         initContactCopyChips,
         initQuickContactModal,

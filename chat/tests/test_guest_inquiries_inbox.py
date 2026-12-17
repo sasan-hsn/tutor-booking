@@ -63,19 +63,24 @@ class TeacherGuestInquiriesInboxTests(RoleTestCase):
     def test_teacher_can_view_filter_resolve_and_reopen_guest_inquiries(self):
         inquiries_url = reverse("chat:guest_inquiries")
 
-        # Default view shows open inquiries
+        # Default view shows open inquiries with clean editorial list & neutral Copy label
         res_open = self.teacher_client.get(inquiries_url)
         self.assertEqual(res_open.status_code, 200)
+        self.assertContains(res_open, "guest-inquiries-list")
         self.assertContains(res_open, "Mei-Ling Wu")
         self.assertContains(res_open, "Alternative payment")
-        self.assertContains(res_open, "LINE: meiling_tw")
+        self.assertContains(res_open, "Copy: LINE: meiling_tw")
+        self.assertNotContains(res_open, "guest-inquiry-resolved-tag")
+        self.assertNotContains(res_open, "General question")
         self.assertNotContains(res_open, "Kenji Sato")
 
-        # ?status=resolved shows resolved inquiries
+        # ?status=resolved shows resolved inquiries with Reply via Email link
         res_resolved = self.teacher_client.get(f"{inquiries_url}?status=resolved")
         self.assertEqual(res_resolved.status_code, 200)
         self.assertContains(res_resolved, "Kenji Sato")
+        self.assertContains(res_resolved, "Reply via Email")
         self.assertContains(res_resolved, 'href="mailto:kenji@example.com"')
+        self.assertContains(res_resolved, "guest-inquiry-resolved-tag")
         self.assertNotContains(res_resolved, "Mei-Ling Wu")
 
         # ?status=all shows both

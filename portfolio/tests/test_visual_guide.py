@@ -88,6 +88,9 @@ class VisualGuideViewTests(RoleTestCase):
             kwargs={"username": self.teacher_user.username},
         )
 
+        expected_cta = (
+            f"Message {self.teacher_user.teacher_profile.display_name} directly"
+        )
         guest_res = self.client.get(reverse("portfolio:visual_guide"))
         self.assertEqual(guest_res.status_code, 200)
         guest_html = guest_res.content.decode()
@@ -95,7 +98,7 @@ class VisualGuideViewTests(RoleTestCase):
         self.assertIn("$1.00", guest_html)
         self.assertIn("best direct rate", guest_html.lower())
         self.assertIn("Prefer another payment method?", guest_html)
-        self.assertIn("Message the teacher to coordinate an alternative", guest_html)
+        self.assertIn(expected_cta, guest_html)
         self.assertIn('href="#contact"', guest_html)
         self.assertIn('data-bs-target="#quickContactModal"', guest_html)
         self.assertIn('data-quick-contact-topic="alternative_payment"', guest_html)
@@ -105,4 +108,9 @@ class VisualGuideViewTests(RoleTestCase):
         self.assertEqual(student_res.status_code, 200)
         student_html = student_res.content.decode()
         self.assertIn(f'href="{start_url}?draft=', student_html)
-        self.assertIn("Message the teacher to coordinate an alternative", student_html)
+        self.assertIn(expected_cta, student_html)
+
+        teacher_res = self.teacher_client.get(reverse("portfolio:visual_guide"))
+        self.assertEqual(teacher_res.status_code, 200)
+        teacher_html = teacher_res.content.decode()
+        self.assertIn("Edit Contact Channels", teacher_html)

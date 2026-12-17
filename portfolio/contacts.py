@@ -27,7 +27,7 @@ CHANNEL_PLATFORM_LABELS = {
 CHANNEL_PLATFORM_PLACEHOLDERS = {
     "whatsapp": "+1 555-123-4567 or https://wa.me/...",
     "line": "LINE ID or https://line.me/ti/p/...",
-    "wechat": "WeChat ID (e.g. MaryEnglishWX)",
+    "wechat": "WeChat ID (e.g. your_wechat_id)",
     "zalo": "Zalo ID / phone or https://zalo.me/...",
     "telegram": "@username or https://t.me/username",
     "instagram": "@username or https://instagram.com/username",

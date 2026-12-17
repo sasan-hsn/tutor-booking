@@ -14,23 +14,23 @@
     </div>
 
     <div class="guest-inquiries-body p-3 p-md-4 flex-grow-1 overflow-auto">
-        <div class="mx-auto" style="max-width: 880px;">
+        <div class="mx-auto" style="max-width: 820px;">
             <div class="d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2 mb-3">
                 <div>
                     <h1 class="h5 fw-bold mb-0">Guest Inquiries</h1>
-                    <p class="small text-muted mb-0">Pre-registration questions and alternative payment requests from visitors.</p>
+                    <p class="small text-muted mb-0">Questions and payment requests from unregistered visitors.</p>
                 </div>
-                <div class="btn-group btn-group-sm" role="group" aria-label="Filter guest inquiries">
+                <div class="guest-inquiries-filters" role="group" aria-label="Filter guest inquiries">
                     <a href="{% url 'chat:guest_inquiries' %}?status=open"
-                       class="btn {% if status_filter == 'open' %}btn-primary{% else %}btn-outline-secondary{% endif %} tabular-nums">
+                       class="guest-inquiries-filter-pill tabular-nums {% if status_filter == 'open' %}is-active{% endif %}">
                         Open ({{ open_count }})
                     </a>
                     <a href="{% url 'chat:guest_inquiries' %}?status=resolved"
-                       class="btn {% if status_filter == 'resolved' %}btn-primary{% else %}btn-outline-secondary{% endif %} tabular-nums">
+                       class="guest-inquiries-filter-pill tabular-nums {% if status_filter == 'resolved' %}is-active{% endif %}">
                         Resolved ({{ resolved_count }})
                     </a>
                     <a href="{% url 'chat:guest_inquiries' %}?status=all"
-                       class="btn {% if status_filter == 'all' %}btn-primary{% else %}btn-outline-secondary{% endif %} tabular-nums">
+                       class="guest-inquiries-filter-pill tabular-nums {% if status_filter == 'all' %}is-active{% endif %}">
                         All ({{ total_count }})
                     </a>
                 </div>
@@ -44,86 +44,89 @@
             </div>
             {% endif %}
 
-            <div id="guestInquiriesCopyStatus" class="contact-copy-status small text-muted mb-3 d-none" role="status" aria-live="polite"></div>
+            <div id="guestInquiriesCopyStatus" class="contact-copy-status small text-muted mb-2 d-none" role="status" aria-live="polite"></div>
 
             {% if inquiries %}
-            <div class="d-flex flex-column gap-3">
+            <div class="guest-inquiries-list">
                 {% for inquiry in inquiries %}
-                <article class="card guest-inquiry-card shadow-sm" data-inquiry-id="{{ inquiry.id }}">
-                    <div class="card-body p-3 p-md-4">
-                        <div class="d-flex flex-column flex-sm-row align-items-sm-start justify-content-between gap-2 mb-2">
-                            <div class="min-w-0">
-                                <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
-                                    <h2 class="h6 fw-bold mb-0">{{ inquiry.name }}</h2>
-                                    {% if inquiry.topic == 'alternative_payment' %}
-                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">{{ inquiry.get_topic_display }}</span>
-                                    {% else %}
-                                    <span class="badge text-bg-light border">{{ inquiry.get_topic_display }}</span>
-                                    {% endif %}
-                                    {% if inquiry.is_resolved %}
-                                    <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">Resolved</span>
-                                    {% else %}
-                                    <span class="badge bg-primary-subtle text-primary-brand border border-primary-subtle">Open</span>
-                                    {% endif %}
-                                </div>
-                                <div class="small text-muted">
-                                    Received {{ inquiry.created_at|local_date_time:user|date:"M j, Y · g:i A" }}
-                                    {% if inquiry.is_resolved and inquiry.resolved_at %}
-                                    &middot; Resolved {{ inquiry.resolved_at|local_date_time:user|date:"M j, Y" }}
-                                    {% endif %}
-                                </div>
-                            </div>
-
-                            <form method="post" action="{% url 'chat:toggle_guest_inquiry_resolved' inquiry_id=inquiry.id %}" class="flex-shrink-0">
-                                {% csrf_token %}
-                                <input type="hidden" name="status" value="{{ status_filter }}">
-                                {% if inquiry.is_resolved %}
-                                <input type="hidden" name="action" value="reopen">
-                                <button type="submit" class="btn btn-sm btn-outline-secondary">
-                                    <i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i>Reopen
-                                </button>
-                                {% else %}
-                                <input type="hidden" name="action" value="resolve">
-                                <button type="submit" class="btn btn-sm btn-outline-success">
-                                    <i class="bi bi-check2-circle me-1" aria-hidden="true"></i>Mark Resolved
-                                </button>
-                                {% endif %}
-                            </form>
+                <article class="guest-inquiry-item" data-inquiry-id="{{ inquiry.id }}">
+                    <div class="d-flex flex-column flex-sm-row align-items-sm-baseline justify-content-between gap-1 gap-sm-3 mb-2">
+                        <div class="d-flex align-items-center flex-wrap gap-2 min-w-0">
+                            <h2 class="h6 fw-bold mb-0">{{ inquiry.name }}</h2>
+                            {% if inquiry.topic == 'alternative_payment' %}
+                            <span class="guest-inquiry-topic-accent">{{ inquiry.get_topic_display }}</span>
+                            {% elif inquiry.topic != 'general' %}
+                            <span class="small text-muted">· {{ inquiry.get_topic_display }}</span>
+                            {% endif %}
+                            {% if inquiry.is_resolved %}
+                            <span class="guest-inquiry-resolved-tag">Resolved</span>
+                            {% endif %}
                         </div>
+                        <div class="small text-muted flex-shrink-0">
+                            Received {{ inquiry.created_at|local_date_time:user|date:"M j, Y · g:i A" }}
+                            {% if inquiry.is_resolved and inquiry.resolved_at %}
+                            &middot; Resolved {{ inquiry.resolved_at|local_date_time:user|date:"M j, Y" }}
+                            {% endif %}
+                        </div>
+                    </div>
 
-                        <div class="d-flex align-items-center flex-wrap gap-2 mb-3">
-                            <span class="small fw-semibold text-muted">Reply contact:</span>
+                    <p class="guest-inquiry-message mb-3">
+                        {{ inquiry.message|linebreaksbr }}
+                    </p>
+
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                        <div class="min-w-0">
                             {% with reply_email=inquiry.get_valid_reply_email %}
                             {% if reply_email %}
-                            <a href="mailto:{{ reply_email }}" class="quick-contact-channel-chip text-decoration-none">
-                                <i class="bi bi-envelope-fill" aria-hidden="true"></i>
-                                <span>{{ reply_email }}</span>
+                            <a href="mailto:{{ reply_email }}" class="guest-inquiry-primary-action text-decoration-none">
+                                <i class="bi bi-envelope-fill flex-shrink-0" aria-hidden="true"></i>
+                                <span class="text-nowrap flex-shrink-0">Reply via Email</span>
+                                <span class="guest-inquiry-action-detail text-truncate">({{ reply_email }})</span>
                             </a>
                             {% else %}
-                            {% include "portfolio/partials/_contact_copy_chip.html" with copy_value=inquiry.contact display_value=inquiry.contact only %}
+                            <button type="button"
+                                class="guest-inquiry-primary-action contact-copy-chip"
+                                data-copy-value="{{ inquiry.contact }}"
+                                data-default-label=""
+                                data-idle-hidden="true"
+                                aria-label="Copy contact {{ inquiry.contact }}">
+                                <i class="bi bi-clipboard flex-shrink-0" aria-hidden="true"></i>
+                                <span class="guest-inquiry-copy-val text-truncate">Copy: {{ inquiry.contact }}</span>
+                                <span class="guest-inquiry-copy-badge contact-copy-chip-text d-none"></span>
+                            </button>
                             {% endif %}
                             {% endwith %}
                         </div>
 
-                        <div class="guest-inquiry-message rounded-3 p-3 bg-light-subtle border small">
-                            {{ inquiry.message|linebreaksbr }}
-                        </div>
+                        <form method="post" action="{% url 'chat:toggle_guest_inquiry_resolved' inquiry_id=inquiry.id %}" class="flex-shrink-0">
+                            {% csrf_token %}
+                            <input type="hidden" name="status" value="{{ status_filter }}">
+                            {% if inquiry.is_resolved %}
+                            <input type="hidden" name="action" value="reopen">
+                            <button type="submit" class="btn btn-sm btn-outline-secondary guest-inquiry-secondary-action">
+                                <i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i>Reopen
+                            </button>
+                            {% else %}
+                            <input type="hidden" name="action" value="resolve">
+                            <button type="submit" class="btn btn-sm btn-outline-secondary guest-inquiry-secondary-action">
+                                <i class="bi bi-check2 me-1" aria-hidden="true"></i>Mark Resolved
+                            </button>
+                            {% endif %}
+                        </form>
                     </div>
                 </article>
                 {% endfor %}
             </div>
             {% else %}
-            <div class="card guest-inquiry-card shadow-sm">
-                <div class="card-body p-5 text-center text-muted">
-                    <i class="bi bi-envelope-open fs-1 d-block mb-3 text-secondary" aria-hidden="true"></i>
-                    {% if status_filter == 'resolved' %}
-                    <h2 class="h6 fw-semibold text-secondary mb-1">No resolved guest inquiries</h2>
-                    <p class="small mb-0">Inquiries you mark as resolved will be archived here for reference.</p>
-                    {% else %}
-                    <h2 class="h6 fw-semibold text-secondary mb-1">No open guest inquiries</h2>
-                    <p class="small mb-0">When visitors send a message via Quick Contact, it will appear here and notify you by email.</p>
-                    {% endif %}
-                </div>
+            <div class="guest-inquiries-empty text-center text-muted p-5">
+                <i class="bi bi-envelope-open fs-1 d-block mb-3 text-secondary" aria-hidden="true"></i>
+                {% if status_filter == 'resolved' %}
+                <h2 class="h6 fw-semibold text-secondary mb-1">No resolved guest inquiries</h2>
+                <p class="small mb-0">Inquiries you mark as resolved will appear here for reference.</p>
+                {% else %}
+                <h2 class="h6 fw-semibold text-secondary mb-1">No open guest inquiries</h2>
+                <p class="small mb-0">When visitors send a message via Quick Contact, it will appear here and notify you by email.</p>
+                {% endif %}
             </div>
             {% endif %}
         </div>

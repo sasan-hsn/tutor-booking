@@ -3464,6 +3464,9 @@ describe('Contact Channels Settings Editor', () => {
         removeBtn.type = 'button';
         removeBtn.className = 'contact-channel-remove';
 
+        const previewEl = doc.createElement('div');
+        previewEl.className = 'contact-channel-preview';
+
         row.appendChild(idInput);
         row.appendChild(orderInput);
         row.appendChild(deleteInput);
@@ -3473,11 +3476,19 @@ describe('Contact Channels Settings Editor', () => {
         row.appendChild(upBtn);
         row.appendChild(downBtn);
         row.appendChild(removeBtn);
+        row.appendChild(previewEl);
         return row;
     }
 
     function buildEditorDom(initialRows = []) {
         const doc = new MockDocument();
+        const form = doc.createElement('form');
+        form.id = 'portfolioSettingsForm';
+
+        const stickyBar = doc.createElement('div');
+        stickyBar.id = 'portfolioStickySaveBar';
+        stickyBar.className = 'd-none';
+
         const editor = doc.createElement('div');
         editor.id = 'contactChannelsEditor';
         editor.dataset.maxChannels = '6';
@@ -3487,11 +3498,15 @@ describe('Contact Channels Settings Editor', () => {
         totalInput.name = 'channels-TOTAL_FORMS';
         totalInput.value = String(initialRows.length);
 
+        const tableWrap = doc.createElement('div');
+        tableWrap.id = 'contactChannelsTable';
+
         const list = doc.createElement('div');
         list.id = 'contactChannelsList';
         initialRows.forEach((cfg, idx) => {
             list.appendChild(createChannelRow(doc, idx, cfg));
         });
+        tableWrap.appendChild(list);
 
         const addBtn = doc.createElement('button');
         addBtn.id = 'addContactChannelBtn';
@@ -3516,20 +3531,22 @@ describe('Contact Channels Settings Editor', () => {
 
         editor.appendChild(totalInput);
         editor.appendChild(countBadge);
-        editor.appendChild(list);
+        editor.appendChild(tableWrap);
         editor.appendChild(addBtn);
+        form.appendChild(editor);
+        form.appendChild(stickyBar);
         doc.appendChild(placeholdersScript);
         doc.appendChild(emptyTemplate);
-        doc.appendChild(editor);
+        doc.appendChild(form);
 
-        return { doc, editor, totalInput, list, addBtn, countBadge, emptyTemplate };
+        return { doc, form, stickyBar, editor, tableWrap, totalInput, list, addBtn, countBadge, emptyTemplate };
     }
 
     test('adds rows up to 6-channel cap, disables Add at 6, and re-enables when removed', () => {
-        const { initContactChannelsEditor } = require('./main.js');
+        const { initContactChannelsEditor, initPortfolioSettingsDirtyBar } = require('./main.js');
         assert.strictEqual(typeof initContactChannelsEditor, 'function');
 
-        const { doc, totalInput, list, addBtn, countBadge } = buildEditorDom([
+        const { doc, stickyBar, totalInput, list, addBtn, countBadge } = buildEditorDom([
             { id: '1', platform: 'whatsapp', value: '+15551234567', sortOrder: 0 },
             { id: '2', platform: 'line', value: 'mary_line', sortOrder: 1 },
             { id: '3', platform: 'wechat', value: 'MaryWX', sortOrder: 2 },
@@ -3538,15 +3555,21 @@ describe('Contact Channels Settings Editor', () => {
         ]);
         global.document = doc;
 
+        initPortfolioSettingsDirtyBar();
         initContactChannelsEditor({
             createRowFromTemplate: (_template, idx) => createChannelRow(doc, idx, { platform: 'whatsapp' }),
         });
 
+        assert.strictEqual(stickyBar.classList.contains('d-none'), true);
+        assert.strictEqual(list.children[0].querySelector('.contact-channel-preview').textContent, 'Opens link: https://wa.me/15551234567');
+        assert.ok(list.children[1].querySelector('.contact-channel-preview').textContent.includes('1-tap copy ID'));
+
         assert.strictEqual(addBtn.disabled, false);
         assert.strictEqual(countBadge.textContent, '5 / 6');
 
-        // Add 6th row -> Add button becomes disabled
+        // Add 6th row -> Add button becomes disabled & sticky save bar activates
         addBtn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(stickyBar.classList.contains('d-none'), false);
         assert.strictEqual(totalInput.value, '6');
         assert.strictEqual(countBadge.textContent, '6 / 6');
         assert.strictEqual(addBtn.disabled, true);
@@ -3565,31 +3588,34 @@ describe('Contact Channels Settings Editor', () => {
         assert.strictEqual(addBtn.disabled, false);
     });
 
-    test('reorders rows up/down, updates sort_order inputs, and toggles Other custom label', () => {
-        const { initContactChannelsEditor } = require('./main.js');
-        const { doc, list } = buildEditorDom([
+    test('reorders rows up/down, updates sort_order inputs, toggles Other custom label, and marks form dirty', () => {
+        const { initContactChannelsEditor, initPortfolioSettingsDirtyBar } = require('./main.js');
+        const { doc, stickyBar, list } = buildEditorDom([
             { id: '10', platform: 'line', value: 'line_1', sortOrder: 0 },
             { id: '11', platform: 'wechat', value: 'wx_2', sortOrder: 1 },
         ]);
         global.document = doc;
 
+        initPortfolioSettingsDirtyBar();
         initContactChannelsEditor({
             createRowFromTemplate: (_template, idx) => createChannelRow(doc, idx, { platform: 'whatsapp' }),
         });
 
+        assert.strictEqual(stickyBar.classList.contains('d-none'), true);
         const firstRow = list.children[0];
         const secondRow = list.children[1];
         assert.strictEqual(firstRow.querySelector('.contact-channel-move-up').disabled, true);
         assert.strictEqual(secondRow.querySelector('.contact-channel-move-down').disabled, true);
 
-        // Move second row up
+        // Move second row up -> updates order and activates sticky save bar
         secondRow.querySelector('.contact-channel-move-up').dispatchEvent({ type: 'click' });
+        assert.strictEqual(stickyBar.classList.contains('d-none'), false);
         assert.strictEqual(list.children[0], secondRow);
         assert.strictEqual(list.children[1], firstRow);
         assert.strictEqual(secondRow.querySelector('.contact-channel-order').value, '0');
         assert.strictEqual(firstRow.querySelector('.contact-channel-order').value, '1');
 
-        // Switching platform to 'other' reveals custom label wrap and updates placeholder
+        // Switching platform to 'other' reveals custom label wrap, updates placeholder, and live preview
         const platformSelect = secondRow.querySelector('.contact-channel-platform');
         platformSelect.value = 'other';
         platformSelect.dispatchEvent({ type: 'change' });
@@ -3598,6 +3624,7 @@ describe('Contact Channels Settings Editor', () => {
             secondRow.querySelector('.contact-channel-value').getAttribute('placeholder'),
             'Handle/ID or https://...'
         );
+        assert.ok(secondRow.querySelector('.contact-channel-preview').textContent.includes('custom label'));
     });
 });
 
@@ -3698,9 +3725,42 @@ describe('Contact Copy Chips and Quick Contact Modal', () => {
         await new Promise((r) => setTimeout(r, 10));
         assert.strictEqual(scopedStatus.classList.contains('d-none'), false);
         assert.ok(scopedStatus.textContent.includes('LineScoped99'));
+
+        // Footer icon-only button shows toast text on copy success without replacing SVG markup
+        const footerScope = doc.createElement('footer');
+        footerScope.className = 'contact-copy-scope';
+        const footerStatus = doc.createElement('div');
+        footerStatus.id = 'footerCopyStatus';
+        footerStatus.className = 'contact-copy-status d-none';
+        const iconBtn = doc.createElement('button');
+        iconBtn.className = 'footer-social-icon contact-copy-chip';
+        iconBtn.dataset.copyValue = 'maryfeiz';
+        iconBtn.dataset.channelLabel = 'LINE';
+        iconBtn.dataset.iconOnly = 'true';
+        footerScope.appendChild(iconBtn);
+        footerScope.appendChild(footerStatus);
+        doc.appendChild(footerScope);
+
+        Object.defineProperty(global, 'navigator', {
+            configurable: true,
+            value: {
+                clipboard: {
+                    writeText: async (txt) => {
+                        copiedArg = txt;
+                    },
+                },
+            },
+        });
+        initContactCopyChips();
+        await iconBtn.dispatchEvent({ type: 'click', preventDefault() {} });
+        await new Promise((r) => setTimeout(r, 10));
+        assert.strictEqual(copiedArg, 'maryfeiz');
+        assert.strictEqual(iconBtn.dataset.copyState, 'copied');
+        assert.strictEqual(footerStatus.classList.contains('d-none'), false);
+        assert.ok(footerStatus.textContent.includes('Copied LINE: maryfeiz'));
     });
 
-    test('Quick Contact Modal pre-tags Alternative payment and resets topic when reopened from generic Contact', () => {
+    test('Quick Contact Modal pre-tags Alternative payment banner/placeholder and resets topic on Contact', () => {
         const { initQuickContactModal } = require('./main.js');
         assert.strictEqual(typeof initQuickContactModal, 'function');
 
@@ -3708,16 +3768,26 @@ describe('Contact Copy Chips and Quick Contact Modal', () => {
         const modal = doc.createElement('div');
         modal.id = 'quickContactModal';
 
+        const topicBanner = doc.createElement('div');
+        topicBanner.id = 'quickContactTopicBanner';
+        topicBanner.className = 'd-none';
+
         const form = doc.createElement('form');
         form.id = 'quickContactForm';
-        const topicSelect = doc.createElement('select');
-        topicSelect.id = 'quickContactTopic';
-        topicSelect.name = 'topic';
-        topicSelect.value = 'general';
+        const topicInput = doc.createElement('input');
+        topicInput.type = 'hidden';
+        topicInput.id = 'quickContactTopic';
+        topicInput.name = 'topic';
+        topicInput.value = 'general';
 
         const nameInput = doc.createElement('input');
         nameInput.id = 'quickContactName';
         nameInput.value = 'Alice';
+
+        const messageInput = doc.createElement('textarea');
+        messageInput.id = 'quickContactMessage';
+        messageInput.dataset.generalPlaceholder = 'General goal placeholder';
+        messageInput.dataset.altpayPlaceholder = 'Preferred payment placeholder';
 
         const errorBox = doc.createElement('div');
         errorBox.id = 'quickContactErrorAlert';
@@ -3726,8 +3796,10 @@ describe('Contact Copy Chips and Quick Contact Modal', () => {
         const successBox = doc.createElement('div');
         successBox.id = 'quickContactSuccessBox';
 
-        form.appendChild(topicSelect);
+        form.appendChild(topicInput);
         form.appendChild(nameInput);
+        form.appendChild(messageInput);
+        modal.appendChild(topicBanner);
         modal.appendChild(errorBox);
         modal.appendChild(successBox);
         modal.appendChild(form);
@@ -3754,20 +3826,25 @@ describe('Contact Copy Chips and Quick Contact Modal', () => {
 
         initQuickContactModal();
 
-        // Click "Prefer another payment method?" -> pre-tags alternative_payment
+        // Click "Prefer another payment method?" -> sets alternative_payment, shows banner, updates placeholder
         altTrigger.dispatchEvent({ type: 'click' });
-        assert.strictEqual(topicSelect.value, 'alternative_payment');
+        assert.strictEqual(topicInput.value, 'alternative_payment');
+        assert.strictEqual(topicBanner.classList.contains('d-none'), false);
+        assert.strictEqual(messageInput.getAttribute('placeholder'), 'Preferred payment placeholder');
 
-        // Bootstrap show.bs.modal with relatedTarget genericTrigger -> resets back to general & clears old alerts
+        // Bootstrap show.bs.modal with relatedTarget genericTrigger -> resets back to general & hides banner
         modal.dispatchEvent({ type: 'show.bs.modal', relatedTarget: genericTrigger });
-        assert.strictEqual(topicSelect.value, 'general');
+        assert.strictEqual(topicInput.value, 'general');
+        assert.strictEqual(topicBanner.classList.contains('d-none'), true);
+        assert.strictEqual(messageInput.getAttribute('placeholder'), 'General goal placeholder');
         assert.strictEqual(errorBox.classList.contains('d-none'), true);
         assert.strictEqual(successBox.classList.contains('d-none'), true);
         assert.strictEqual(form.classList.contains('d-none'), false);
 
-        // Close modal and reopen via generic click without relatedTarget -> defaults to general
+        // Close modal -> resets to general
         modal.dispatchEvent({ type: 'hidden.bs.modal' });
-        assert.strictEqual(topicSelect.value, 'general');
+        assert.strictEqual(topicInput.value, 'general');
+        assert.strictEqual(topicBanner.classList.contains('d-none'), true);
     });
 
     test('Quick Contact Modal submits asynchronously and renders success or inline errors', async () => {

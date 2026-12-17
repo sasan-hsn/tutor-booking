@@ -160,18 +160,18 @@ class ContactChannelForm(forms.ModelForm):
         fields = ["platform", "custom_label", "value", "sort_order"]
         widgets = {
             "platform": forms.Select(
-                attrs={"class": "form-select form-select-sm contact-channel-platform"}
+                attrs={"class": "form-select contact-channel-platform"}
             ),
             "custom_label": forms.TextInput(
                 attrs={
-                    "class": "form-control form-control-sm contact-channel-custom-label",
-                    "placeholder": "Platform name (e.g. Viber)",
+                    "class": "form-control contact-channel-custom-label",
+                    "placeholder": "Label (e.g. Viber)",
                     "maxlength": "40",
                 }
             ),
             "value": forms.TextInput(
                 attrs={
-                    "class": "form-control form-control-sm contact-channel-value",
+                    "class": "form-control contact-channel-value",
                     "placeholder": CHANNEL_PLATFORM_PLACEHOLDERS["whatsapp"],
                     "maxlength": "255",
                 }

@@ -659,12 +659,13 @@ class LandingPageRatesClarityAndFallbackTests(RoleTestCase):
             "chat:start_conversation",
             kwargs={"username": self.teacher_user.username},
         )
+        expected_cta = f"Message {self.teacher.display_name} directly"
         response = self.student_client.get(reverse("portfolio:landing_page"))
         self.assertEqual(response.status_code, 200)
         html = response.content.decode()
         self.assertIn("Prefer another payment method?", html)
         self.assertIn(f'href="{start_url}?draft=', html)
-        self.assertIn("Message the teacher to coordinate an alternative", html)
+        self.assertIn(expected_cta, html)
         # Only #topUpModal carries the general wallet minimum; #rates stays clean
         rates_start = html.index('id="rates"')
         rates_end = html.index("</section>", rates_start)
@@ -672,6 +673,20 @@ class LandingPageRatesClarityAndFallbackTests(RoleTestCase):
         self.assertNotIn("rates-payment-strip", rates_html)
         self.assertIn(f'href="{start_url}?draft=', rates_html)
         self.assertNotIn('data-bs-target="#quickContactModal"', rates_html)
+
+        # Teacher preview links to Portfolio Contact Settings rather than inviting self-inquiry
+        teacher_res = self.teacher_client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(teacher_res.status_code, 200)
+        teacher_html = teacher_res.content.decode()
+        teacher_rates = teacher_html[
+            teacher_html.index('id="rates"') : teacher_html.index(
+                "</section>", teacher_html.index('id="rates"')
+            )
+        ]
+        self.assertIn("Edit Contact Channels", teacher_rates)
+        self.assertNotIn(
+            'data-quick-contact-topic="alternative_payment"', teacher_rates
+        )
 
 
 class LandingPageNextAvailableTimesTests(RoleTestCase):
