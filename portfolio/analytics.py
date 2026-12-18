@@ -67,6 +67,19 @@ def get_visitor_id_from_request(request) -> uuid.UUID | None:
     return parse_visitor_id(request.COOKIES.get(VISITOR_COOKIE_NAME))
 
 
+def resolve_or_mint_visitor_id(
+    request,
+) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    """Return `(visitor_uuid, minted_uuid)` for non-teacher requests."""
+    if is_teacher_request(request):
+        return None, None
+    existing = get_visitor_id_from_request(request)
+    if existing is not None:
+        return existing, None
+    minted = uuid.uuid4()
+    return minted, minted
+
+
 def set_visitor_cookie(request, response, visitor_uuid: uuid.UUID) -> None:
     """Set the anonymous first-party visitor_id cookie on an HTTP response."""
     response.set_cookie(
@@ -87,15 +100,9 @@ def prepare_public_csrf_token(request) -> None:
 
 def ensure_visitor_cookie(request, response) -> uuid.UUID | None:
     """Issue a first-party visitor_id cookie if absent or invalid (skipping teachers)."""
-    if is_teacher_request(request):
-        return None
-
-    existing = get_visitor_id_from_request(request)
-    if existing is not None:
-        return existing
-
-    visitor_uuid = uuid.uuid4()
-    set_visitor_cookie(request, response, visitor_uuid)
+    visitor_uuid, minted = resolve_or_mint_visitor_id(request)
+    if minted is not None:
+        set_visitor_cookie(request, response, minted)
     return visitor_uuid
 
 
@@ -220,12 +227,6 @@ def parse_beacon_payload(request) -> dict:
         if getattr(request, "FILES", None):
             raise BeaconValidationError("File uploads are not allowed.")
         data = request.POST
-        approx_size = sum(
-            len(str(k).encode("utf-8")) + len(str(v).encode("utf-8"))
-            for k, v in data.items()
-        )
-        if approx_size > MAX_BEACON_BODY_BYTES:
-            raise BeaconValidationError("Payload too large.")
         allowed_top_keys = {
             "csrfmiddlewaretoken",
             "event_name",
@@ -235,6 +236,15 @@ def parse_beacon_payload(request) -> dict:
         }
         if set(data.keys()) - allowed_top_keys:
             raise BeaconValidationError("Unsupported payload fields.")
+        total_bytes = 0
+        for key, values in data.lists():
+            if len(values) > 1:
+                raise BeaconValidationError("Duplicate payload fields are not allowed.")
+            key_bytes = len(str(key).encode("utf-8"))
+            for val in values:
+                total_bytes += key_bytes + len(str(val).encode("utf-8"))
+                if total_bytes > MAX_BEACON_BODY_BYTES:
+                    raise BeaconValidationError("Payload too large.")
 
     event_name = (data.get("event_name") or "").strip()
     if event_name not in FunnelEvent.FRONTEND_EVENT_NAMES:
@@ -261,16 +271,15 @@ def record_funnel_event(
     utm_source: str = "",
     referrer_domain: str = "",
     metadata: dict | None = None,
-    created_at=None,
 ) -> tuple[FunnelEvent | None, bool]:
     """
-    Persist a FunnelEvent row, deduplicating daily view events atomically.
+    Persist a FunnelEvent row inside an atomic savepoint, deduplicating daily view events.
     Returns `(event, created)` where `created` is False if deduplicated.
     """
     if tenant is None:
         return None, False
 
-    ts = created_at or timezone.now()
+    ts = timezone.now()
     event_date = ts.astimezone(dt_timezone.utc).date()
     user_obj = (
         user
@@ -283,39 +292,27 @@ def record_funnel_event(
     is_daily_view = (
         event_name in FunnelEvent.VIEW_EVENT_NAMES and visitor_id is not None
     )
-    if is_daily_view:
-        try:
-            with transaction.atomic():
-                event = FunnelEvent.objects.create(
-                    tenant=tenant,
-                    event_name=event_name,
-                    visitor_id=visitor_id,
-                    user=user_obj,
-                    utm_source=utm_source or "",
-                    referrer_domain=referrer_domain or "",
-                    metadata=metadata or {},
-                    created_at=ts,
-                    event_date=event_date,
-                )
-                return event, True
-        except IntegrityError:
+    try:
+        with transaction.atomic():
+            event = FunnelEvent.objects.create(
+                tenant=tenant,
+                event_name=event_name,
+                visitor_id=visitor_id,
+                user=user_obj,
+                utm_source=utm_source or "",
+                referrer_domain=referrer_domain or "",
+                metadata=metadata or {},
+                created_at=ts,
+                event_date=event_date,
+            )
+            return event, True
+    except IntegrityError:
+        if is_daily_view:
             return None, False
-
-    event = FunnelEvent.objects.create(
-        tenant=tenant,
-        event_name=event_name,
-        visitor_id=visitor_id,
-        user=user_obj,
-        utm_source=utm_source or "",
-        referrer_domain=referrer_domain or "",
-        metadata=metadata or {},
-        created_at=ts,
-        event_date=event_date,
-    )
-    return event, True
+        raise
 
 
-def _get_default_tenant_safe():
+def _get_default_tenant():
     from accounts.legal import get_default_tenant
 
     return get_default_tenant()
@@ -353,11 +350,12 @@ def resolve_visitor_id_for_user(
     *,
     tenant,
     user=None,
+    visitor_id: uuid.UUID | None = None,
     request=None,
-    prefer_signup_visitor: bool = False,
+    prefer_signup_visitor: bool = True,
 ) -> uuid.UUID | None:
-    """Resolve the visitor_id UUID from the HTTP cookie and/or prior user FunnelEvents."""
-    req_visitor = get_visitor_id_from_request(request)
+    """Resolve the visitor_id UUID, preferring the user's signup visitor_id when requested."""
+    req_visitor = visitor_id or get_visitor_id_from_request(request)
 
     user_visitor = None
     if tenant is not None and user is not None and getattr(user, "pk", None):
@@ -429,14 +427,15 @@ def safe_record_backend_funnel_event(
     prefer_signup_visitor: bool = True,
     metadata: dict | None = None,
 ) -> FunnelEvent | None:
-    """Safely record an authoritative backend FunnelEvent without disrupting caller flows."""
+    """Safely record an authoritative backend FunnelEvent inside its own DB savepoint."""
     try:
-        resolved_tenant = tenant or _get_default_tenant_safe()
+        resolved_tenant = tenant or _get_default_tenant()
         if resolved_tenant is None:
             return None
-        resolved_visitor = visitor_id or resolve_visitor_id_for_user(
+        resolved_visitor = resolve_visitor_id_for_user(
             tenant=resolved_tenant,
             user=user,
+            visitor_id=visitor_id,
             request=request,
             prefer_signup_visitor=prefer_signup_visitor,
         )
@@ -464,10 +463,12 @@ def safe_record_backend_funnel_event(
 def safe_record_trial_completed(*, booking, tenant=None) -> FunnelEvent | None:
     """Emit trial_completed idempotently when a TRIAL booking reaches COMPLETED."""
     try:
+        from booking.models import Booking
+
         if (
             booking is None
-            or getattr(booking, "lesson_type", None) != "trial"
-            or getattr(booking, "status", None) != "completed"
+            or getattr(booking, "lesson_type", None) != Booking.LessonType.TRIAL
+            or getattr(booking, "status", None) != Booking.Status.COMPLETED
         ):
             return None
 
@@ -512,15 +513,9 @@ def handle_beacon_request(request) -> tuple[dict, int, uuid.UUID | None]:
         return {"recorded": False, "ignored": True}, 200, None
 
     parsed = parse_beacon_payload(request)
-    existing_visitor = get_visitor_id_from_request(request)
-    minted_visitor = None
-    if existing_visitor is None:
-        minted_visitor = uuid.uuid4()
-        visitor_uuid = minted_visitor
-    else:
-        visitor_uuid = existing_visitor
+    visitor_uuid, minted_visitor = resolve_or_mint_visitor_id(request)
 
-    tenant = _get_default_tenant_safe()
+    tenant = _get_default_tenant()
     if tenant is None:
         return {"recorded": False}, 200, minted_visitor
 

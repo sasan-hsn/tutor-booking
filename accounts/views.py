@@ -1,5 +1,3 @@
-import uuid
-
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout, update_session_auth_hash
@@ -16,6 +14,7 @@ from portfolio.analytics import (
     ensure_visitor_cookie,
     get_visitor_id_from_request,
     prepare_public_csrf_token,
+    resolve_or_mint_visitor_id,
     resolve_visitor_id_for_user,
     safe_record_backend_funnel_event,
     set_visitor_cookie,
@@ -107,9 +106,7 @@ def student_signup(request):
                 lambda: safe_send_verification_email(user.pk, next_url=safe_next)
             )
 
-            existing_visitor = get_visitor_id_from_request(request)
-            minted_visitor = uuid.uuid4() if existing_visitor is None else None
-            visitor_uuid = existing_visitor or minted_visitor
+            visitor_uuid, minted_visitor = resolve_or_mint_visitor_id(request)
             safe_record_backend_funnel_event(
                 tenant=get_default_tenant(),
                 event_name=FunnelEvent.EventName.SIGNUP_COMPLETED,
@@ -176,6 +173,7 @@ def user_login(request):
                 status=429,
             )
             response["Retry-After"] = str(retry_after)
+            ensure_visitor_cookie(request, response)
             return response
 
         form = StyledAuthenticationForm(request, data=request.POST)
@@ -704,7 +702,7 @@ def verify_email(request, token):
 
         if (
             verified_visitor_id is not None
-            and get_visitor_id_from_request(request) is None
+            and get_visitor_id_from_request(request) != verified_visitor_id
         ):
             set_visitor_cookie(request, response, verified_visitor_id)
         return response

@@ -5,6 +5,8 @@ from datetime import datetime
 from datetime import time as dt_time
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import patch
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
@@ -266,6 +268,34 @@ class FunnelBeaconEndpointTests(RoleTestCase):
             HTTP_X_CSRFTOKEN=csrf_token,
         )
         self.assertEqual(oversized_res.status_code, 400)
+
+        # Duplicate keys or oversized form-urlencoded body without relying on CONTENT_LENGTH
+        dup_key_res = client.post(
+            self.url,
+            data=urlencode(
+                [
+                    ("csrfmiddlewaretoken", csrf_token),
+                    ("event_name", "landing_view"),
+                    ("utm_source", "ig"),
+                    ("utm_source", "fb"),
+                ]
+            ),
+            content_type="application/x-www-form-urlencoded",
+        )
+        self.assertEqual(dup_key_res.status_code, 400)
+
+        oversized_form_res = client.post(
+            self.url,
+            data=urlencode(
+                {
+                    "csrfmiddlewaretoken": csrf_token,
+                    "event_name": "landing_view",
+                    "utm_source": "x" * 2100,
+                }
+            ),
+            content_type="application/x-www-form-urlencoded",
+        )
+        self.assertEqual(oversized_form_res.status_code, 400)
         self.assertEqual(FunnelEvent.objects.count(), 0)
 
     def test_teacher_beacon_is_ignored_without_persisting_event(self):
@@ -668,6 +698,108 @@ class BackendFunnelLifecycleTests(RoleTestCase):
             ).count(),
             1,
         )
+
+    def test_cross_device_mismatched_cookie_still_preserves_signup_visitor_id(self):
+        from portfolio.models import FunnelEvent
+
+        home_res = self.anon_client.get(reverse("portfolio:landing_page"))
+        desktop_visitor = uuid.UUID(home_res.cookies["visitor_id"].value)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            signup_res = self.anon_client.post(
+                reverse("accounts:student_signup"),
+                {
+                    "first_name": "Ken",
+                    "last_name": "Wu",
+                    "email": "ken.cross@example.com",
+                    "password1": "StrongPass#2026!",
+                    "timezone": "Asia/Taipei",
+                },
+                REMOTE_ADDR="203.0.113.45",
+            )
+        self.assertEqual(signup_res.status_code, 302)
+        student = User.objects.get(email="ken.cross@example.com")
+
+        # Separate phone browser hits /login/ first and receives its own V2 cookie
+        phone_client = self.client_class()
+        login_get = phone_client.get(reverse("accounts:login"))
+        phone_visitor = uuid.UUID(login_get.cookies["visitor_id"].value)
+        self.assertNotEqual(phone_visitor, desktop_visitor)
+
+        # Verifying email on the phone links to desktop_visitor and syncs the phone cookie
+        token = email_verification_token_generator.make_token(student)
+        verify_res = phone_client.post(
+            reverse("accounts:verify_email", kwargs={"token": token})
+        )
+        self.assertEqual(verify_res.status_code, 302)
+        self.assertEqual(
+            uuid.UUID(verify_res.cookies["visitor_id"].value),
+            desktop_visitor,
+        )
+
+        # Even if another browser with a different V3 cookie books/initiates order, user's signup visitor_id wins
+        third_client = self.client_class()
+        third_client.force_login(student)
+        third_home = third_client.get(reverse("portfolio:landing_page"))
+        self.assertNotEqual(
+            uuid.UUID(third_home.cookies["visitor_id"].value),
+            desktop_visitor,
+        )
+        TermsAcceptance.objects.create(
+            tenant=self.tenant,
+            user=student,
+            version="2026.2",
+            ip_address="203.0.113.46",
+        )
+        slot_start = datetime.combine(
+            self.future_day, dt_time(13, 0), tzinfo=ZoneInfo("UTC")
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            book_res = third_client.post(
+                reverse("booking:book_slot"),
+                {"start_at": slot_start.isoformat(), "lesson_option": "trial"},
+                REMOTE_ADDR="203.0.113.46",
+            )
+        self.assertEqual(book_res.status_code, 200)
+
+        init_res = third_client.post(
+            reverse("wallet:student_topup_initiate"),
+            {
+                "order_purpose": Order.Purpose.PACKAGE_CHECKOUT,
+                "target_offer_id": str(self.offer.id),
+            },
+        )
+        self.assertEqual(init_res.status_code, 200)
+
+        user_events = FunnelEvent.objects.filter(tenant=self.tenant, user=student)
+        self.assertEqual(
+            set(user_events.values_list("visitor_id", flat=True)),
+            {desktop_visitor},
+        )
+
+    def test_funnel_event_failure_inside_atomic_block_does_not_poison_booking(self):
+        from django.db import transaction
+
+        slot_start = datetime.combine(
+            self.future_day, dt_time(15, 0), tzinfo=ZoneInfo("UTC")
+        )
+        # Real PostgreSQL VARCHAR(64) DataError inside safe_record_backend_funnel_event
+        # must roll back only the inner savepoint and keep the outer booking transaction intact.
+        with patch(
+            "portfolio.analytics.resolve_attribution_for_visitor",
+            return_value=("x" * 100, ""),
+        ):
+            with transaction.atomic():
+                booking = create_booking_with_hold(
+                    teacher=self.teacher,
+                    student=self.student_user,
+                    start_at=slot_start,
+                    lesson_option="trial",
+                )
+                self.assertTrue(Booking.objects.filter(pk=booking.pk).exists())
+
+        self.assertIsNotNone(booking.pk)
+        self.assertTrue(Booking.objects.filter(pk=booking.pk).exists())
 
 
 class TeacherConversionFunnelTests(RoleTestCase):

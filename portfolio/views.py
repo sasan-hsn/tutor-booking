@@ -56,10 +56,10 @@ from packages.services import (
 from .analytics import (
     BeaconValidationError,
     ensure_visitor_cookie,
-    get_visitor_id_from_request,
     handle_beacon_request,
     is_teacher_request,
     prepare_public_csrf_token,
+    resolve_or_mint_visitor_id,
     safe_record_backend_funnel_event,
     set_visitor_cookie,
 )
@@ -854,13 +854,8 @@ def submit_guest_inquiry(request):
     )
 
     minted_visitor = None
-    visitor_uuid = get_visitor_id_from_request(request)
     if not is_teacher_request(request):
-        if visitor_uuid is None:
-            import uuid as uuid_lib
-
-            minted_visitor = uuid_lib.uuid4()
-            visitor_uuid = minted_visitor
+        visitor_uuid, minted_visitor = resolve_or_mint_visitor_id(request)
         inquiry_user = request.user if request.user.is_authenticated else None
         safe_record_backend_funnel_event(
             tenant=tenant,
