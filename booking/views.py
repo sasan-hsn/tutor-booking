@@ -253,6 +253,13 @@ def student_dashboard(request):
     past_paginator = Paginator(past_qs, DASHBOARD_PAGE_SIZE)
     past_page = past_paginator.get_page(1)
 
+    has_upcoming_lessons = upcoming_qs.exists()
+    has_pending_requests = pending_qs.exists()
+    has_past_lessons = past_qs.exists()
+    show_getting_started = (
+        not has_upcoming_lessons and not has_pending_requests and not has_past_lessons
+    )
+
     return render(
         request,
         "booking/student_dashboard.html",
@@ -262,6 +269,8 @@ def student_dashboard(request):
             "upcoming_has_next": upcoming_page.has_next(),
             "past_bookings": past_page,
             "past_has_next": past_page.has_next(),
+            "has_past_lessons": has_past_lessons,
+            "show_getting_started": show_getting_started,
             "viewer_timezone": request.user.timezone,
         },
     )
