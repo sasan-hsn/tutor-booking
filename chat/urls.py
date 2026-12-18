@@ -6,6 +6,12 @@ app_name = "chat"
 
 urlpatterns = [
     path("", views.inbox_view, name="inbox"),
+    path("inquiries/", views.guest_inquiries_view, name="guest_inquiries"),
+    path(
+        "inquiries/<int:inquiry_id>/toggle-resolve/",
+        views.toggle_guest_inquiry_resolved_view,
+        name="toggle_guest_inquiry_resolved",
+    ),
     path("recent-popover/", views.recent_popover_view, name="recent_popover"),
     path(
         "with/<str:username>/",

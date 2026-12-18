@@ -3,6 +3,7 @@ import logging
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
+from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -14,17 +15,20 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from accounts.avatar_utils import get_avatar_color
+from accounts.decorators import teacher_required
 from accounts.rate_limiting import get_client_ip
 from booking.models import Booking
 from portfolio.models import TeacherProfile
 
-from .models import Conversation, Message
+from .models import Conversation, GuestInquiry, Message
 from .services import (
     advance_watermark,
     clear_digest_debounce_flag,
     get_or_create_conversation,
     get_total_unread_chat_count,
+    get_unresolved_guest_inquiry_count,
     send_message,
+    set_guest_inquiry_resolved,
 )
 from .utils import (
     check_chat_rate_limit,
@@ -203,9 +207,13 @@ def _render_conversation_detail(request, conversation):
     )
 
     conversations = []
+    unresolved_guest_inquiry_count = 0
     if not is_student:
         conversations = _get_teacher_inbox_items(
             request.user, active_conversation=conversation
+        )
+        unresolved_guest_inquiry_count = get_unresolved_guest_inquiry_count(
+            request.user
         )
 
     draft_message = _extract_draft_param(request)
@@ -222,6 +230,8 @@ def _render_conversation_detail(request, conversation):
         "conversations": conversations,
         "active_conversation": conversation,
         "draft_message": draft_message,
+        "unresolved_guest_inquiry_count": unresolved_guest_inquiry_count,
+        "active_messages_tab": "conversations",
     }
     return render(request, "chat/conversation_detail.html", context)
 
@@ -274,8 +284,81 @@ def inbox_view(request):
         "conversations": inbox_items,
         "is_teacher": True,
         "active_conversation": None,
+        "unresolved_guest_inquiry_count": get_unresolved_guest_inquiry_count(
+            request.user
+        ),
+        "active_messages_tab": "conversations",
     }
     return render(request, "chat/inbox.html", context)
+
+
+@teacher_required
+@require_GET
+def guest_inquiries_view(request):
+    """Display Visitor Guest Inquiries inside Teacher Messages with status filtering."""
+    status_filter = (request.GET.get("status") or "open").strip().lower()
+    if status_filter not in {"open", "resolved", "all"}:
+        status_filter = "open"
+
+    base_qs = GuestInquiry.objects.filter(tenant__teacher_profile__user=request.user)
+    open_count = base_qs.filter(is_resolved=False).count()
+    resolved_count = base_qs.filter(is_resolved=True).count()
+    total_count = open_count + resolved_count
+
+    if status_filter == "open":
+        inquiries = base_qs.filter(is_resolved=False).order_by("-created_at", "-id")
+    elif status_filter == "resolved":
+        inquiries = base_qs.filter(is_resolved=True).order_by(
+            "-resolved_at", "-created_at", "-id"
+        )
+    else:
+        inquiries = base_qs.order_by("is_resolved", "-created_at", "-id")
+
+    context = {
+        "inquiries": inquiries,
+        "status_filter": status_filter,
+        "open_count": open_count,
+        "resolved_count": resolved_count,
+        "total_count": total_count,
+        "unresolved_guest_inquiry_count": open_count,
+        "active_messages_tab": "inquiries",
+        "is_teacher": True,
+    }
+    return render(request, "chat/guest_inquiries.html", context)
+
+
+@teacher_required
+@require_POST
+def toggle_guest_inquiry_resolved_view(request, inquiry_id):
+    """Toggle or set resolved status on an owned GuestInquiry inside Teacher Messages."""
+    inquiry = get_object_or_404(
+        GuestInquiry,
+        pk=inquiry_id,
+        tenant__teacher_profile__user=request.user,
+    )
+    action = (request.POST.get("action") or "").strip().lower()
+    if action == "resolve":
+        next_resolved = True
+    elif action == "reopen":
+        next_resolved = False
+    else:
+        next_resolved = not inquiry.is_resolved
+
+    set_guest_inquiry_resolved(
+        inquiry,
+        actor=request.user,
+        is_resolved=next_resolved,
+    )
+
+    messages.success(
+        request,
+        "Inquiry marked as resolved." if next_resolved else "Inquiry reopened.",
+    )
+    next_status = (request.POST.get("status") or "").strip().lower()
+    target = reverse("chat:guest_inquiries")
+    if next_status in {"open", "resolved", "all"}:
+        target = f"{target}?{urlencode({'status': next_status})}"
+    return redirect(target)
 
 
 @login_required

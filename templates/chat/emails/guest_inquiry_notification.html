@@ -1,0 +1,53 @@
+{% extends "emails/base_email.html" %}
+
+{% block title %}New Guest Inquiry – {{ site_name }}{% endblock %}
+
+{% block content %}
+<p style="margin: 0 0 16px; font-size: 16px; color: #2F3E32;">
+    Hi <strong>{{ teacher_name }}</strong>,
+</p>
+<p style="margin: 0 0 20px; font-size: 15px; color: #5C6E61;">
+    A visitor sent a new pre-registration inquiry via Quick Contact:
+</p>
+
+<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #FAF6F0; border: 1px solid #E8DDD5; border-radius: 12px; margin-bottom: 20px;">
+    <tr>
+        <td style="padding: 16px 20px;">
+            <p style="margin: 0 0 8px; font-size: 14px; color: #2F3E32;">
+                <strong>From:</strong> {{ inquiry.name }}
+            </p>
+            <p style="margin: 0 0 8px; font-size: 14px; color: #2F3E32;">
+                <strong>Contact:</strong> {{ inquiry.contact }}
+            </p>
+            <p style="margin: 0 0 12px; font-size: 14px; color: #2F3E32;">
+                <strong>Topic:</strong> {{ topic_label }}
+            </p>
+            <div style="padding-top: 12px; border-top: 1px solid #E8DDD5; font-size: 14px; color: #2F3E32; white-space: pre-line;">{{ inquiry.message }}</div>
+        </td>
+    </tr>
+</table>
+
+{% if has_reply_email %}
+<p style="margin: 0 0 20px; font-size: 14px; color: #5C6E61;">
+    You can reply directly to this email to contact {{ inquiry.name }}, or open Guest Inquiries in your Messages inbox.
+</p>
+{% else %}
+<p style="margin: 0 0 20px; font-size: 14px; color: #5C6E61;">
+    Open Guest Inquiries in your Messages inbox to view or mark this inquiry resolved.
+</p>
+{% endif %}
+
+<table role="presentation" border="0" cellpadding="0" cellspacing="0">
+    <tr>
+        <td style="border-radius: 8px; background-color: #4F7A62;">
+            <a href="{{ inquiries_url }}" style="display: inline-block; padding: 12px 24px; font-size: 14px; font-weight: 600; color: #FFFFFF; text-decoration: none;">
+                View Guest Inquiries &rarr;
+            </a>
+        </td>
+    </tr>
+</table>
+{% endblock %}
+
+{% block footer_note %}
+This notification was triggered by a Visitor Quick Contact submission on {{ site_name }}.
+{% endblock %}

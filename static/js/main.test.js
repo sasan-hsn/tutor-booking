@@ -3399,4 +3399,583 @@ describe('Slot Continuity & Verification Polling (student_booking)', () => {
     });
 });
 
+describe('Contact Channels Settings Editor', () => {
+    let originalDocument;
+
+    beforeEach(() => {
+        originalDocument = global.document;
+    });
+
+    afterEach(() => {
+        global.document = originalDocument;
+    });
+
+    function createChannelRow(doc, index, { id = '', platform = 'line', customLabel = '', value = '', sortOrder = index } = {}) {
+        const row = doc.createElement('div');
+        row.className = 'contact-channel-row';
+
+        const idInput = doc.createElement('input');
+        idInput.type = 'hidden';
+        idInput.name = `channels-${index}-id`;
+        idInput.className = 'contact-channel-id';
+        idInput.value = id;
+
+        const orderInput = doc.createElement('input');
+        orderInput.type = 'hidden';
+        orderInput.name = `channels-${index}-sort_order`;
+        orderInput.className = 'contact-channel-order';
+        orderInput.value = String(sortOrder);
+
+        const deleteInput = doc.createElement('input');
+        deleteInput.type = 'checkbox';
+        deleteInput.name = `channels-${index}-DELETE`;
+        deleteInput.className = 'contact-channel-delete';
+        deleteInput.checked = false;
+
+        const platformSelect = doc.createElement('select');
+        platformSelect.name = `channels-${index}-platform`;
+        platformSelect.className = 'contact-channel-platform';
+        platformSelect.value = platform;
+
+        const customWrap = doc.createElement('div');
+        customWrap.className = platform === 'other' ? 'contact-channel-custom-wrap' : 'contact-channel-custom-wrap d-none';
+        const customInput = doc.createElement('input');
+        customInput.type = 'text';
+        customInput.name = `channels-${index}-custom_label`;
+        customInput.className = 'contact-channel-custom-label';
+        customInput.value = customLabel;
+        customWrap.appendChild(customInput);
+
+        const valueInput = doc.createElement('input');
+        valueInput.type = 'text';
+        valueInput.name = `channels-${index}-value`;
+        valueInput.className = 'contact-channel-value';
+        valueInput.value = value;
+
+        const upBtn = doc.createElement('button');
+        upBtn.type = 'button';
+        upBtn.className = 'contact-channel-move-up';
+
+        const downBtn = doc.createElement('button');
+        downBtn.type = 'button';
+        downBtn.className = 'contact-channel-move-down';
+
+        const removeBtn = doc.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'contact-channel-remove';
+
+        const previewEl = doc.createElement('div');
+        previewEl.className = 'contact-channel-preview';
+
+        row.appendChild(idInput);
+        row.appendChild(orderInput);
+        row.appendChild(deleteInput);
+        row.appendChild(platformSelect);
+        row.appendChild(customWrap);
+        row.appendChild(valueInput);
+        row.appendChild(upBtn);
+        row.appendChild(downBtn);
+        row.appendChild(removeBtn);
+        row.appendChild(previewEl);
+        return row;
+    }
+
+    function buildEditorDom(initialRows = []) {
+        const doc = new MockDocument();
+        const form = doc.createElement('form');
+        form.id = 'portfolioSettingsForm';
+
+        const stickyBar = doc.createElement('div');
+        stickyBar.id = 'portfolioStickySaveBar';
+        stickyBar.className = 'd-none';
+
+        const editor = doc.createElement('div');
+        editor.id = 'contactChannelsEditor';
+        editor.dataset.maxChannels = '6';
+
+        const totalInput = doc.createElement('input');
+        totalInput.id = 'id_channels-TOTAL_FORMS';
+        totalInput.name = 'channels-TOTAL_FORMS';
+        totalInput.value = String(initialRows.length);
+
+        const tableWrap = doc.createElement('div');
+        tableWrap.id = 'contactChannelsTable';
+
+        const list = doc.createElement('div');
+        list.id = 'contactChannelsList';
+        initialRows.forEach((cfg, idx) => {
+            list.appendChild(createChannelRow(doc, idx, cfg));
+        });
+        tableWrap.appendChild(list);
+
+        const addBtn = doc.createElement('button');
+        addBtn.id = 'addContactChannelBtn';
+        addBtn.type = 'button';
+
+        const countBadge = doc.createElement('span');
+        countBadge.id = 'contactChannelsCount';
+
+        const placeholdersScript = doc.createElement('script');
+        placeholdersScript.id = 'contact-channel-placeholders-data';
+        placeholdersScript.textContent = JSON.stringify({
+            whatsapp: '+1 555-123-4567 or https://wa.me/...',
+            line: 'LINE ID or https://line.me/ti/p/...',
+            other: 'Handle/ID or https://...',
+        });
+
+        const emptyTemplate = doc.createElement('template');
+        emptyTemplate.id = 'contactChannelEmptyTemplate';
+        emptyTemplate.content = {
+            cloneFromPrefix: (prefix) => createChannelRow(doc, prefix, { platform: 'whatsapp' }),
+        };
+
+        editor.appendChild(totalInput);
+        editor.appendChild(countBadge);
+        editor.appendChild(tableWrap);
+        editor.appendChild(addBtn);
+        form.appendChild(editor);
+        form.appendChild(stickyBar);
+        doc.appendChild(placeholdersScript);
+        doc.appendChild(emptyTemplate);
+        doc.appendChild(form);
+
+        return { doc, form, stickyBar, editor, tableWrap, totalInput, list, addBtn, countBadge, emptyTemplate };
+    }
+
+    test('adds rows up to 6-channel cap, disables Add at 6, and re-enables when removed', () => {
+        const { initContactChannelsEditor, initPortfolioSettingsDirtyBar } = require('./main.js');
+        assert.strictEqual(typeof initContactChannelsEditor, 'function');
+
+        const { doc, stickyBar, totalInput, list, addBtn, countBadge } = buildEditorDom([
+            { id: '1', platform: 'whatsapp', value: '+15551234567', sortOrder: 0 },
+            { id: '2', platform: 'line', value: 'mary_line', sortOrder: 1 },
+            { id: '3', platform: 'wechat', value: 'MaryWX', sortOrder: 2 },
+            { id: '4', platform: 'zalo', value: '0912345678', sortOrder: 3 },
+            { id: '5', platform: 'telegram', value: 'mary_tg', sortOrder: 4 },
+        ]);
+        global.document = doc;
+
+        initPortfolioSettingsDirtyBar();
+        initContactChannelsEditor({
+            createRowFromTemplate: (_template, idx) => createChannelRow(doc, idx, { platform: 'whatsapp' }),
+        });
+
+        assert.strictEqual(stickyBar.classList.contains('d-none'), true);
+        assert.strictEqual(list.children[0].querySelector('.contact-channel-preview').textContent, 'Opens link: https://wa.me/15551234567');
+        assert.ok(list.children[1].querySelector('.contact-channel-preview').textContent.includes('1-tap copy ID'));
+
+        assert.strictEqual(addBtn.disabled, false);
+        assert.strictEqual(countBadge.textContent, '5 / 6');
+
+        // Add 6th row -> Add button becomes disabled & sticky save bar activates
+        addBtn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(stickyBar.classList.contains('d-none'), false);
+        assert.strictEqual(totalInput.value, '6');
+        assert.strictEqual(countBadge.textContent, '6 / 6');
+        assert.strictEqual(addBtn.disabled, true);
+
+        // Extra click while at cap is ignored
+        addBtn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(totalInput.value, '6');
+        assert.strictEqual(list.children.length, 6);
+
+        // Remove 1st row -> marks DELETE, hides row, updates count to 5 / 6, re-enables Add
+        const firstRemoveBtn = list.children[0].querySelector('.contact-channel-remove');
+        firstRemoveBtn.dispatchEvent({ type: 'click' });
+        assert.strictEqual(list.children[0].querySelector('.contact-channel-delete').checked, true);
+        assert.strictEqual(list.children[0].classList.contains('d-none'), true);
+        assert.strictEqual(countBadge.textContent, '5 / 6');
+        assert.strictEqual(addBtn.disabled, false);
+    });
+
+    test('reorders rows up/down, updates sort_order inputs, toggles Other custom label, and marks form dirty', () => {
+        const { initContactChannelsEditor, initPortfolioSettingsDirtyBar } = require('./main.js');
+        const { doc, stickyBar, list } = buildEditorDom([
+            { id: '10', platform: 'line', value: 'line_1', sortOrder: 0 },
+            { id: '11', platform: 'wechat', value: 'wx_2', sortOrder: 1 },
+        ]);
+        global.document = doc;
+
+        initPortfolioSettingsDirtyBar();
+        initContactChannelsEditor({
+            createRowFromTemplate: (_template, idx) => createChannelRow(doc, idx, { platform: 'whatsapp' }),
+        });
+
+        assert.strictEqual(stickyBar.classList.contains('d-none'), true);
+        const firstRow = list.children[0];
+        const secondRow = list.children[1];
+        assert.strictEqual(firstRow.querySelector('.contact-channel-move-up').disabled, true);
+        assert.strictEqual(secondRow.querySelector('.contact-channel-move-down').disabled, true);
+
+        // Move second row up -> updates order and activates sticky save bar
+        secondRow.querySelector('.contact-channel-move-up').dispatchEvent({ type: 'click' });
+        assert.strictEqual(stickyBar.classList.contains('d-none'), false);
+        assert.strictEqual(list.children[0], secondRow);
+        assert.strictEqual(list.children[1], firstRow);
+        assert.strictEqual(secondRow.querySelector('.contact-channel-order').value, '0');
+        assert.strictEqual(firstRow.querySelector('.contact-channel-order').value, '1');
+
+        // Switching platform to 'other' reveals custom label wrap, updates placeholder, and live preview
+        const platformSelect = secondRow.querySelector('.contact-channel-platform');
+        platformSelect.value = 'other';
+        platformSelect.dispatchEvent({ type: 'change' });
+        assert.strictEqual(secondRow.querySelector('.contact-channel-custom-wrap').classList.contains('d-none'), false);
+        assert.strictEqual(
+            secondRow.querySelector('.contact-channel-value').getAttribute('placeholder'),
+            'Handle/ID or https://...'
+        );
+        assert.ok(secondRow.querySelector('.contact-channel-preview').textContent.includes('custom label'));
+    });
+});
+
+describe('Contact Copy Chips and Quick Contact Modal', () => {
+    let originalDocument;
+    let originalNavigatorDesc;
+
+    beforeEach(() => {
+        originalDocument = global.document;
+        originalNavigatorDesc = Object.getOwnPropertyDescriptor(global, 'navigator');
+    });
+
+    afterEach(() => {
+        global.document = originalDocument;
+        if (originalNavigatorDesc) {
+            Object.defineProperty(global, 'navigator', originalNavigatorDesc);
+        }
+    });
+
+    test('1-tap copy chip copies handle and handles clipboard failure gracefully', async () => {
+        const { initContactCopyChips } = require('./main.js');
+        assert.strictEqual(typeof initContactCopyChips, 'function');
+
+        const doc = new MockDocument();
+        const chip = doc.createElement('button');
+        chip.className = 'contact-copy-chip';
+        chip.dataset.copyValue = 'MaryWX_88';
+        chip.dataset.channelLabel = 'WeChat';
+        chip.dataset.defaultLabel = 'WeChat: MaryWX_88';
+
+        const chipText = doc.createElement('span');
+        chipText.className = 'contact-copy-chip-text';
+        chipText.textContent = 'WeChat: MaryWX_88';
+        chip.appendChild(chipText);
+
+        const statusEl = doc.createElement('div');
+        statusEl.id = 'quickContactCopyStatus';
+        statusEl.className = 'd-none';
+
+        doc.appendChild(chip);
+        doc.appendChild(statusEl);
+        global.document = doc;
+
+        let copiedArg = null;
+        Object.defineProperty(global, 'navigator', {
+            configurable: true,
+            value: {
+                clipboard: {
+                    writeText: async (txt) => {
+                        copiedArg = txt;
+                    },
+                },
+            },
+        });
+
+        initContactCopyChips();
+        await chip.dispatchEvent({ type: 'click', preventDefault() {} });
+        await new Promise((r) => setTimeout(r, 10));
+
+        assert.strictEqual(copiedArg, 'MaryWX_88');
+        assert.strictEqual(chip.dataset.copyState, 'copied');
+        assert.ok(chipText.textContent.includes('Copied'));
+
+        // Simulate clipboard failure -> shows graceful fallback error state with handle visible
+        Object.defineProperty(global, 'navigator', {
+            configurable: true,
+            value: {
+                clipboard: {
+                    writeText: async () => {
+                        throw new Error('Clipboard denied');
+                    },
+                },
+            },
+        });
+        await chip.dispatchEvent({ type: 'click', preventDefault() {} });
+        await new Promise((r) => setTimeout(r, 10));
+
+        assert.strictEqual(chip.dataset.copyState, 'error');
+        assert.strictEqual(statusEl.classList.contains('d-none'), false);
+        assert.ok(statusEl.textContent.includes('MaryWX_88'));
+
+        // Scoped status target (.contact-copy-scope -> .contact-copy-status)
+        const scopedContainer = doc.createElement('div');
+        scopedContainer.className = 'contact-copy-scope';
+        const scopedStatus = doc.createElement('div');
+        scopedStatus.id = 'guestInquiriesCopyStatus';
+        scopedStatus.className = 'contact-copy-status d-none';
+        const scopedChip = doc.createElement('button');
+        scopedChip.className = 'contact-copy-chip';
+        scopedChip.dataset.copyValue = 'LineScoped99';
+        scopedChip.dataset.defaultLabel = 'LineScoped99';
+        scopedContainer.appendChild(scopedStatus);
+        scopedContainer.appendChild(scopedChip);
+        doc.appendChild(scopedContainer);
+
+        initContactCopyChips();
+        await scopedChip.dispatchEvent({ type: 'click', preventDefault() {} });
+        await new Promise((r) => setTimeout(r, 10));
+        assert.strictEqual(scopedStatus.classList.contains('d-none'), false);
+        assert.ok(scopedStatus.textContent.includes('LineScoped99'));
+
+        // Footer icon-only button shows toast text on copy success without replacing SVG markup
+        const footerScope = doc.createElement('footer');
+        footerScope.className = 'contact-copy-scope';
+        const footerStatus = doc.createElement('div');
+        footerStatus.id = 'footerCopyStatus';
+        footerStatus.className = 'contact-copy-status d-none';
+        const iconBtn = doc.createElement('button');
+        iconBtn.className = 'footer-social-icon contact-copy-chip';
+        iconBtn.dataset.copyValue = 'maryfeiz';
+        iconBtn.dataset.channelLabel = 'LINE';
+        iconBtn.dataset.iconOnly = 'true';
+        footerScope.appendChild(iconBtn);
+        footerScope.appendChild(footerStatus);
+        doc.appendChild(footerScope);
+
+        Object.defineProperty(global, 'navigator', {
+            configurable: true,
+            value: {
+                clipboard: {
+                    writeText: async (txt) => {
+                        copiedArg = txt;
+                    },
+                },
+            },
+        });
+        initContactCopyChips();
+        await iconBtn.dispatchEvent({ type: 'click', preventDefault() {} });
+        await new Promise((r) => setTimeout(r, 10));
+        assert.strictEqual(copiedArg, 'maryfeiz');
+        assert.strictEqual(iconBtn.dataset.copyState, 'copied');
+        assert.strictEqual(footerStatus.classList.contains('d-none'), false);
+        assert.ok(footerStatus.textContent.includes('Copied LINE: maryfeiz'));
+    });
+
+    test('Quick Contact Modal pre-tags Alternative payment banner/placeholder and resets topic on Contact', () => {
+        const { initQuickContactModal } = require('./main.js');
+        assert.strictEqual(typeof initQuickContactModal, 'function');
+
+        const doc = new MockDocument();
+        const modal = doc.createElement('div');
+        modal.id = 'quickContactModal';
+
+        const topicBanner = doc.createElement('div');
+        topicBanner.id = 'quickContactTopicBanner';
+        topicBanner.className = 'd-none';
+
+        const form = doc.createElement('form');
+        form.id = 'quickContactForm';
+        const topicInput = doc.createElement('input');
+        topicInput.type = 'hidden';
+        topicInput.id = 'quickContactTopic';
+        topicInput.name = 'topic';
+        topicInput.value = 'general';
+
+        const nameInput = doc.createElement('input');
+        nameInput.id = 'quickContactName';
+        nameInput.value = 'Alice';
+
+        const messageInput = doc.createElement('textarea');
+        messageInput.id = 'quickContactMessage';
+        messageInput.dataset.generalPlaceholder = 'General goal placeholder';
+        messageInput.dataset.altpayPlaceholder = 'Preferred payment placeholder';
+
+        const errorBox = doc.createElement('div');
+        errorBox.id = 'quickContactErrorAlert';
+        errorBox.textContent = 'Previous error';
+
+        const successBox = doc.createElement('div');
+        successBox.id = 'quickContactSuccessBox';
+
+        form.appendChild(topicInput);
+        form.appendChild(nameInput);
+        form.appendChild(messageInput);
+        modal.appendChild(topicBanner);
+        modal.appendChild(errorBox);
+        modal.appendChild(successBox);
+        modal.appendChild(form);
+
+        const altTrigger = doc.createElement('a');
+        altTrigger.className = 'quick-contact-trigger';
+        altTrigger.dataset.quickContactTopic = 'alternative_payment';
+
+        const genericTrigger = doc.createElement('a');
+        genericTrigger.className = 'quick-contact-trigger';
+        genericTrigger.dataset.quickContactTopic = 'general';
+
+        doc.appendChild(altTrigger);
+        doc.appendChild(genericTrigger);
+        doc.appendChild(modal);
+
+        doc.querySelectorAll = (selector) => {
+            if (selector === '[data-quick-contact-topic]') {
+                return [altTrigger, genericTrigger];
+            }
+            return MockDocument.prototype.querySelectorAll.call(doc, selector);
+        };
+        global.document = doc;
+
+        initQuickContactModal();
+
+        // Click "Prefer another payment method?" -> sets alternative_payment, shows banner, updates placeholder
+        altTrigger.dispatchEvent({ type: 'click' });
+        assert.strictEqual(topicInput.value, 'alternative_payment');
+        assert.strictEqual(topicBanner.classList.contains('d-none'), false);
+        assert.strictEqual(messageInput.getAttribute('placeholder'), 'Preferred payment placeholder');
+
+        // Bootstrap show.bs.modal with relatedTarget genericTrigger -> resets back to general & hides banner
+        modal.dispatchEvent({ type: 'show.bs.modal', relatedTarget: genericTrigger });
+        assert.strictEqual(topicInput.value, 'general');
+        assert.strictEqual(topicBanner.classList.contains('d-none'), true);
+        assert.strictEqual(messageInput.getAttribute('placeholder'), 'General goal placeholder');
+        assert.strictEqual(errorBox.classList.contains('d-none'), true);
+        assert.strictEqual(successBox.classList.contains('d-none'), true);
+        assert.strictEqual(form.classList.contains('d-none'), false);
+
+        // Close modal -> resets to general
+        modal.dispatchEvent({ type: 'hidden.bs.modal' });
+        assert.strictEqual(topicInput.value, 'general');
+        assert.strictEqual(topicBanner.classList.contains('d-none'), true);
+    });
+
+    test('Quick Contact Modal submits asynchronously and renders success or inline errors', async () => {
+        const { initQuickContactModal } = require('./main.js');
+
+        const doc = new MockDocument();
+        const modal = doc.createElement('div');
+        modal.id = 'quickContactModal';
+
+        const form = doc.createElement('form');
+        form.id = 'quickContactForm';
+        form.action = '/contact/inquiry/';
+
+        const csrfInput = doc.createElement('input');
+        csrfInput.name = 'csrfmiddlewaretoken';
+        csrfInput.value = 'csrf-test';
+
+        const timingInput = doc.createElement('input');
+        timingInput.id = 'quickContactTimingToken';
+        timingInput.name = 'timing_token';
+        timingInput.value = 'signed-token';
+
+        const hpInput = doc.createElement('input');
+        hpInput.id = 'quickContactWebsite';
+        hpInput.name = 'website';
+        hpInput.value = '';
+
+        const nameInput = doc.createElement('input');
+        nameInput.id = 'quickContactName';
+        nameInput.name = 'name';
+        nameInput.value = 'Alex';
+
+        const contactInput = doc.createElement('input');
+        contactInput.id = 'quickContactContact';
+        contactInput.name = 'contact';
+        contactInput.value = 'alex@example.com';
+
+        const topicSelect = doc.createElement('select');
+        topicSelect.id = 'quickContactTopic';
+        topicSelect.name = 'topic';
+        topicSelect.value = 'alternative_payment';
+
+        const messageInput = doc.createElement('textarea');
+        messageInput.id = 'quickContactMessage';
+        messageInput.name = 'message';
+        messageInput.value = 'Can I pay via Wise?';
+
+        const submitBtn = doc.createElement('button');
+        submitBtn.id = 'quickContactSubmitBtn';
+
+        const errorAlert = doc.createElement('div');
+        errorAlert.id = 'quickContactErrorAlert';
+        errorAlert.className = 'd-none';
+
+        const successBox = doc.createElement('div');
+        successBox.id = 'quickContactSuccessBox';
+        successBox.className = 'd-none';
+
+        const successMsg = doc.createElement('p');
+        successMsg.id = 'quickContactSuccessMsg';
+        successBox.appendChild(successMsg);
+
+        const sendAnotherBtn = doc.createElement('button');
+        sendAnotherBtn.id = 'quickContactSendAnotherBtn';
+        successBox.appendChild(sendAnotherBtn);
+
+        form.appendChild(csrfInput);
+        form.appendChild(timingInput);
+        form.appendChild(hpInput);
+        form.appendChild(nameInput);
+        form.appendChild(contactInput);
+        form.appendChild(topicSelect);
+        form.appendChild(messageInput);
+        form.appendChild(submitBtn);
+        modal.appendChild(errorAlert);
+        modal.appendChild(successBox);
+        modal.appendChild(form);
+        doc.appendChild(modal);
+
+        const originalFetch = global.fetch;
+        let nextResponse = {
+            ok: false,
+            status: 429,
+            json: async () => ({ error: 'rate_limited', message: 'Too many inquiries.' }),
+        };
+        const fetchCalls = [];
+        global.fetch = async (url, opts) => {
+            fetchCalls.push({ url, opts });
+            return nextResponse;
+        };
+
+        try {
+            global.document = doc;
+            initQuickContactModal();
+
+            // 1. Error response shows inline error and keeps form inputs intact
+            await form.dispatchEvent({ type: 'submit', preventDefault() {} });
+            await new Promise((r) => setTimeout(r, 10));
+
+            assert.strictEqual(fetchCalls.length, 1);
+            assert.strictEqual(fetchCalls[0].url, '/contact/inquiry/');
+            assert.strictEqual(errorAlert.classList.contains('d-none'), false);
+            assert.strictEqual(errorAlert.textContent, 'Too many inquiries.');
+            assert.strictEqual(successBox.classList.contains('d-none'), true);
+            assert.strictEqual(nameInput.value, 'Alex');
+
+            // 2. Success response hides form, shows confirmation, and clears fields
+            nextResponse = {
+                ok: true,
+                status: 201,
+                json: async () => ({ success: true, message: 'Message delivered!' }),
+            };
+            await form.dispatchEvent({ type: 'submit', preventDefault() {} });
+            await new Promise((r) => setTimeout(r, 10));
+
+            assert.strictEqual(errorAlert.classList.contains('d-none'), true);
+            assert.strictEqual(form.classList.contains('d-none'), true);
+            assert.strictEqual(successBox.classList.contains('d-none'), false);
+            assert.strictEqual(successMsg.textContent, 'Message delivered!');
+            assert.strictEqual(nameInput.value, '');
+            assert.strictEqual(messageInput.value, '');
+            assert.strictEqual(timingInput.value, 'signed-token');
+
+            // 3. Clicking Send Another Message restores form
+            sendAnotherBtn.dispatchEvent({ type: 'click' });
+            assert.strictEqual(successBox.classList.contains('d-none'), true);
+            assert.strictEqual(form.classList.contains('d-none'), false);
+        } finally {
+            global.fetch = originalFetch;
+        }
+    });
+});
+
 

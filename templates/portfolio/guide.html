@@ -237,11 +237,17 @@
                                     <span class="text-muted d-block mt-1">
                                         All self-serve checkouts and top-ups use <strong>USDT on BNB Smart Chain (BEP-20)</strong> for our best direct rate. If your exchange sent an internal transfer without a TXID, use <strong>Submit manual confirmation</strong> (a <strong>Payment Claim</strong>) on your Top-Up Order. Prefer another payment method?
                                         {% if is_student and payment_fallback_chat_url %}
-                                        <a href="{{ payment_fallback_chat_url }}" class="fw-semibold">Message the teacher to coordinate an alternative</a>
+                                        <a href="{{ payment_fallback_chat_url }}" class="fw-semibold">Message {{ teacher.display_name|default:"your teacher" }} directly</a>
+                                        {% elif user.is_authenticated and user.role == 'teacher' %}
+                                        <a href="{% url 'portfolio:teacher_settings_portfolio' %}#contactChannelsEditor" class="fw-semibold">Edit Contact Channels</a>
                                         {% elif user.is_authenticated %}
-                                        <a href="{% url 'chat:inbox' %}" class="fw-semibold">Message the teacher to coordinate an alternative</a>
+                                        <a href="{% url 'chat:inbox' %}" class="fw-semibold">Message {{ teacher.display_name|default:"your teacher" }} directly</a>
                                         {% else %}
-                                        <a href="#contact" class="fw-semibold">Message the teacher to coordinate an alternative</a>
+                                        <a href="#contact"
+                                           class="fw-semibold"
+                                           data-bs-toggle="modal"
+                                           data-bs-target="#quickContactModal"
+                                           data-quick-contact-topic="alternative_payment">Message {{ teacher.display_name|default:"your teacher" }} directly</a>
                                         {% endif %}
                                         via direct coordination or a <strong>Manual Top-Up</strong>.
                                     </span>

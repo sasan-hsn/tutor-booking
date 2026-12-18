@@ -16,6 +16,11 @@ urlpatterns = [
     path("terms/", views.terms_of_service, name="terms_of_service"),
     path("privacy/", views.privacy_policy, name="privacy_policy"),
     path(
+        "contact/inquiry/",
+        views.submit_guest_inquiry,
+        name="submit_guest_inquiry",
+    ),
+    path(
         "teacher/settings/account/",
         views.teacher_settings_account,
         name="teacher_settings_account",

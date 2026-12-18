@@ -25,6 +25,11 @@ from accounts.legal import (
     render_privacy_html,
     render_terms_html,
 )
+from accounts.rate_limiting import (
+    check_guest_inquiry_rate_limit,
+    get_client_ip,
+    record_guest_inquiry_attempt,
+)
 from accounts.tasks import safe_send_email_change_emails
 from accounts.utils import (
     TIMEZONE_ALIASES,
@@ -41,14 +46,18 @@ from booking.services import (
     is_trial_eligible,
     parse_week_start_param,
 )
+from chat.services import create_guest_inquiry, verify_guest_inquiry_timing_token
 from packages.services import (
     build_payment_fallback_chat_url,
     build_storefront_offer_context,
     get_dust_threshold,
 )
 
+from .contacts import CHANNEL_PLATFORM_PLACEHOLDERS, MAX_CONTACT_CHANNELS
 from .forms import (
     CertificateForm,
+    ContactChannelFormSet,
+    GuestInquiryForm,
     TeacherAccountSettingsForm,
     TeacherBookingSettingsForm,
     TeacherPortfolioSettingsForm,
@@ -630,17 +639,48 @@ def teacher_change_password(request):
 @teacher_required
 def teacher_settings_portfolio(request):
     teacher = request.user.teacher_profile
+    has_channel_formset_payload = (
+        request.method == "POST" and "channels-TOTAL_FORMS" in request.POST
+    )
     if request.method == "POST":
         form = TeacherPortfolioSettingsForm(
             request.POST, request.FILES, instance=teacher
         )
-        if form.is_valid():
-            form.save()
+        channel_formset = (
+            ContactChannelFormSet(request.POST, instance=teacher, prefix="channels")
+            if has_channel_formset_payload
+            else ContactChannelFormSet(instance=teacher, prefix="channels")
+        )
+        formset_valid = (
+            channel_formset.is_valid() if has_channel_formset_payload else True
+        )
+        if form.is_valid() and formset_valid:
+            with transaction.atomic():
+                form.save()
+                if has_channel_formset_payload:
+                    channel_formset.save()
+                    remaining = list(
+                        teacher.contact_channels.order_by("sort_order", "id")
+                    )
+                    for idx, channel in enumerate(remaining):
+                        if channel.sort_order != idx:
+                            channel.sort_order = idx
+                            channel.save(update_fields=["sort_order", "updated_at"])
             messages.success(request, "Portfolio updated.")
             return redirect("portfolio:teacher_settings_portfolio")
     else:
         form = TeacherPortfolioSettingsForm(instance=teacher)
+        channel_formset = ContactChannelFormSet(instance=teacher, prefix="channels")
 
+    active_channel_count = sum(
+        1
+        for ch_form in channel_formset.forms
+        if not (
+            ch_form.data.get(ch_form.add_prefix("DELETE"))
+            if ch_form.is_bound
+            else False
+        )
+    )
     certificates = teacher.certificates.all()
     cert_form = CertificateForm()
 
@@ -649,6 +689,10 @@ def teacher_settings_portfolio(request):
         "portfolio/teacher_settings_portfolio.html",
         {
             "form": form,
+            "channel_formset": channel_formset,
+            "active_channel_count": active_channel_count,
+            "max_contact_channels": MAX_CONTACT_CHANNELS,
+            "channel_placeholders": CHANNEL_PLATFORM_PLACEHOLDERS,
             "certificates": certificates,
             "cert_form": cert_form,
             "active": "portfolio",
@@ -712,4 +756,82 @@ def teacher_settings_booking(request):
             "active": "booking",
             "next": next_url,
         },
+    )
+
+
+@require_POST
+def submit_guest_inquiry(request):
+    """Persist a spam-protected Quick Contact GuestInquiry and notify the teacher by email."""
+    teacher = TeacherProfile.objects.select_related("user").first()
+    tenant = get_default_tenant(teacher=teacher) if teacher else None
+    if teacher is None or tenant is None:
+        return JsonResponse(
+            {"error": "unavailable", "message": "Contact is not configured yet."},
+            status=404,
+        )
+
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_guest_inquiry_rate_limit(client_ip)
+    if not allowed:
+        return JsonResponse(
+            {
+                "error": "rate_limited",
+                "retry_after": retry_after,
+                "message": (
+                    "Too many inquiries sent recently. Please wait a little while "
+                    "or use one of the direct channels above."
+                ),
+            },
+            status=429,
+        )
+
+    if (request.POST.get("website") or "").strip():
+        return JsonResponse(
+            {
+                "error": "spam_detected",
+                "message": "Unable to submit your inquiry. Please refresh and try again.",
+            },
+            status=400,
+        )
+
+    timing_ok, timing_reason = verify_guest_inquiry_timing_token(
+        request.POST.get("timing_token")
+    )
+    if not timing_ok:
+        return JsonResponse(
+            {
+                "error": f"timing_{timing_reason}",
+                "message": "Please take a moment before submitting, or refresh the page and try again.",
+            },
+            status=400,
+        )
+
+    form = GuestInquiryForm(request.POST)
+    if not form.is_valid():
+        first_error = next(iter(form.errors.values()))[0]
+        return JsonResponse(
+            {
+                "error": "validation_error",
+                "message": first_error,
+                "errors": form.errors,
+            },
+            status=400,
+        )
+
+    inquiry = create_guest_inquiry(
+        tenant=tenant,
+        name=form.cleaned_data["name"],
+        contact=form.cleaned_data["contact"],
+        topic=form.cleaned_data["topic"],
+        message=form.cleaned_data["message"],
+        on_saved=lambda _: record_guest_inquiry_attempt(client_ip),
+    )
+
+    return JsonResponse(
+        {
+            "success": True,
+            "inquiry_id": inquiry.id,
+            "message": f"Thanks! {teacher.display_name} has received your message and will reply soon.",
+        },
+        status=201,
     )

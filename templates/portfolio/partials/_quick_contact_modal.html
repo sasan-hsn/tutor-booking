@@ -1,0 +1,148 @@
+<div class="modal fade" id="quickContactModal" tabindex="-1" aria-labelledby="quickContactModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content quick-contact-modal-content">
+            <div class="modal-header border-bottom-0 pb-2">
+                <div class="d-flex align-items-center gap-3 min-w-0">
+                    {% if footer_teacher.profile_picture %}
+                    <img src="{{ footer_teacher.profile_picture.url }}" alt="{{ footer_teacher.display_name }}" class="rounded-circle flex-shrink-0" style="width: 38px; height: 38px; object-fit: cover;">
+                    {% else %}
+                    <div class="rounded-circle d-flex align-items-center justify-content-center text-white flex-shrink-0"
+                        style="width: 38px; height: 38px; background-color: var(--brand-primary); font-weight: 600; font-size: 0.95rem;"
+                        aria-hidden="true">{{ footer_teacher.display_name|slice:":1"|upper|default:"T" }}</div>
+                    {% endif %}
+                    <div class="min-w-0">
+                        <h5 class="modal-title fw-bold mb-0 text-truncate" id="quickContactModalLabel">
+                            Message {{ footer_teacher.display_name }}
+                        </h5>
+                        <p class="small text-muted mb-0">Usually replies within 24 hours · No account needed</p>
+                    </div>
+                </div>
+                <button type="button" class="btn-close flex-shrink-0" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body pt-2">
+                {% if user.is_authenticated and user.role == 'teacher' %}
+                <div class="quick-contact-preview-banner small mb-3">
+                    <i class="bi bi-eye me-1" aria-hidden="true"></i>
+                    Previewing visitor Quick Contact modal.
+                    <a href="{% url 'portfolio:teacher_settings_portfolio' %}#contactChannelsEditor" class="fw-semibold text-primary-brand ms-1">Edit channels</a>
+                </div>
+                {% endif %}
+
+                {% if footer_teacher.contact_email or contact_channels %}
+                <div class="mb-3 contact-copy-scope">
+                    <div class="quick-contact-eyebrow mb-2">Message directly on</div>
+                    <div class="quick-contact-direct-grid">
+                        {% if footer_teacher.contact_email %}
+                        <a href="mailto:{{ footer_teacher.contact_email }}"
+                           class="quick-contact-tile text-decoration-none"
+                           aria-label="Email {{ footer_teacher.contact_email }}"
+                           title="Email: {{ footer_teacher.contact_email }}">
+                            <span class="quick-contact-tile-main min-w-0">
+                                <i class="bi bi-envelope-fill flex-shrink-0" aria-hidden="true"></i>
+                                <span class="quick-contact-tile-title text-truncate">Email</span>
+                            </span>
+                            <i class="bi bi-box-arrow-up-right quick-contact-tile-cue" aria-hidden="true"></i>
+                        </a>
+                        {% endif %}
+                        {% for channel in contact_channels %}
+                            {% if channel.is_link %}
+                            <a href="{{ channel.href }}"
+                               target="_blank"
+                               rel="noopener noreferrer"
+                               class="quick-contact-tile text-decoration-none"
+                               aria-label="{{ channel.label }}"
+                               title="{{ channel.label }}">
+                                <span class="quick-contact-tile-main min-w-0">
+                                    {% include "portfolio/partials/_contact_channel_icon.html" with platform=channel.platform %}
+                                    <span class="quick-contact-tile-title text-truncate">{{ channel.label }}</span>
+                                </span>
+                                <i class="bi bi-box-arrow-up-right quick-contact-tile-cue" aria-hidden="true"></i>
+                            </a>
+                            {% elif channel.is_copyable %}
+                            <button type="button"
+                                class="quick-contact-tile contact-copy-chip"
+                                data-copy-value="{{ channel.copy_value }}"
+                                data-channel-label="{{ channel.label }}"
+                                data-default-label="Copy"
+                                aria-label="Copy {{ channel.label }} ID: {{ channel.copy_value }}"
+                                title="Click to copy {{ channel.label }}: {{ channel.copy_value }}">
+                                <span class="quick-contact-tile-main min-w-0">
+                                    {% include "portfolio/partials/_contact_channel_icon.html" with platform=channel.platform %}
+                                    <span class="min-w-0 d-flex flex-column text-start">
+                                        <span class="quick-contact-tile-title text-truncate">{{ channel.label }}</span>
+                                        <span class="quick-contact-tile-sub text-truncate">{{ channel.display_value }}</span>
+                                    </span>
+                                </span>
+                                <span class="quick-contact-tile-cue contact-copy-chip-text">Copy</span>
+                            </button>
+                            {% endif %}
+                        {% endfor %}
+                    </div>
+                    <div id="quickContactCopyStatus" class="contact-copy-status small text-muted mt-2 d-none" role="status" aria-live="polite"></div>
+                </div>
+                <div class="quick-contact-divider mb-3">
+                    <span>or send a note</span>
+                </div>
+                {% endif %}
+
+                <div id="quickContactTopicBanner" class="quick-contact-context-banner small mb-3 d-none" role="status">
+                    Alternative payment · Let {{ footer_teacher.display_name }} know your preferred payment method.
+                </div>
+
+                <div id="quickContactErrorAlert" class="quick-contact-error-alert py-2 px-3 small d-none mb-2" role="alert"></div>
+
+                <div id="quickContactSuccessBox" class="text-center py-3 d-none" role="status">
+                    <div class="mb-2 text-success">
+                        <i class="bi bi-check-circle-fill fs-2" aria-hidden="true"></i>
+                    </div>
+                    <h6 class="fw-bold mb-1">Message Sent</h6>
+                    <p class="small text-muted mb-3" id="quickContactSuccessMsg">
+                        Thanks for reaching out. {{ footer_teacher.display_name }} has received your message and will reply soon.
+                    </p>
+                    <button type="button" class="btn btn-sm btn-outline-primary" id="quickContactSendAnotherBtn">
+                        Send Another Message
+                    </button>
+                </div>
+
+                <form id="quickContactForm" method="post" action="{% url 'portfolio:submit_guest_inquiry' %}" novalidate>
+                    {% csrf_token %}
+                    <input type="hidden" name="timing_token" id="quickContactTimingToken" value="{{ guest_inquiry_timing_token|default:'' }}">
+                    <input type="hidden" name="topic" id="quickContactTopic" value="general">
+                    <div class="quick-contact-hp" aria-hidden="true">
+                        <label for="quickContactWebsite">Leave this field empty</label>
+                        <input type="text" name="website" id="quickContactWebsite" tabindex="-1" autocomplete="off" value="">
+                    </div>
+
+                    <div class="mb-2">
+                        <label for="quickContactName" class="form-label small fw-semibold mb-1">Your name</label>
+                        <input type="text" name="name" id="quickContactName" class="form-control form-control-sm" maxlength="120" placeholder="e.g. Alex Chen" required>
+                    </div>
+
+                    <div class="mb-2">
+                        <label for="quickContactContact" class="form-label small fw-semibold mb-1">How should {{ footer_teacher.display_name }} reply?</label>
+                        <input type="text" name="contact" id="quickContactContact" class="form-control form-control-sm" maxlength="255" placeholder="Email, LINE ID, or WeChat ID" required>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="quickContactMessage" class="form-label small fw-semibold mb-1">Message</label>
+                        <textarea name="message"
+                            id="quickContactMessage"
+                            class="form-control form-control-sm"
+                            rows="3"
+                            maxlength="2000"
+                            placeholder="How can {{ footer_teacher.display_name }} help with your English goals?"
+                            data-general-placeholder="How can {{ footer_teacher.display_name }} help with your English goals?"
+                            data-altpay-placeholder="Let {{ footer_teacher.display_name }} know your preferred payment method and lesson goal."
+                            required></textarea>
+                    </div>
+
+                    <div class="d-grid">
+                        <button type="submit" class="btn btn-primary" id="quickContactSubmitBtn">
+                            Send Message
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>

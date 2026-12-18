@@ -1,0 +1,17 @@
+<div class="messages-mode-tabs d-flex align-items-center gap-2 w-100" role="tablist" aria-label="Messages views">
+    <a href="{% url 'chat:inbox' %}"
+       class="messages-mode-tab{% if active_messages_tab != 'inquiries' %} is-active{% endif %}"
+       role="tab"
+       aria-selected="{% if active_messages_tab != 'inquiries' %}true{% else %}false{% endif %}">
+        <span>Conversations</span>
+    </a>
+    <a href="{% url 'chat:guest_inquiries' %}"
+       class="messages-mode-tab{% if active_messages_tab == 'inquiries' %} is-active{% endif %}"
+       role="tab"
+       aria-selected="{% if active_messages_tab == 'inquiries' %}true{% else %}false{% endif %}">
+        <span>Guest Inquiries</span>
+        {% if unresolved_guest_inquiry_count %}
+        <span class="badge rounded-pill bg-warning text-dark ms-1 tabular-nums" id="guestInquiriesTabBadge">{{ unresolved_guest_inquiry_count }}</span>
+        {% endif %}
+    </a>
+</div>

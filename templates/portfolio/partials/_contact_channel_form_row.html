@@ -1,0 +1,49 @@
+<div class="contact-channel-row{% if ch_form.DELETE.value %} d-none is-deleted{% endif %}">
+    {{ ch_form.id }}
+    {{ ch_form.sort_order }}
+    {% if ch_form.DELETE %}{{ ch_form.DELETE }}{% endif %}
+
+    <div class="contact-channel-row-grid">
+        <div class="contact-channel-platform-wrap">
+            <label for="{{ ch_form.platform.id_for_label }}" class="visually-hidden">Platform</label>
+            {{ ch_form.platform }}
+            {% if ch_form.platform.errors %}
+            <div class="text-danger small mt-1">{{ ch_form.platform.errors }}</div>
+            {% endif %}
+        </div>
+
+        <div class="contact-channel-custom-wrap{% if ch_form.platform.value != 'other' %} d-none{% endif %}">
+            <label for="{{ ch_form.custom_label.id_for_label }}" class="visually-hidden">Custom Label</label>
+            {{ ch_form.custom_label }}
+            {% if ch_form.custom_label.errors %}
+            <div class="text-danger small mt-1">{{ ch_form.custom_label.errors }}</div>
+            {% endif %}
+        </div>
+
+        <div class="contact-channel-value-wrap">
+            <label for="{{ ch_form.value.id_for_label }}" class="visually-hidden">Link, phone, or handle</label>
+            {{ ch_form.value }}
+            {% if ch_form.value.errors %}
+            <div class="text-danger small mt-1">{{ ch_form.value.errors }}</div>
+            {% endif %}
+        </div>
+
+        <div class="contact-channel-actions-wrap">
+            <button type="button" class="contact-channel-action-btn contact-channel-move-up" aria-label="Move channel up" title="Move up">
+                <i class="bi bi-arrow-up" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="contact-channel-action-btn contact-channel-move-down" aria-label="Move channel down" title="Move down">
+                <i class="bi bi-arrow-down" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="contact-channel-action-btn contact-channel-action-danger contact-channel-remove" aria-label="Remove channel" title="Remove channel">
+                <i class="bi bi-x-lg" aria-hidden="true"></i>
+            </button>
+        </div>
+    </div>
+
+    <div class="contact-channel-preview small text-muted mt-1" aria-live="polite"></div>
+
+    {% if ch_form.non_field_errors %}
+    <div class="text-danger small mt-1">{{ ch_form.non_field_errors }}</div>
+    {% endif %}
+</div>

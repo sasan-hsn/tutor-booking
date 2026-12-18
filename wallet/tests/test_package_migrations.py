@@ -6,8 +6,14 @@ from django.test import TransactionTestCase
 
 
 class LedgerEntryPackageAfterZeroRewriteMigrationTests(TransactionTestCase):
-    migrate_from = [("wallet", "0002_ledgerentry")]
-    migrate_to = [("wallet", "0003_remove_wallet_wallet_settled_gte_reserved_and_more")]
+    migrate_from = [
+        ("wallet", "0002_ledgerentry"),
+        ("portfolio", "0011_teacherprofile_lesson_price_25"),
+    ]
+    migrate_to = [
+        ("wallet", "0003_remove_wallet_wallet_settled_gte_reserved_and_more"),
+        ("portfolio", "0011_teacherprofile_lesson_price_25"),
+    ]
 
     def setUp(self):
         super().setUp()

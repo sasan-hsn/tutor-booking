@@ -6,7 +6,7 @@ from django.urls import reverse
 from accounts.models import User
 from accounts.tests.base import RoleTestCase
 from portfolio.forms import TeacherBookingSettingsForm, TeacherPortfolioSettingsForm
-from portfolio.models import Certificate
+from portfolio.models import Certificate, ContactChannel
 
 
 def _make_test_gif(name: str = "test.gif") -> SimpleUploadedFile:
@@ -217,9 +217,6 @@ class TeacherPortfolioSettingsTests(RoleTestCase):
                 "teaching_philosophy": "Practice makes perfect.",
                 "intro_video_url": "https://youtube.com/embed/xyz",
                 "contact_email": "mary@example.com",
-                "whatsapp_number": "",
-                "telegram_username": "",
-                "instagram_username": "",
             },
         )
         self.assertEqual(response.status_code, 302)
@@ -289,6 +286,9 @@ class TeacherPortfolioSettingsTests(RoleTestCase):
         self.assertEqual(get_res.status_code, 200)
         html = get_res.content.decode()
         self.assertIn("max-width: 820px", html)
+        self.assertIn('id="portfolioSettingsForm"', html)
+        self.assertIn('id="portfolioStickySaveBar"', html)
+        self.assertIn("Changes here save immediately.", html)
         self.assertIn("Save Changes", html)
         self.assertIn(self.teacher.hero_image.url, html)
         self.assertIn("Social &amp; Contact Links", html)
@@ -304,9 +304,6 @@ class TeacherPortfolioSettingsTests(RoleTestCase):
                 "teaching_philosophy": "Phil",
                 "intro_video_url": "",
                 "contact_email": "mary@example.com",
-                "whatsapp_number": "",
-                "telegram_username": "",
-                "instagram_username": "",
             },
             follow=True,
         )
@@ -314,6 +311,239 @@ class TeacherPortfolioSettingsTests(RoleTestCase):
         post_html = post_res.content.decode()
         self.assertIn('id="settingsToastMessages"', post_html)
         self.assertIn("Portfolio updated.", post_html)
+
+    def _portfolio_base_payload(self, **overrides):
+        data = {
+            "headline": "Learn English fast",
+            "bio": "I love teaching.",
+            "teaching_philosophy": "Practice makes perfect.",
+            "intro_video_url": "",
+            "intro_video_aspect": "auto",
+            "contact_email": "",
+        }
+        data.update(overrides)
+        return data
+
+    def test_portfolio_settings_can_add_edit_reorder_and_remove_contact_channels(self):
+        url = reverse("portfolio:teacher_settings_portfolio")
+        get_res = self.teacher_client.get(url)
+        self.assertEqual(get_res.status_code, 200)
+        html = get_res.content.decode()
+        self.assertIn('id="contactChannelsList"', html)
+        self.assertIn('id="addContactChannelBtn"', html)
+        for label in (
+            "WhatsApp",
+            "LINE",
+            "WeChat",
+            "Zalo",
+            "Telegram",
+            "Instagram",
+            "KakaoTalk",
+            "Other",
+        ):
+            self.assertIn(label, html)
+
+        # Add 3 channels (LINE ID, WeChat ID, Other custom label)
+        add_res = self.teacher_client.post(
+            url,
+            self._portfolio_base_payload(
+                **{
+                    "channels-TOTAL_FORMS": "3",
+                    "channels-INITIAL_FORMS": "0",
+                    "channels-MIN_NUM_FORMS": "0",
+                    "channels-MAX_NUM_FORMS": "6",
+                    "channels-0-id": "",
+                    "channels-0-platform": "line",
+                    "channels-0-custom_label": "",
+                    "channels-0-value": "mary_line_id",
+                    "channels-0-sort_order": "0",
+                    "channels-1-id": "",
+                    "channels-1-platform": "wechat",
+                    "channels-1-custom_label": "",
+                    "channels-1-value": "MaryWX88",
+                    "channels-1-sort_order": "1",
+                    "channels-2-id": "",
+                    "channels-2-platform": "other",
+                    "channels-2-custom_label": "Viber",
+                    "channels-2-value": "https://viber.com/mary",
+                    "channels-2-sort_order": "2",
+                }
+            ),
+        )
+        self.assertRedirects(add_res, url)
+        channels = list(self.teacher.contact_channels.order_by("sort_order", "id"))
+        self.assertEqual(len(channels), 3)
+        self.assertEqual(
+            [(c.platform, c.custom_label, c.value, c.sort_order) for c in channels],
+            [
+                ("line", "", "mary_line_id", 0),
+                ("wechat", "", "MaryWX88", 1),
+                ("other", "Viber", "https://viber.com/mary", 2),
+            ],
+        )
+
+        # Reorder (swap 0 and 1), edit 1, and delete 2
+        edit_res = self.teacher_client.post(
+            url,
+            self._portfolio_base_payload(
+                **{
+                    "channels-TOTAL_FORMS": "3",
+                    "channels-INITIAL_FORMS": "3",
+                    "channels-MIN_NUM_FORMS": "0",
+                    "channels-MAX_NUM_FORMS": "6",
+                    "channels-0-id": str(channels[0].id),
+                    "channels-0-platform": "line",
+                    "channels-0-custom_label": "",
+                    "channels-0-value": "mary_line_updated",
+                    "channels-0-sort_order": "1",
+                    "channels-1-id": str(channels[1].id),
+                    "channels-1-platform": "wechat",
+                    "channels-1-custom_label": "",
+                    "channels-1-value": "MaryWX88",
+                    "channels-1-sort_order": "0",
+                    "channels-2-id": str(channels[2].id),
+                    "channels-2-platform": "other",
+                    "channels-2-custom_label": "Viber",
+                    "channels-2-value": "https://viber.com/mary",
+                    "channels-2-sort_order": "2",
+                    "channels-2-DELETE": "on",
+                }
+            ),
+        )
+        self.assertRedirects(edit_res, url)
+        updated = list(self.teacher.contact_channels.order_by("sort_order", "id"))
+        self.assertEqual(
+            [(c.platform, c.value, c.sort_order) for c in updated],
+            [
+                ("wechat", "MaryWX88", 0),
+                ("line", "mary_line_updated", 1),
+            ],
+        )
+
+    def test_portfolio_settings_enforces_max_6_contact_channels(self):
+        url = reverse("portfolio:teacher_settings_portfolio")
+        payload = self._portfolio_base_payload(
+            **{
+                "channels-TOTAL_FORMS": "7",
+                "channels-INITIAL_FORMS": "0",
+                "channels-MIN_NUM_FORMS": "0",
+                "channels-MAX_NUM_FORMS": "6",
+            }
+        )
+        for idx in range(7):
+            payload.update(
+                {
+                    f"channels-{idx}-id": "",
+                    f"channels-{idx}-platform": "line",
+                    f"channels-{idx}-custom_label": "",
+                    f"channels-{idx}-value": f"line_id_{idx}",
+                    f"channels-{idx}-sort_order": str(idx),
+                }
+            )
+        res = self.teacher_client.post(url, payload)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(self.teacher.contact_channels.count(), 0)
+        self.assertContains(res, "6")
+
+    def test_portfolio_settings_rejects_unsafe_url_schemes_and_missing_other_label(
+        self,
+    ):
+        url = reverse("portfolio:teacher_settings_portfolio")
+        for unsafe_val in (
+            "javascript:alert(1)",
+            "http://example.com/chat",
+            "data:text/html,hi",
+            "//evil.example.com",
+        ):
+            with self.subTest(unsafe_val=unsafe_val):
+                res = self.teacher_client.post(
+                    url,
+                    self._portfolio_base_payload(
+                        **{
+                            "channels-TOTAL_FORMS": "1",
+                            "channels-INITIAL_FORMS": "0",
+                            "channels-MIN_NUM_FORMS": "0",
+                            "channels-MAX_NUM_FORMS": "6",
+                            "channels-0-id": "",
+                            "channels-0-platform": "line",
+                            "channels-0-custom_label": "",
+                            "channels-0-value": unsafe_val,
+                            "channels-0-sort_order": "0",
+                        }
+                    ),
+                )
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(self.teacher.contact_channels.count(), 0)
+
+        missing_label_res = self.teacher_client.post(
+            url,
+            self._portfolio_base_payload(
+                **{
+                    "channels-TOTAL_FORMS": "1",
+                    "channels-INITIAL_FORMS": "0",
+                    "channels-MIN_NUM_FORMS": "0",
+                    "channels-MAX_NUM_FORMS": "6",
+                    "channels-0-id": "",
+                    "channels-0-platform": "other",
+                    "channels-0-custom_label": "",
+                    "channels-0-value": "my_custom_id",
+                    "channels-0-sort_order": "0",
+                }
+            ),
+        )
+        self.assertEqual(missing_label_res.status_code, 200)
+        self.assertEqual(self.teacher.contact_channels.count(), 0)
+
+    def test_portfolio_settings_can_replace_channel_at_6_channel_cap(self):
+        existing = [
+            ContactChannel.objects.create(
+                teacher=self.teacher,
+                platform=ContactChannel.Platform.LINE,
+                value=f"line_old_{idx}",
+                sort_order=idx,
+            )
+            for idx in range(ContactChannel.MAX_CHANNELS_PER_TEACHER)
+        ]
+        url = reverse("portfolio:teacher_settings_portfolio")
+        payload = self._portfolio_base_payload(
+            **{
+                "channels-TOTAL_FORMS": "7",
+                "channels-INITIAL_FORMS": "6",
+                "channels-MIN_NUM_FORMS": "0",
+                "channels-MAX_NUM_FORMS": "6",
+            }
+        )
+        for idx, ch in enumerate(existing):
+            payload.update(
+                {
+                    f"channels-{idx}-id": str(ch.id),
+                    f"channels-{idx}-platform": ch.platform,
+                    f"channels-{idx}-custom_label": ch.custom_label,
+                    f"channels-{idx}-value": ch.value,
+                    f"channels-{idx}-sort_order": str(idx),
+                }
+            )
+        payload["channels-0-DELETE"] = "on"
+        payload.update(
+            {
+                "channels-6-id": "",
+                "channels-6-platform": "wechat",
+                "channels-6-custom_label": "",
+                "channels-6-value": "MaryReplacementWX",
+                "channels-6-sort_order": "6",
+            }
+        )
+
+        res = self.teacher_client.post(url, payload)
+        self.assertEqual(res.status_code, 302)
+        saved_values = list(
+            self.teacher.contact_channels.order_by("sort_order", "id").values_list(
+                "value", flat=True
+            )
+        )
+        self.assertEqual(len(saved_values), ContactChannel.MAX_CHANNELS_PER_TEACHER)
+        self.assertNotIn("line_old_0", saved_values)
+        self.assertIn("MaryReplacementWX", saved_values)
 
 
 class TeacherBookingSettingsTests(RoleTestCase):
@@ -519,6 +749,19 @@ class TeacherProfileCompletionTests(RoleTestCase):
             "hero.jpg", b"fake-image-content", content_type="image/jpeg"
         )
         self.teacher.save()
+        self.assertTrue(self.teacher.portfolio_complete)
+
+        # Removing contact_email makes it incomplete, adding a ContactChannel restores it
+        self.teacher.contact_email = ""
+        self.teacher.save(update_fields=["contact_email"])
+        self.assertFalse(self.teacher.portfolio_complete)
+
+        ContactChannel.objects.create(
+            teacher=self.teacher,
+            platform=ContactChannel.Platform.LINE,
+            value="mary_line",
+            sort_order=0,
+        )
         self.assertTrue(self.teacher.portfolio_complete)
 
 

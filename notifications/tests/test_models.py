@@ -210,3 +210,15 @@ class NotificationModelTests(TestCase):
                     message="Crypto deposit update",
                 )
                 self.assertEqual(notif.event_type, expected_value)
+
+    def test_guest_inquiry_received_event_type(self):
+        self.assertEqual(
+            Notification.EventType.GUEST_INQUIRY_RECEIVED, "guest_inquiry_received"
+        )
+        notif = Notification.objects.create(
+            recipient=self.recipient,
+            event_type=Notification.EventType.GUEST_INQUIRY_RECEIVED,
+            title="New guest inquiry from Alex",
+            message="Interested in lessons",
+        )
+        self.assertEqual(notif.event_type, "guest_inquiry_received")
