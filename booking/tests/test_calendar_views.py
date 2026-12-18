@@ -500,3 +500,65 @@ class TeacherCalendarEventsViewTests(RoleTestCase):
         self.assertIn('id="regularScheduleRows"', html)
         self.assertIn('id="overrideMiniCalendar"', html)
         self.assertIn('id="upcomingOverridesList"', html)
+
+    def test_today_more_popover_has_opaque_surface_and_scoped_today_cell_rule(self):
+        import re
+
+        css_path = Path(settings.BASE_DIR) / "static" / "css" / "style.css"
+        css = css_path.read_text(encoding="utf-8")
+
+        # Unscoped .fc-day-today with !important must not exist (it matches .fc-more-popover.fc-day-today)
+        self.assertIsNone(
+            re.search(
+                r"\.teacher-fullcalendar\.fc\s+\.fc-day-today\s*\{",
+                css,
+            ),
+            "Unscoped .fc-day-today selector would turn today's .fc-more-popover translucent.",
+        )
+
+        # Today highlight must stay scoped to daygrid/timegrid cells
+        self.assertIn(".teacher-fullcalendar.fc .fc-daygrid-day.fc-day-today", css)
+        self.assertIn(".teacher-fullcalendar.fc .fc-timegrid-col.fc-day-today", css)
+
+        # Explicit opaque popover, header, and body styling
+        popover_match = re.search(
+            r"\.teacher-fullcalendar\.fc\s+\.fc-more-popover\.fc-day-today\s*\{([^}]*)\}",
+            css,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(
+            popover_match,
+            "Expected explicit .fc-more-popover.fc-day-today rule enforcing opaque surface.",
+        )
+        self.assertIn("background-color: var(--bg-card)", popover_match.group(1))
+
+        body_match = re.search(
+            r"\.teacher-fullcalendar\.fc\s+\.fc-popover-body\s*\{([^}]*)\}",
+            css,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(body_match)
+        self.assertIn("background-color: var(--bg-card)", body_match.group(1))
+
+        header_match = re.search(
+            r"\.teacher-fullcalendar\.fc\s+\.fc-popover-header\s*\{([^}]*)\}",
+            css,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(header_match)
+        self.assertIn("background-color: var(--bg-subtle)", header_match.group(1))
+
+        # Desktop card must not force overflow-x: auto (which computes overflow-y: auto and clips bottom-row popovers)
+        card_match = re.search(
+            r"\.teacher-calendar-card\s*\{([^}]*)\}",
+            css,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(card_match)
+        self.assertNotIn("overflow-x: auto", card_match.group(1))
+
+        # Mobile dot rules must exclude events inside .fc-more-popover
+        self.assertIn(
+            ".teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event:not(.fc-more-popover .fc-daygrid-event)",
+            css,
+        )

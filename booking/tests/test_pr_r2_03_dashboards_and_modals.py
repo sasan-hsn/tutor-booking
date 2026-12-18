@@ -65,6 +65,8 @@ class StudentDashboardRedesignTests(RoleTestCase):
         self.assertIn("Book a Lesson", html)
         self.assertIn("Book Your First Lesson", html)
         self.assertIn(reverse("portfolio:visual_guide"), html)
+        self.assertIs(response.context["show_getting_started"], True)
+        self.assertIs(response.context["has_past_lessons"], False)
 
     def test_pending_only_student_shows_pending_strip_and_hides_past(self):
         pending = self._create_booking(
@@ -94,6 +96,124 @@ class StudentDashboardRedesignTests(RoleTestCase):
 
         # Pending Requests strip appears directly BELOW Upcoming Lessons
         self.assertLess(html.index("Upcoming Lessons"), html.index("Pending Requests"))
+
+    def test_returning_student_with_past_lessons_sees_compact_empty_state_without_getting_started(
+        self,
+    ):
+        self._create_booking(
+            status=Booking.Status.COMPLETED,
+            hours_offset=-48,
+        )
+        response = self.student_client.get(reverse("booking:student_dashboard"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        self.assertIs(response.context["show_getting_started"], False)
+        self.assertIs(response.context["has_past_lessons"], True)
+        self.assertIn('id="returningStudentEmptyState"', html)
+        self.assertIn("No upcoming lessons", html)
+        self.assertIn("Pick a time slot to keep your progress going.", html)
+        self.assertNotIn("Getting Started", html)
+        self.assertNotIn("Ready to start learning?", html)
+        self.assertNotIn("Book Your First Lesson", html)
+        self.assertNotIn("first lesson", html.lower())
+        self.assertNotIn(reverse("portfolio:visual_guide"), html)
+        self.assertNotIn("How booking &amp; payments work", html)
+        self.assertIn("Past Lessons", html)
+
+    def test_pending_only_student_pluralizes_multiple_pending_requests(self):
+        self._create_booking(status=Booking.Status.PENDING, hours_offset=48)
+        self._create_booking(status=Booking.Status.PENDING, hours_offset=72)
+
+        response = self.student_client.get(reverse("booking:student_dashboard"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        self.assertIs(response.context["show_getting_started"], False)
+        self.assertIs(response.context["has_past_lessons"], False)
+        self.assertIn('id="pendingOnlyEmptyState"', html)
+        self.assertIn(
+            "No confirmed lessons yet. Your pending requests below are awaiting teacher confirmation.",
+            html,
+        )
+        self.assertNotIn("Book Your First Lesson", html)
+
+    def test_returning_student_with_pending_requests_drops_yet_and_pluralizes(self):
+        self._create_booking(status=Booking.Status.COMPLETED, hours_offset=-48)
+        self._create_booking(status=Booking.Status.PENDING, hours_offset=48)
+
+        single_resp = self.student_client.get(reverse("booking:student_dashboard"))
+        self.assertEqual(single_resp.status_code, 200)
+        single_html = single_resp.content.decode("utf-8")
+        self.assertIs(single_resp.context["show_getting_started"], False)
+        self.assertIs(single_resp.context["has_past_lessons"], True)
+        self.assertIn('id="pendingOnlyEmptyState"', single_html)
+        self.assertIn(
+            "No upcoming confirmed lessons. Your pending request below is awaiting teacher confirmation.",
+            single_html,
+        )
+        self.assertNotIn("No confirmed lessons yet", single_html)
+        self.assertNotIn("Book Your First Lesson", single_html)
+        self.assertNotIn("Getting Started", single_html)
+
+        self._create_booking(status=Booking.Status.PENDING, hours_offset=72)
+        multi_resp = self.student_client.get(reverse("booking:student_dashboard"))
+        self.assertEqual(multi_resp.status_code, 200)
+        multi_html = multi_resp.content.decode("utf-8")
+        self.assertIn(
+            "No upcoming confirmed lessons. Your pending requests below are awaiting teacher confirmation.",
+            multi_html,
+        )
+
+    def test_cancelled_and_expired_only_student_sees_getting_started_banner(self):
+        self._create_booking(status=Booking.Status.CANCELLED, hours_offset=-48)
+        self._create_booking(status=Booking.Status.EXPIRED, hours_offset=-24)
+        self._create_booking(status=Booking.Status.CANCELLED, hours_offset=48)
+
+        response = self.student_client.get(reverse("booking:student_dashboard"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        self.assertIs(response.context["has_past_lessons"], False)
+        self.assertIs(response.context["show_getting_started"], True)
+        self.assertIn("Getting Started", html)
+        self.assertIn("Book Your First Lesson", html)
+        self.assertIn(reverse("portfolio:visual_guide"), html)
+        self.assertNotIn('id="returningStudentEmptyState"', html)
+        self.assertNotIn("Past Lessons", html)
+
+    def test_returning_student_checks_full_queryset_beyond_page_size_and_awaiting_past(
+        self,
+    ):
+        for i in range(7):
+            self._create_booking(
+                status=Booking.Status.COMPLETED,
+                hours_offset=-(i + 1) * 24,
+            )
+        # Also test a past confirmed lesson past the post-end grace window
+        self._create_booking(
+            status=Booking.Status.CONFIRMED,
+            hours_offset=-5,
+        )
+
+        response = self.student_client.get(reverse("booking:student_dashboard"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        self.assertIs(response.context["has_past_lessons"], True)
+        self.assertIs(response.context["show_getting_started"], False)
+        self.assertTrue(response.context["past_has_next"])
+        self.assertIn('id="returningStudentEmptyState"', html)
+        self.assertNotIn("Book Your First Lesson", html)
+
+    def test_teacher_dashboard_empty_upcoming_state_unaffected(self):
+        response = self.teacher_client.get(reverse("booking:teacher_dashboard"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+        self.assertIn("You don't have any upcoming lessons.", html)
+        self.assertNotIn('id="returningStudentEmptyState"', html)
+        self.assertNotIn('id="pendingOnlyEmptyState"', html)
+        self.assertNotIn("Book Your First Lesson", html)
 
     def test_populated_student_dashboard_orders_upcoming_pending_past_and_uses_edge_arrows(
         self,

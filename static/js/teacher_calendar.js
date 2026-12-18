@@ -299,11 +299,31 @@
             return todayDateStr ? todayDateStr.slice(0, 7) : '';
         }
 
+        function dismissOpenMorePopovers() {
+            if (typeof calendarEl.querySelectorAll !== 'function') return;
+            const popovers = Array.from(calendarEl.querySelectorAll('.fc-more-popover'));
+            popovers.forEach((popover) => {
+                const closeBtn = typeof popover.querySelector === 'function'
+                    ? popover.querySelector('.fc-popover-close')
+                    : null;
+                if (closeBtn && typeof closeBtn.click === 'function') {
+                    closeBtn.click();
+                } else if (typeof popover.remove === 'function') {
+                    popover.remove();
+                }
+            });
+        }
+
         function syncTeacherMobileAgenda() {
-            if (!agendaEl) return;
             const mobile = (typeof window !== 'undefined' ? window.innerWidth : 1024) < 768;
+            if (mobile) {
+                dismissOpenMorePopovers();
+            }
+            if (!agendaEl) return;
             const viewType = calendar && calendar.view ? calendar.view.type : '';
-            const dayCells = Array.from(calendarEl.querySelectorAll('.fc-daygrid-day[data-date]'));
+            const dayCells = typeof calendarEl.querySelectorAll === 'function'
+                ? Array.from(calendarEl.querySelectorAll('.fc-daygrid-day[data-date]'))
+                : [];
 
             if (!mobile || viewType !== 'dayGridMonth') {
                 agendaEl.classList.add('d-none');

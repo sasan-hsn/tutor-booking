@@ -521,4 +521,93 @@ describe('TeacherCalendar Module', () => {
             global.fetch = prevFetch;
         }
     });
+
+    test('initTeacherCalendar dismisses open .fc-more-popover when resizing from desktop to mobile', () => {
+        const callbacks = {};
+        let closeClicked = false;
+        let fallbackRemoved = false;
+
+        const popoverWithClose = {
+            querySelector(sel) {
+                if (sel === '.fc-popover-close') {
+                    return {
+                        click() {
+                            closeClicked = true;
+                        },
+                    };
+                }
+                return null;
+            },
+            remove() {},
+        };
+
+        const popoverWithoutClose = {
+            querySelector() {
+                return null;
+            },
+            remove() {
+                fallbackRemoved = true;
+            },
+        };
+
+        const calendarEl = {
+            dataset: {
+                eventsUrl: '/dashboard/teacher/calendar/events/',
+                nowIso: '2026-12-18T10:00:00',
+            },
+            querySelectorAll(sel) {
+                if (sel === '.fc-more-popover') {
+                    return [popoverWithClose, popoverWithoutClose];
+                }
+                return [];
+            },
+        };
+
+        const prevDocument = global.document;
+        const prevWindow = global.window;
+        const prevFullCalendar = global.FullCalendar;
+
+        try {
+            global.window = { innerWidth: 1280, innerHeight: 900 };
+            global.document = {
+                getElementById(id) {
+                    return id === 'teacherFullCalendar' ? calendarEl : null;
+                },
+                addEventListener() {},
+                querySelectorAll() {
+                    return [];
+                },
+            };
+            global.FullCalendar = {
+                Calendar: function () {
+                    return {
+                        view: { type: 'dayGridMonth', currentStart: new Date('2026-12-01T00:00:00Z') },
+                        setOption(k, v) {
+                            callbacks[k] = v;
+                        },
+                        changeView() {},
+                        refetchEvents() {},
+                        render() {},
+                    };
+                },
+            };
+
+            TeacherCalendar.initTeacherCalendar();
+
+            // Desktop resize keeps popover intact
+            callbacks.windowResize({ view: { type: 'dayGridMonth' } });
+            assert.strictEqual(closeClicked, false);
+            assert.strictEqual(fallbackRemoved, false);
+
+            // Resize down to mobile (390px) dismisses open popovers
+            global.window.innerWidth = 390;
+            callbacks.windowResize({ view: { type: 'dayGridMonth' } });
+            assert.strictEqual(closeClicked, true);
+            assert.strictEqual(fallbackRemoved, true);
+        } finally {
+            global.document = prevDocument;
+            global.window = prevWindow;
+            global.FullCalendar = prevFullCalendar;
+        }
+    });
 });
