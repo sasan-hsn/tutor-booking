@@ -41,7 +41,6 @@ from chat.services import record_booking_event
 from packages.exceptions import PackageError
 from packages.models import StudentPackage
 from portfolio.analytics import (
-    build_conversion_funnel_summary,
     get_visitor_id_from_request,
     safe_record_trial_completed,
 )
@@ -722,9 +721,6 @@ def teacher_dashboard(request):
         is_approved=False,
     ).count()
 
-    tenant = Tenant.objects.filter(teacher_profile=teacher).first()
-    conversion_funnel = build_conversion_funnel_summary(tenant=tenant)
-
     return render(
         request,
         "booking/teacher_dashboard.html",
@@ -736,7 +732,6 @@ def teacher_dashboard(request):
             "past_has_next": past_page.has_next(),
             "lesson_requests_count": lesson_requests_count,
             "pending_reviews_count": pending_reviews_count,
-            "conversion_funnel": conversion_funnel,
         },
     )
 

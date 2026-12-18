@@ -802,16 +802,51 @@ class BackendFunnelLifecycleTests(RoleTestCase):
         self.assertTrue(Booking.objects.filter(pk=booking.pk).exists())
 
 
-class TeacherConversionFunnelTests(RoleTestCase):
+class TeacherAnalyticsViewTests(RoleTestCase):
     @classmethod
     def setUpTestData(cls):
         super().setUpTestData()
         cls.teacher = cls.teacher_user.teacher_profile
         cls.tenant = Tenant.objects.get(teacher_profile=cls.teacher)
 
-    def test_teacher_dashboard_renders_conversion_funnel_below_past_lessons_with_7d_30d_all_time(
+    def test_teacher_dashboard_omits_funnel_and_sidebar_places_analytics_below_finance(
         self,
     ):
+        res = self.teacher_client.get(reverse("booking:teacher_dashboard"))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode("utf-8")
+
+        self.assertIn("Upcoming Lessons", html)
+        self.assertIn("Past Lessons", html)
+        self.assertNotIn("conversionFunnelSection", html)
+        self.assertNotIn("Student Journey", html)
+        self.assertNotIn("180-day retention", html)
+
+        analytics_url = reverse("portfolio:teacher_analytics")
+        finance_url = reverse("payments:teacher_finance")
+        settings_url = reverse("portfolio:teacher_settings_account")
+        self.assertIn(f'href="{analytics_url}"', html)
+        self.assertLess(html.index(finance_url), html.index(analytics_url))
+        self.assertLess(html.index(analytics_url), html.index(settings_url))
+
+        # Landing page teacher dropdown and mobile offcanvas also include Analytics
+        landing_res = self.teacher_client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(landing_res.status_code, 200)
+        self.assertEqual(
+            landing_res.content.decode("utf-8").count(f'href="{analytics_url}"'),
+            2,
+        )
+
+    def test_teacher_analytics_access_control(self):
+        url = reverse("portfolio:teacher_analytics")
+        self.assertEqual(self.anon_client.get(url).status_code, 302)
+        self.assertEqual(self.student_client.get(url).status_code, 403)
+
+    def test_teacher_analytics_renders_7_friendly_steps_7d_30d_all_time_and_hides_tech_steps(
+        self,
+    ):
+        from django.contrib import admin
+
         from portfolio.models import FunnelEvent
 
         now = timezone.now()
@@ -859,7 +894,8 @@ class TeacherConversionFunnelTests(RoleTestCase):
             created_at=now - timedelta(days=1),
         )
 
-        # Within 30 days (15 days ago): v3 landed, clicked, signed up, verified, requested, completed trial
+        # Within 30 days (15 days ago): v3 completed all 9 backend events including
+        # email_verified and order_initiated (still persisted, hidden from teacher UI)
         for ev_name in (
             FunnelEvent.EventName.LANDING_VIEW,
             FunnelEvent.EventName.AVAILABILITY_PREVIEW_VIEW,
@@ -868,6 +904,7 @@ class TeacherConversionFunnelTests(RoleTestCase):
             FunnelEvent.EventName.EMAIL_VERIFIED,
             FunnelEvent.EventName.BOOKING_REQUESTED,
             FunnelEvent.EventName.TRIAL_COMPLETED,
+            FunnelEvent.EventName.ORDER_INITIATED,
         ):
             FunnelEvent.objects.create(
                 tenant=self.tenant,
@@ -881,7 +918,7 @@ class TeacherConversionFunnelTests(RoleTestCase):
                 created_at=now - timedelta(days=15),
             )
 
-        # Older than 30 days (60 days ago): v4 landed + legacy null-visitor payment_completed for student_user
+        # Older than 30 days (60 days ago): v4 landed + legacy null-visitor payment_completed
         FunnelEvent.objects.create(
             tenant=self.tenant,
             event_name=FunnelEvent.EventName.LANDING_VIEW,
@@ -896,22 +933,46 @@ class TeacherConversionFunnelTests(RoleTestCase):
             created_at=now - timedelta(days=60),
         )
 
-        res = self.teacher_client.get(reverse("booking:teacher_dashboard"))
+        analytics_url = reverse("portfolio:teacher_analytics")
+        res = self.teacher_client.get(analytics_url)
         self.assertEqual(res.status_code, 200)
         html = res.content.decode("utf-8")
 
-        self.assertIn("Past Lessons", html)
-        self.assertIn("Conversion Funnel", html)
-        self.assertLess(html.index("Past Lessons"), html.index("Conversion Funnel"))
+        self.assertRegex(
+            html,
+            rf'<a[^>]*href="{analytics_url}"[^>]*class="sidebar-link[^"]*active"',
+        )
+        self.assertContains(res, '<h1 class="page-title mb-1">Analytics</h1>')
+        self.assertContains(res, "Student Journey")
+        self.assertContains(res, "Visitors &rarr; Paid Students")
+        self.assertContains(res, "Guest Inquiries")
+        self.assertContains(res, "Last 7d")
+        self.assertContains(res, "Last 30d")
+        self.assertContains(res, "All-Time")
+        self.assertNotContains(res, "180-day retention")
+        self.assertNotContains(res, "Email Verified")
+        self.assertNotContains(res, "Orders Initiated")
+        self.assertNotContains(res, 'data-funnel-step="email_verified"')
+        self.assertNotContains(res, 'data-funnel-step="order_initiated"')
 
-        # Locked 7-item teacher sidebar remains intact
-        self.assertEqual(html.count('class="sidebar-link'), 7)
+        expected_labels = [
+            "Visited your page",
+            "Viewed your schedule",
+            "Selected a time slot",
+            "Created an account",
+            "Booked a lesson",
+            "Completed a trial",
+            "Bought a package",
+        ]
+        for label in expected_labels:
+            self.assertContains(res, label)
 
         funnel = res.context["conversion_funnel"]
         windows = {w["key"]: w for w in funnel["windows"]}
         self.assertEqual(set(windows.keys()), {"7d", "30d", "all"})
 
-        # 7d: landing=2, preview=1 (50%), slot_clicked=1 (100%), signup=0 (0%), guest_inquiry=1
+        # 7d: 7 visible steps only
+        self.assertEqual(len(windows["7d"]["steps"]), 7)
         steps_7d = {s["key"]: s for s in windows["7d"]["steps"]}
         self.assertEqual(steps_7d["landing_view"]["count"], 2)
         self.assertEqual(steps_7d["landing_view"]["rate_display"], "—")
@@ -921,36 +982,58 @@ class TeacherConversionFunnelTests(RoleTestCase):
         self.assertEqual(steps_7d["slot_clicked"]["rate_display"], "100%")
         self.assertEqual(steps_7d["signup_completed"]["count"], 0)
         self.assertEqual(steps_7d["signup_completed"]["rate_display"], "0%")
-        self.assertEqual(steps_7d["email_verified"]["count"], 0)
-        self.assertEqual(steps_7d["email_verified"]["rate_display"], "—")
+        self.assertEqual(steps_7d["booking_requested"]["count"], 0)
+        self.assertEqual(steps_7d["booking_requested"]["rate_display"], "—")
         self.assertEqual(windows["7d"]["guest_inquiries_count"], 1)
 
-        # 30d: landing=3, preview=2 (66.7%), slot_clicked=2 (100%), signup=1 (50%)
+        # 30d: booked_lesson steps directly from created_account (skipping email_verified)
         steps_30d = {s["key"]: s for s in windows["30d"]["steps"]}
         self.assertEqual(steps_30d["landing_view"]["count"], 3)
         self.assertEqual(steps_30d["availability_preview_view"]["count"], 2)
         self.assertEqual(
             steps_30d["availability_preview_view"]["rate_display"], "66.7%"
         )
-        self.assertEqual(steps_30d["slot_clicked"]["count"], 2)
         self.assertEqual(steps_30d["signup_completed"]["count"], 1)
+        self.assertEqual(steps_30d["booking_requested"]["count"], 1)
+        self.assertEqual(steps_30d["booking_requested"]["rate_display"], "100%")
         self.assertEqual(steps_30d["trial_completed"]["count"], 1)
+        self.assertEqual(steps_30d["trial_completed"]["rate_display"], "100%")
 
-        # All-Time: landing=4, payment_completed=1 (user fallback when visitor_id is None)
+        # All-Time: payment_completed steps directly from trial_completed (skipping order_initiated)
         steps_all = {s["key"]: s for s in windows["all"]["steps"]}
         self.assertEqual(steps_all["landing_view"]["count"], 4)
+        self.assertEqual(steps_all["trial_completed"]["count"], 1)
         self.assertEqual(steps_all["payment_completed"]["count"], 1)
+        self.assertEqual(steps_all["payment_completed"]["rate_display"], "100%")
         self.assertEqual(windows["all"]["overall_rate_display"], "25%")
 
-        self.assertContains(res, "Last 7d")
-        self.assertContains(res, "Last 30d")
-        self.assertContains(res, "All-Time")
-        self.assertContains(res, "Guest Inquiries")
+        # Backend still stores diagnostic events & Django Admin exposes all events read-only
+        self.assertTrue(
+            FunnelEvent.objects.filter(
+                tenant=self.tenant,
+                event_name=FunnelEvent.EventName.EMAIL_VERIFIED,
+            ).exists()
+        )
+        self.assertTrue(
+            FunnelEvent.objects.filter(
+                tenant=self.tenant,
+                event_name=FunnelEvent.EventName.ORDER_INITIATED,
+            ).exists()
+        )
+        self.assertIn(FunnelEvent, admin.site._registry)
+        fe_admin = admin.site._registry[FunnelEvent]
+        self.assertEqual(fe_admin.date_hierarchy, "created_at")
+        self.assertEqual(
+            tuple(fe_admin.list_filter),
+            ("event_name", "created_at", "utm_source", "referrer_domain"),
+        )
+        self.assertFalse(fe_admin.has_add_permission(res.wsgi_request))
+        self.assertFalse(fe_admin.has_change_permission(res.wsgi_request))
 
-    def test_teacher_dashboard_renders_zero_state_funnel_safely(self):
-        res = self.teacher_client.get(reverse("booking:teacher_dashboard"))
+    def test_teacher_analytics_renders_zero_state_safely(self):
+        res = self.teacher_client.get(reverse("portfolio:teacher_analytics"))
         self.assertEqual(res.status_code, 200)
-        self.assertContains(res, "Conversion Funnel")
+        self.assertContains(res, "Student Journey")
         funnel = res.context["conversion_funnel"]
         for window in funnel["windows"]:
             self.assertEqual(window["guest_inquiries_count"], 0)

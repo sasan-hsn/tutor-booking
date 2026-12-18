@@ -50,6 +50,10 @@
                     class="sidebar-link {% if request.resolver_match.url_name == 'teacher_finance' %}active{% endif %}">
                     <i class="bi bi-wallet2"></i> Finance
                 </a>
+                <a href="{% url 'portfolio:teacher_analytics' %}"
+                    class="sidebar-link {% if request.resolver_match.url_name == 'teacher_analytics' %}active{% endif %}">
+                    <i class="bi bi-bar-chart-line"></i> Analytics
+                </a>
                 <div class="sidebar-nav-footer">
                     <a href="{% url 'portfolio:teacher_settings_account' %}"
                         class="sidebar-link {% if request.resolver_match.url_name == 'teacher_settings_account' or request.resolver_match.url_name == 'teacher_settings_portfolio' or request.resolver_match.url_name == 'teacher_settings_booking' %}active{% endif %}">

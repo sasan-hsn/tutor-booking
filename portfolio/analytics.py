@@ -539,15 +539,13 @@ def handle_beacon_request(request) -> tuple[dict, int, uuid.UUID | None]:
 
 
 FUNNEL_STEP_DEFINITIONS: tuple[tuple[str, str], ...] = (
-    (FunnelEvent.EventName.LANDING_VIEW, "Landing Views"),
-    (FunnelEvent.EventName.AVAILABILITY_PREVIEW_VIEW, "Availability Previews"),
-    (FunnelEvent.EventName.SLOT_CLICKED, "Slot Clicks"),
-    (FunnelEvent.EventName.SIGNUP_COMPLETED, "Sign Ups"),
-    (FunnelEvent.EventName.EMAIL_VERIFIED, "Email Verified"),
-    (FunnelEvent.EventName.BOOKING_REQUESTED, "Bookings Requested"),
-    (FunnelEvent.EventName.TRIAL_COMPLETED, "Trials Completed"),
-    (FunnelEvent.EventName.ORDER_INITIATED, "Orders Initiated"),
-    (FunnelEvent.EventName.PAYMENT_COMPLETED, "Payments Completed"),
+    (FunnelEvent.EventName.LANDING_VIEW, "Visited your page"),
+    (FunnelEvent.EventName.AVAILABILITY_PREVIEW_VIEW, "Viewed your schedule"),
+    (FunnelEvent.EventName.SLOT_CLICKED, "Selected a time slot"),
+    (FunnelEvent.EventName.SIGNUP_COMPLETED, "Created an account"),
+    (FunnelEvent.EventName.BOOKING_REQUESTED, "Booked a lesson"),
+    (FunnelEvent.EventName.TRIAL_COMPLETED, "Completed a trial"),
+    (FunnelEvent.EventName.PAYMENT_COMPLETED, "Bought a package"),
 )
 
 

@@ -8414,10 +8414,10 @@ a.next-time-pill:focus-visible .next-time-pill-time {
 }
 
 /* --------------------------------------------------------------------------
-   Conversion Funnel Card (Teacher Dashboard)
+   Student Journey Analytics Page
    -------------------------------------------------------------------------- */
 .conversion-funnel-section {
-    margin-top: 2rem;
+    margin-top: 0;
 }
 
 .conversion-funnel-card {

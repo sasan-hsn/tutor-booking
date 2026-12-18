@@ -55,6 +55,7 @@ from packages.services import (
 
 from .analytics import (
     BeaconValidationError,
+    build_conversion_funnel_summary,
     ensure_visitor_cookie,
     handle_beacon_request,
     is_teacher_request,
@@ -607,6 +608,23 @@ def _build_teacher_account_context(
         "active": "account",
         "open_change_email_modal": open_change_email_modal,
     }
+
+
+@teacher_required
+@require_GET
+def teacher_analytics(request):
+    """Render the dedicated Teacher Analytics page with the 7-step Student Journey funnel."""
+    teacher = request.user.teacher_profile
+    tenant = get_default_tenant(teacher=teacher)
+    conversion_funnel = build_conversion_funnel_summary(tenant=tenant)
+    return render(
+        request,
+        "portfolio/teacher_analytics.html",
+        {
+            "teacher": teacher,
+            "conversion_funnel": conversion_funnel,
+        },
+    )
 
 
 @teacher_required

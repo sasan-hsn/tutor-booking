@@ -26,6 +26,11 @@ urlpatterns = [
         name="record_funnel_event",
     ),
     path(
+        "dashboard/teacher/analytics/",
+        views.teacher_analytics,
+        name="teacher_analytics",
+    ),
+    path(
         "teacher/settings/account/",
         views.teacher_settings_account,
         name="teacher_settings_account",

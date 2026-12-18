@@ -1,12 +1,20 @@
-<section class="conversion-funnel-section" id="conversionFunnelSection" aria-labelledby="conversionFunnelHeading">
+{% extends "dashboard_base.html" %}
+{% load static %}
+
+{% block page_content %}
+<div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-4">
+    <div>
+        <h1 class="page-title mb-1">Analytics</h1>
+        <p class="text-muted small mb-0">See how visitors discover your page, book a trial, and purchase packages.</p>
+    </div>
+</div>
+
+<section class="conversion-funnel-section" id="studentJourneySection" aria-labelledby="studentJourneyHeading">
     <div class="lessons-header">
-        <div>
-            <h2 class="section-heading mb-0" id="conversionFunnelHeading">
-                Conversion Funnel <i class="bi bi-funnel text-muted" aria-hidden="true"></i>
-            </h2>
-            <p class="text-muted small mb-0 mt-1">First-party unique visitor progression · 180-day retention</p>
-        </div>
-        <ul class="nav sage-pill-tabs funnel-window-tabs" id="conversionFunnelTabs" role="tablist" aria-label="Funnel timeframe">
+        <h2 class="section-heading mb-0" id="studentJourneyHeading">
+            Student Journey <i class="bi bi-bar-chart-line text-muted" aria-hidden="true"></i>
+        </h2>
+        <ul class="nav sage-pill-tabs funnel-window-tabs" id="conversionFunnelTabs" role="tablist" aria-label="Timeframe">
             {% for win in conversion_funnel.windows %}
             <li class="nav-item" role="presentation">
                 <button
@@ -39,7 +47,7 @@
                 <div class="conversion-funnel-meta-row">
                     <div class="conversion-funnel-kpis">
                         <span class="conversion-funnel-kpi-chip">
-                            <span class="conversion-funnel-kpi-label">Landing &rarr; Paid</span>
+                            <span class="conversion-funnel-kpi-label">Visitors &rarr; Paid Students</span>
                             <strong class="tabular-nums">{{ win.overall_rate_display }}</strong>
                         </span>
                         <a href="{% url 'chat:guest_inquiries' %}" class="conversion-funnel-kpi-chip conversion-funnel-kpi-link text-decoration-none">
@@ -49,11 +57,11 @@
                         </a>
                     </div>
                     {% if not conversion_funnel.has_events %}
-                    <span class="small text-muted">Events appear as Visitors and Students browse and book.</span>
+                    <span class="small text-muted">Activity will appear here as visitors browse your page and book lessons.</span>
                     {% endif %}
                 </div>
 
-                <div class="conversion-funnel-list" role="list" aria-label="{{ win.label }} conversion steps">
+                <div class="conversion-funnel-list" role="list" aria-label="{{ win.label }} student journey steps">
                     {% for step in win.steps %}
                     <div class="conversion-funnel-row" role="listitem" data-funnel-step="{{ step.key }}">
                         <div class="conversion-funnel-step-meta">
@@ -65,7 +73,7 @@
                         </div>
                         <div class="conversion-funnel-stats">
                             <span class="conversion-funnel-count tabular-nums">{{ step.count }}</span>
-                            <span class="conversion-funnel-rate tabular-nums" title="Step-to-step conversion rate">{{ step.rate_display }}</span>
+                            <span class="conversion-funnel-rate tabular-nums" title="Step-to-step conversion">{{ step.rate_display }}</span>
                         </div>
                     </div>
                     {% endfor %}
@@ -75,3 +83,4 @@
         </div>
     </div>
 </section>
+{% endblock %}
