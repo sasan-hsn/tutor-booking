@@ -4915,7 +4915,12 @@ select.form-select::-ms-expand {
     padding: 1rem;
     box-shadow: var(--shadow-sm);
     max-width: 100%;
+    overflow: visible;
+}
+
+.teacher-fullcalendar.fc .fc-timeGridWeek-view {
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
 }
 
 .teacher-fullcalendar.fc {
@@ -5000,7 +5005,8 @@ select.form-select::-ms-expand {
     padding: 4px 6px;
 }
 
-.teacher-fullcalendar.fc .fc-day-today {
+.teacher-fullcalendar.fc .fc-daygrid-day.fc-day-today,
+.teacher-fullcalendar.fc .fc-timegrid-col.fc-day-today {
     background-color: rgba(var(--brand-primary-rgb), 0.06) !important;
 }
 
@@ -5015,6 +5021,45 @@ select.form-select::-ms-expand {
     border-radius: 50%;
     background-color: #E4463C;
     color: #ffffff;
+}
+
+.teacher-fullcalendar.fc .fc-popover,
+.teacher-fullcalendar.fc .fc-more-popover,
+.teacher-fullcalendar.fc .fc-more-popover.fc-day-today {
+    background-color: var(--bg-card) !important;
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+}
+
+.teacher-fullcalendar.fc .fc-popover-header {
+    background-color: var(--bg-subtle);
+    border-bottom: 1px solid var(--border-soft);
+    color: var(--text-main);
+    font-weight: 700;
+    font-size: 0.84rem;
+    padding: 0.5rem 0.75rem;
+}
+
+.teacher-fullcalendar.fc .fc-popover-close {
+    color: var(--text-muted);
+    opacity: 0.85;
+    transition: color 0.15s ease, opacity 0.15s ease;
+}
+
+.teacher-fullcalendar.fc .fc-popover-close:hover {
+    color: var(--text-main);
+    opacity: 1;
+}
+
+.teacher-fullcalendar.fc .fc-popover-body {
+    background-color: var(--bg-card);
+    padding: 0.45rem 0.5rem;
+}
+
+.teacher-fullcalendar.fc .fc-more-popover .fc-daygrid-event-harness + .fc-daygrid-event-harness {
+    margin-top: 3px;
 }
 
 .teacher-fullcalendar.fc .fc-timegrid-axis-cushion,
@@ -5335,11 +5380,11 @@ select.form-select::-ms-expand {
         min-height: 10px;
     }
 
-    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event-harness {
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event-harness:not(.fc-more-popover .fc-daygrid-event-harness) {
         margin: 0 !important;
     }
 
-    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event {
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event:not(.fc-more-popover .fc-daygrid-event) {
         width: 7px;
         height: 7px;
         min-width: 0;
@@ -5350,34 +5395,34 @@ select.form-select::-ms-expand {
         overflow: hidden;
     }
 
-    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event .fc-daygrid-event-dot,
-    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event .fc-event-time,
-    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event .fc-event-title,
-    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event .fc-event-main-frame {
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event:not(.fc-more-popover .fc-daygrid-event) .fc-daygrid-event-dot,
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event:not(.fc-more-popover .fc-daygrid-event) .fc-event-time,
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event:not(.fc-more-popover .fc-daygrid-event) .fc-event-title,
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event:not(.fc-more-popover .fc-daygrid-event) .fc-event-main-frame {
         display: none;
     }
 
-    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event.fc-status-pending {
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event:not(.fc-more-popover .fc-daygrid-event).fc-status-pending {
         background-color: var(--status-warning);
     }
 
-    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event.fc-status-confirmed {
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event:not(.fc-more-popover .fc-daygrid-event).fc-status-confirmed {
         background-color: #2FA84F;
     }
 
-    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event.fc-status-completed {
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event:not(.fc-more-popover .fc-daygrid-event).fc-status-completed {
         background-color: #6B7280;
     }
 
-    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event.fc-status-cancelled {
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event:not(.fc-more-popover .fc-daygrid-event).fc-status-cancelled {
         background-color: #B0B7C3;
     }
 
-    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event.fc-status-disputing {
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event:not(.fc-more-popover .fc-daygrid-event).fc-status-disputing {
         background-color: #E4463C;
     }
 
-    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event.fc-status-expired {
+    .teacher-fullcalendar.fc .fc-dayGridMonth-view .fc-daygrid-event:not(.fc-more-popover .fc-daygrid-event).fc-status-expired {
         background-color: var(--status-expired);
     }
 
