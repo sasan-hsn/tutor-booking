@@ -55,12 +55,13 @@ class TeacherGuestInquiriesInboxTests(RoleTestCase):
         # Topbar unread_chat_count remains strictly for Conversation messages (0 here)
         self.assertEqual(response.context["unread_chat_count"], 0)
 
-        # 7-item Teacher sidebar remains strictly unchanged
+        # Teacher sidebar retains its top-level items without adding a Guest Inquiries link
         sidebar_start = html.index('<nav class="sidebar-nav')
         sidebar_end = html.index("</nav>", sidebar_start)
         sidebar_html = html[sidebar_start:sidebar_end]
         sidebar_links = re.findall(r'class="sidebar-link[^"]*"', sidebar_html)
-        self.assertEqual(len(sidebar_links), 7)
+        self.assertEqual(len(sidebar_links), 8)
+        self.assertNotIn(f'href="{inquiries_url}"', sidebar_html)
 
     def test_teacher_can_view_filter_resolve_and_reopen_guest_inquiries(self):
         inquiries_url = reverse("chat:guest_inquiries")

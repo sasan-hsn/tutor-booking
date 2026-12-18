@@ -90,13 +90,21 @@ class LandingNavbarAndOffcanvasTests(RoleTestCase):
             reverse("booking:teacher_dashboard"),
             reverse("booking:teacher_calendar"),
             reverse("booking:student_management"),
+            reverse("portfolio:teacher_analytics"),
             reverse("portfolio:teacher_settings_account"),
             reverse("accounts:logout"),
         ]
         for url in expected_urls:
             self.assertContains(response, url)
 
-        for label in ["Dashboard", "Calendar", "Students", "Settings", "Log out"]:
+        for label in [
+            "Dashboard",
+            "Calendar",
+            "Students",
+            "Analytics",
+            "Settings",
+            "Log out",
+        ]:
             self.assertContains(response, label)
 
     def test_favicon_and_apple_touch_icon_render_across_public_and_dashboard_layouts(

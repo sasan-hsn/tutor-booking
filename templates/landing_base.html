@@ -41,6 +41,7 @@
                         <ul class="dropdown-menu dropdown-menu-end mt-2 shadow-sm" aria-labelledby="landingTeacherMenuBtn">
                             <li><a class="dropdown-item" href="{% url 'booking:teacher_calendar' %}">Calendar</a></li>
                             <li><a class="dropdown-item" href="{% url 'booking:student_management' %}">Students</a></li>
+                            <li><a class="dropdown-item" href="{% url 'portfolio:teacher_analytics' %}">Analytics</a></li>
                             <li><a class="dropdown-item" href="{% url 'portfolio:teacher_settings_account' %}">Settings</a></li>
                             <li><hr class="dropdown-divider"></li>
                             <li>
@@ -128,6 +129,7 @@
                     <a href="{% url 'booking:teacher_dashboard' %}" class="btn-signup fw-bold text-center text-decoration-none">Dashboard</a>
                     <a href="{% url 'booking:teacher_calendar' %}" class="nav-link-custom py-2">Calendar</a>
                     <a href="{% url 'booking:student_management' %}" class="nav-link-custom py-2">Students</a>
+                    <a href="{% url 'portfolio:teacher_analytics' %}" class="nav-link-custom py-2">Analytics</a>
                     <a href="{% url 'portfolio:teacher_settings_account' %}" class="nav-link-custom py-2">Settings</a>
                     <form method="post" action="{% url 'accounts:logout' %}" class="mt-2">
                         {% csrf_token %}
@@ -176,6 +178,10 @@
 
     <!-- Main Content -->
     <main class="flex-grow-1">
+        <div id="funnelAnalyticsConfig" hidden
+            data-beacon-url="{% url 'portfolio:record_funnel_event' %}"
+            data-page-event="{% block funnel_page_event %}{% endblock %}"
+            data-funnel-skip="{% if user.is_authenticated and user.role == 'teacher' %}true{% else %}false{% endif %}"></div>
         {% block page_content %}
         {% endblock %}
     </main>

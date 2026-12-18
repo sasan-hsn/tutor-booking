@@ -8413,6 +8413,177 @@ a.next-time-pill:focus-visible .next-time-pill-time {
     box-shadow: 0 0 0 0.2rem color-mix(in srgb, var(--brand-primary) 22%, transparent);
 }
 
+/* --------------------------------------------------------------------------
+   Student Journey Analytics Page
+   -------------------------------------------------------------------------- */
+.conversion-funnel-section {
+    margin-top: 0;
+}
+
+.conversion-funnel-card {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-md);
+    padding: 1.15rem 1.25rem;
+    box-shadow: var(--shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.04));
+}
+
+.conversion-funnel-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid var(--border-soft);
+}
+
+.conversion-funnel-kpis {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
+}
+
+.conversion-funnel-kpi-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.3rem 0.7rem;
+    border-radius: var(--radius-full);
+    background-color: var(--warm-cream);
+    border: 1px solid var(--border-color);
+    font-size: 0.82rem;
+    color: var(--text-main);
+}
+
+.conversion-funnel-kpi-link:hover,
+.conversion-funnel-kpi-link:focus-visible {
+    border-color: var(--brand-primary);
+    background-color: var(--primary-blue-light);
+    color: var(--primary-blue-hover);
+}
+
+.conversion-funnel-kpi-label {
+    color: var(--text-muted);
+    font-weight: 500;
+}
+
+.conversion-funnel-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.conversion-funnel-row {
+    display: grid;
+    grid-template-columns: minmax(170px, 1.35fr) minmax(80px, 2fr) auto;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.42rem 0.55rem;
+    border-radius: var(--radius-sm);
+    transition: background-color 0.15s ease;
+}
+
+.conversion-funnel-row:hover {
+    background-color: color-mix(in srgb, var(--warm-cream) 70%, transparent);
+}
+
+.conversion-funnel-step-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-width: 0;
+}
+
+.conversion-funnel-step-num {
+    width: 1.45rem;
+    height: 1.45rem;
+    border-radius: var(--radius-full);
+    background-color: var(--primary-blue-light);
+    color: var(--primary-blue-hover);
+    font-size: 0.74rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.conversion-funnel-step-label {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.conversion-funnel-bar-track {
+    height: 0.5rem;
+    width: 100%;
+    background-color: var(--warm-cream);
+    border-radius: var(--radius-full);
+    overflow: hidden;
+}
+
+.conversion-funnel-bar-fill {
+    height: 100%;
+    min-width: 0;
+    background-color: var(--primary-blue);
+    border-radius: var(--radius-full);
+    transition: width 0.25s ease;
+}
+
+.conversion-funnel-stats {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.55rem;
+    min-width: 5.5rem;
+}
+
+.conversion-funnel-count {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--text-main);
+    min-width: 1.75rem;
+    text-align: right;
+}
+
+.conversion-funnel-rate {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 3.4rem;
+    padding: 0.14rem 0.48rem;
+    border-radius: var(--radius-full);
+    background-color: var(--bg-subtle);
+    color: var(--text-muted);
+    font-size: 0.76rem;
+    font-weight: 600;
+}
+
+@media (max-width: 639.98px) {
+    .conversion-funnel-card {
+        padding: 0.95rem 0.95rem;
+    }
+
+    .conversion-funnel-row {
+        grid-template-columns: 1fr auto;
+        gap: 0.35rem 0.65rem;
+        padding: 0.45rem 0.25rem;
+    }
+
+    .conversion-funnel-bar-track {
+        grid-column: 1 / -1;
+        order: 3;
+        height: 0.38rem;
+    }
+}
+
+
 
 
 

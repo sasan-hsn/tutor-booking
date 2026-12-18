@@ -57,7 +57,7 @@ class DashboardShellSidebarAndTopbarTests(RoleTestCase):
             rf'<a[^>]*href="{settings_url}"[^>]*class="sidebar-link[^"]*active"',
         )
 
-    def test_teacher_sidebar_renders_seven_items_including_settings(self):
+    def test_teacher_sidebar_renders_eight_items_including_analytics_and_settings(self):
         response = self.teacher_client.get(reverse("booking:teacher_dashboard"))
         self.assertEqual(response.status_code, 200)
 
@@ -69,12 +69,14 @@ class DashboardShellSidebarAndTopbarTests(RoleTestCase):
             reverse("booking:teacher_calendar"),
             reverse("packages:teacher_packages"),
             reverse("payments:teacher_finance"),
+            reverse("portfolio:teacher_analytics"),
             reverse("portfolio:teacher_settings_account"),
         ]
         for url in expected_links:
             self.assertIn(f'href="{url}"', sidebar_html)
 
-        self.assertEqual(sidebar_html.count("sidebar-link"), 7)
+        self.assertEqual(sidebar_html.count("sidebar-link"), 8)
+        self.assertIn("Analytics", sidebar_html)
         self.assertIn("Settings", sidebar_html)
 
     def test_teacher_settings_sidebar_link_is_active_across_all_settings_tabs(self):

@@ -10,6 +10,17 @@ from django.urls.exceptions import NoReverseMatch
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
 
+from portfolio.analytics import (
+    ensure_visitor_cookie,
+    get_visitor_id_from_request,
+    prepare_public_csrf_token,
+    resolve_or_mint_visitor_id,
+    resolve_visitor_id_for_user,
+    safe_record_backend_funnel_event,
+    set_visitor_cookie,
+)
+from portfolio.models import FunnelEvent
+
 from .decorators import student_required
 from .forms import (
     StudentProfileSettingsForm,
@@ -52,6 +63,7 @@ from .utils import (
 
 
 def student_signup(request):
+    prepare_public_csrf_token(request)
     next_url = request.POST.get("next") or request.GET.get("next")
     safe_next = get_safe_redirect_url(request, next_url)
 
@@ -82,6 +94,7 @@ def student_signup(request):
                 status=429,
             )
             response["Retry-After"] = str(retry_after)
+            ensure_visitor_cookie(request, response)
             return response
 
         record_signup_attempt(client_ip)
@@ -92,15 +105,32 @@ def student_signup(request):
             transaction.on_commit(
                 lambda: safe_send_verification_email(user.pk, next_url=safe_next)
             )
+
+            visitor_uuid, minted_visitor = resolve_or_mint_visitor_id(request)
+            safe_record_backend_funnel_event(
+                tenant=get_default_tenant(),
+                event_name=FunnelEvent.EventName.SIGNUP_COMPLETED,
+                visitor_id=visitor_uuid,
+                user=user,
+                request=request,
+                prefer_signup_visitor=False,
+                metadata={"has_next": bool(safe_next)},
+            )
+
+            response = None
             if safe_next:
                 try:
-                    return redirect(safe_next)
+                    response = redirect(safe_next)
                 except NoReverseMatch:
-                    pass
-            return redirect("booking:student_dashboard")
+                    response = None
+            if response is None:
+                response = redirect("booking:student_dashboard")
+            if minted_visitor is not None:
+                set_visitor_cookie(request, response, minted_visitor)
+            return response
     else:
         form = StudentSignUpForm()
-    return render(
+    response = render(
         request,
         "accounts/student_signup.html",
         {
@@ -109,9 +139,12 @@ def student_signup(request):
             "timezone_aliases": TIMEZONE_ALIASES,
         },
     )
+    ensure_visitor_cookie(request, response)
+    return response
 
 
 def user_login(request):
+    prepare_public_csrf_token(request)
     next_url = request.POST.get("next") or request.GET.get("next")
     safe_next = get_safe_redirect_url(request, next_url)
 
@@ -140,6 +173,7 @@ def user_login(request):
                 status=429,
             )
             response["Retry-After"] = str(retry_after)
+            ensure_visitor_cookie(request, response)
             return response
 
         form = StyledAuthenticationForm(request, data=request.POST)
@@ -161,9 +195,11 @@ def user_login(request):
             record_login_failure(client_ip, rate_limit_identifier)
     else:
         form = StyledAuthenticationForm()
-    return render(
+    response = render(
         request, "accounts/login.html", {"form": form, "next": safe_next or ""}
     )
+    ensure_visitor_cookie(request, response)
+    return response
 
 
 @require_POST
@@ -627,22 +663,49 @@ def verify_email(request, token):
         if not request.user.is_authenticated:
             login(request, user, backend="django.contrib.auth.backends.ModelBackend")
 
+        verified_visitor_id = None
         if not user.is_email_verified:
             user.is_email_verified = True
             user.save(update_fields=["is_email_verified"])
             messages.success(request, "Your email has been successfully verified.")
+            if user.role == User.Role.STUDENT:
+                tenant = get_default_tenant()
+                verified_visitor_id = resolve_visitor_id_for_user(
+                    tenant=tenant,
+                    user=user,
+                    request=request,
+                    prefer_signup_visitor=True,
+                )
+                safe_record_backend_funnel_event(
+                    tenant=tenant,
+                    event_name=FunnelEvent.EventName.EMAIL_VERIFIED,
+                    visitor_id=verified_visitor_id,
+                    user=user,
+                    request=request,
+                    prefer_signup_visitor=True,
+                )
         else:
             messages.info(request, "Your email is already verified.")
 
+        response = None
         if safe_next:
             try:
-                return redirect(safe_next)
+                response = redirect(safe_next)
             except NoReverseMatch:
-                pass
+                response = None
 
-        if user.role == User.Role.TEACHER:
-            return redirect("booking:teacher_dashboard")
-        return redirect("booking:student_dashboard")
+        if response is None:
+            if user.role == User.Role.TEACHER:
+                response = redirect("booking:teacher_dashboard")
+            else:
+                response = redirect("booking:student_dashboard")
+
+        if (
+            verified_visitor_id is not None
+            and get_visitor_id_from_request(request) != verified_visitor_id
+        ):
+            set_visitor_cookie(request, response, verified_visitor_id)
+        return response
 
     # GET request: render confirmation screen without mutating state
     return render(

@@ -293,6 +293,7 @@ class GlobalTypographyAndTabularNumsTests(RoleTestCase):
                 ("booking:teacher_calendar", "Calendar"),
                 ("packages:teacher_packages", "Packages"),
                 ("payments:teacher_finance", "Finance"),
+                ("portfolio:teacher_analytics", "Analytics"),
                 ("portfolio:teacher_settings_account", "Teacher Settings"),
                 ("portfolio:teacher_settings_portfolio", "Teacher Settings"),
                 ("portfolio:teacher_settings_booking", "Teacher Settings"),

@@ -40,6 +40,10 @@ from accounts.rate_limiting import (
 from chat.services import record_booking_event
 from packages.exceptions import PackageError
 from packages.models import StudentPackage
+from portfolio.analytics import (
+    get_visitor_id_from_request,
+    safe_record_trial_completed,
+)
 from portfolio.models import TeacherProfile
 from wallet.exceptions import (
     CurrencyMismatchError,
@@ -588,6 +592,7 @@ def book_slot(request):
                 lesson_option=lesson_option,
                 resolve_fn=resolve_lesson_option,
                 student_package_id=student_package_id,
+                visitor_id=get_visitor_id_from_request(request),
             )
 
             booking_id = booking.id
@@ -1590,6 +1595,10 @@ def complete_lesson(request, booking_id):
             action="consume",
             actor=request.user,
             reason=Booking.SettlementReason.COMPLETED,
+        )
+        safe_record_trial_completed(
+            booking=booking,
+            tenant=Tenant.objects.filter(teacher_profile=teacher).first(),
         )
     return JsonResponse({"success": True})
 

@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from accounts.models import Tenant
 from notifications.models import Notification
+from portfolio.analytics import safe_record_trial_completed
 from portfolio.models import TeacherProfile
 
 from . import emails, notifications
@@ -826,6 +827,7 @@ def auto_complete_lessons_task(now=None) -> int:
     def _mark_completed(booking: Booking) -> None:
         booking.status = Booking.Status.COMPLETED
         booking.save(update_fields=["status", "updated_at"])
+        safe_record_trial_completed(booking=booking)
 
     completed_count = _settle_booking_batch(
         candidates=candidates,

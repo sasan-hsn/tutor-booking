@@ -101,6 +101,7 @@ from payments.services import (
     verify_and_reserve_payout,
 )
 from payments.txhash import format_short_txhash
+from portfolio.analytics import get_visitor_id_from_request
 from wallet.exceptions import WalletFrozenError
 from wallet.models import LedgerEntry, Wallet
 from wallet.services import get_student_wallet_snapshot
@@ -1389,6 +1390,7 @@ def student_topup_initiate(request):
     use_quick_fill_20 = str(
         request.POST.get("use_quick_fill_20", "")
     ).strip().lower() in ("1", "true", "yes", "on")
+    visitor_id = get_visitor_id_from_request(request)
 
     reused = False
     if order_purpose == Order.Purpose.WALLET_TOPUP:
@@ -1416,6 +1418,7 @@ def student_topup_initiate(request):
                     student=request.user,
                     amount=form.cleaned_data["amount"],
                     currency=tenant.default_currency,
+                    visitor_id=visitor_id,
                 )
             )
             if err_resp is not None:
@@ -1443,6 +1446,7 @@ def student_topup_initiate(request):
                 student=request.user,
                 offer_id=offer_id,
                 use_quick_fill_20=use_quick_fill_20,
+                visitor_id=visitor_id,
             )
         )
         if err_resp is not None:
@@ -1455,6 +1459,7 @@ def student_topup_initiate(request):
                 student=request.user,
                 target_lesson_option=target_lesson_option,
                 use_quick_fill_20=use_quick_fill_20,
+                visitor_id=visitor_id,
             )
         )
         if err_resp is not None:

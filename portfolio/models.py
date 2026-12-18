@@ -1,9 +1,11 @@
+from datetime import timezone as dt_timezone
 from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 from .contacts import MAX_CONTACT_CHANNELS, normalize_and_validate_channel
 
@@ -196,3 +198,103 @@ class ContactChannel(models.Model):
 
     def __str__(self):
         return f"{self.display_label}: {self.value} ({self.teacher.display_name})"
+
+
+def current_utc_date():
+    """Return today's date in UTC for daily FunnelEvent view deduplication."""
+    return timezone.now().astimezone(dt_timezone.utc).date()
+
+
+class FunnelEvent(models.Model):
+    class EventName(models.TextChoices):
+        LANDING_VIEW = "landing_view", "Landing View"
+        AVAILABILITY_PREVIEW_VIEW = (
+            "availability_preview_view",
+            "Availability Preview View",
+        )
+        SLOT_CLICKED = "slot_clicked", "Slot Clicked"
+        GUEST_INQUIRY_SENT = "guest_inquiry_sent", "Guest Inquiry Sent"
+        SIGNUP_COMPLETED = "signup_completed", "Sign Up Completed"
+        EMAIL_VERIFIED = "email_verified", "Email Verified"
+        BOOKING_REQUESTED = "booking_requested", "Booking Requested"
+        TRIAL_COMPLETED = "trial_completed", "Trial Completed"
+        ORDER_INITIATED = "order_initiated", "Order Initiated"
+        PAYMENT_COMPLETED = "payment_completed", "Payment Completed"
+
+    FRONTEND_EVENT_NAMES = frozenset(
+        {
+            EventName.LANDING_VIEW,
+            EventName.AVAILABILITY_PREVIEW_VIEW,
+            EventName.SLOT_CLICKED,
+        }
+    )
+    VIEW_EVENT_NAMES = frozenset(
+        {
+            EventName.LANDING_VIEW,
+            EventName.AVAILABILITY_PREVIEW_VIEW,
+        }
+    )
+
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="funnel_events",
+    )
+    event_name = models.CharField(
+        max_length=40,
+        choices=EventName.choices,
+        db_index=True,
+    )
+    visitor_id = models.UUIDField(null=True, blank=True, db_index=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="funnel_events",
+    )
+    utm_source = models.CharField(max_length=64, blank=True, default="")
+    referrer_domain = models.CharField(max_length=255, blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    event_date = models.DateField(default=current_utc_date)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(
+                fields=["tenant", "event_name", "created_at"],
+                name="portfolio_fe_t_ev_created_idx",
+            ),
+            models.Index(
+                fields=["tenant", "visitor_id", "event_name", "created_at"],
+                name="portfolio_fe_t_vis_ev_idx",
+            ),
+            models.Index(
+                fields=["tenant", "user", "created_at"],
+                name="portfolio_fe_t_usr_created_idx",
+            ),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "visitor_id", "event_name", "event_date"],
+                condition=models.Q(
+                    event_name__in=[
+                        "landing_view",
+                        "availability_preview_view",
+                    ],
+                    visitor_id__isnull=False,
+                ),
+                name="unique_daily_funnel_view_event",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.created_at is None:
+            self.created_at = timezone.now()
+        if self.event_date is None:
+            self.event_date = self.created_at.astimezone(dt_timezone.utc).date()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"FunnelEvent({self.event_name}, visitor={self.visitor_id}, user={self.user_id})"

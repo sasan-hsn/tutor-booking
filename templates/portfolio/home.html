@@ -6,6 +6,7 @@
 {% block meta_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
 {% block og_title %}{{ seo_title|default:default_seo_title }}{% endblock %}
 {% block og_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
+{% block funnel_page_event %}{% if teacher %}landing_view{% endif %}{% endblock %}
 
 {% block page_content %}
 {% if teacher %}
