@@ -45,6 +45,8 @@ from payments.models import (
     TenantPaymentAccount,
 )
 from payments.txhash import extract_txhash_from_reference, format_short_txhash
+from portfolio.analytics import safe_record_backend_funnel_event
+from portfolio.models import FunnelEvent
 from wallet.exceptions import (
     TenantMismatchError,
     WalletFrozenError,
@@ -368,6 +370,7 @@ def create_topup_order(
     target_offer: Optional["PackageOffer"] = None,
     target_lesson_option: str = "",
     locked_checkout_snapshot: Optional[dict] = None,
+    visitor_id: Optional[uuid.UUID] = None,
 ) -> Order:
     """
     Creates or returns an active unexpired pending top-up Order for the given student and tenant.
@@ -489,6 +492,18 @@ def create_topup_order(
             payment_instructions_snapshot=snapshot,
             idempotency_key=idempotency_key,
             expires_at=expires_at,
+        )
+        safe_record_backend_funnel_event(
+            tenant=tenant,
+            event_name=FunnelEvent.EventName.ORDER_INITIATED,
+            visitor_id=visitor_id,
+            user=student,
+            prefer_signup_visitor=True,
+            metadata={
+                "order_id": order.id,
+                "order_purpose": order.order_purpose,
+                "currency": order.currency,
+            },
         )
         return order
 
@@ -1193,6 +1208,24 @@ def mark_payment_successful(
             locked_order.status = Order.Status.COMPLETED
             locked_order.completed_at = now
             locked_order.save(update_fields=["status", "completed_at"])
+
+        payment_order_purpose = (
+            locked_order.order_purpose
+            if locked_order is not None
+            else ("manual_package" if target_offer is not None else "manual_topup")
+        )
+        safe_record_backend_funnel_event(
+            tenant=locked_payment.tenant,
+            event_name=FunnelEvent.EventName.PAYMENT_COMPLETED,
+            user=student,
+            prefer_signup_visitor=True,
+            metadata={
+                "payment_id": locked_payment.id,
+                "provider": locked_payment.provider,
+                "order_purpose": payment_order_purpose,
+                "currency": locked_payment.currency,
+            },
+        )
 
         _dispatch_post_credit_outcomes(
             locked_payment=locked_payment,

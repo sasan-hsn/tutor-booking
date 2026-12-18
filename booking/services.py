@@ -1,4 +1,5 @@
 import calendar
+import uuid
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_DOWN, Decimal
@@ -21,7 +22,11 @@ from packages.exceptions import (
     StudentPackageNotFoundError,
 )
 from packages.models import StudentPackage
-from portfolio.models import TeacherProfile
+from portfolio.analytics import (
+    safe_record_backend_funnel_event,
+    safe_record_trial_completed,
+)
+from portfolio.models import FunnelEvent, TeacherProfile
 from wallet.exceptions import (
     CurrencyMismatchError,
     InsufficientBalanceError,
@@ -1393,6 +1398,7 @@ def create_booking_with_hold(
     resolve_fn=None,
     student_package_id: int | str | None = None,
     now: datetime | None = None,
+    visitor_id: uuid.UUID | None = None,
 ) -> Booking:
     """
     Atomically locks TeacherProfile, validates slot availability, creates a Booking,
@@ -1472,113 +1478,123 @@ def create_booking_with_hold(
             held_amount=initial_held_amount,
         )
 
-        if not requires_hold:
-            return booking
-
-        wallet = Wallet.objects.filter(
-            tenant=tenant, user=student, currency=tenant.default_currency
-        ).first()
-        if wallet is None:
-            mismatched_wallet = Wallet.objects.filter(
-                tenant=tenant, user=student
+        if requires_hold:
+            wallet = Wallet.objects.filter(
+                tenant=tenant, user=student, currency=tenant.default_currency
             ).first()
-            if mismatched_wallet is not None:
+            if wallet is None:
+                mismatched_wallet = Wallet.objects.filter(
+                    tenant=tenant, user=student
+                ).first()
+                if mismatched_wallet is not None:
+                    raise CurrencyMismatchError(
+                        f"Wallet currency {mismatched_wallet.currency} does not match "
+                        f"tenant default currency {tenant.default_currency}."
+                    )
+                wallet = get_or_create_wallet(
+                    user=student, tenant=tenant, currency=tenant.default_currency
+                )
+
+            locked_wallet = Wallet.objects.select_for_update().get(pk=wallet.pk)
+            if locked_wallet.currency != tenant.default_currency:
                 raise CurrencyMismatchError(
-                    f"Wallet currency {mismatched_wallet.currency} does not match "
+                    f"Wallet currency {locked_wallet.currency} does not match "
                     f"tenant default currency {tenant.default_currency}."
                 )
-            wallet = get_or_create_wallet(
-                user=student, tenant=tenant, currency=tenant.default_currency
-            )
+            if locked_wallet.is_frozen:
+                raise WalletFrozenError(
+                    f"Wallet {locked_wallet.pk} is frozen; cannot reserve funds."
+                )
 
-        locked_wallet = Wallet.objects.select_for_update().get(pk=wallet.pk)
-        if locked_wallet.currency != tenant.default_currency:
-            raise CurrencyMismatchError(
-                f"Wallet currency {locked_wallet.currency} does not match "
-                f"tenant default currency {tenant.default_currency}."
-            )
-        if locked_wallet.is_frozen:
-            raise WalletFrozenError(
-                f"Wallet {locked_wallet.pk} is frozen; cannot reserve funds."
-            )
-
-        selected_pkg = None
-        if lesson_option in ("regular_25", "regular_50") and not force_wallet:
-            if requested_pkg_id is not None:
-                selected_pkg = (
-                    StudentPackage.objects.select_for_update()
-                    .filter(
-                        pk=requested_pkg_id,
-                        tenant=tenant,
-                        student=student,
-                        teacher=locked_teacher,
+            selected_pkg = None
+            if lesson_option in ("regular_25", "regular_50") and not force_wallet:
+                if requested_pkg_id is not None:
+                    selected_pkg = (
+                        StudentPackage.objects.select_for_update()
+                        .filter(
+                            pk=requested_pkg_id,
+                            tenant=tenant,
+                            student=student,
+                            teacher=locked_teacher,
+                        )
+                        .first()
                     )
-                    .first()
-                )
-                if selected_pkg is None:
-                    raise StudentPackageNotFoundError("Lesson package not found.")
-                _validate_package_for_slot(
-                    selected_pkg,
-                    duration_minutes=duration_minutes,
-                    start_at=start_at,
-                    now=current_time,
-                )
-            else:
-                candidates = list(
-                    StudentPackage.objects.select_for_update()
-                    .filter(
-                        tenant=tenant,
-                        student=student,
-                        teacher=locked_teacher,
-                        duration_minutes=duration_minutes,
-                        status=StudentPackage.Status.ACTIVE,
-                        used_credits__lt=F("total_credits") - F("reserved_credits"),
-                    )
-                    .order_by(
-                        F("expires_at").asc(nulls_last=True),
-                        "purchased_at",
-                        "id",
-                    )
-                )
-                for candidate in candidates:
-                    if _is_package_eligible_for_fefo(
-                        candidate,
+                    if selected_pkg is None:
+                        raise StudentPackageNotFoundError("Lesson package not found.")
+                    _validate_package_for_slot(
+                        selected_pkg,
                         duration_minutes=duration_minutes,
                         start_at=start_at,
                         now=current_time,
-                    ):
-                        selected_pkg = candidate
-                        break
+                    )
+                else:
+                    candidates = list(
+                        StudentPackage.objects.select_for_update()
+                        .filter(
+                            tenant=tenant,
+                            student=student,
+                            teacher=locked_teacher,
+                            duration_minutes=duration_minutes,
+                            status=StudentPackage.Status.ACTIVE,
+                            used_credits__lt=F("total_credits") - F("reserved_credits"),
+                        )
+                        .order_by(
+                            F("expires_at").asc(nulls_last=True),
+                            "purchased_at",
+                            "id",
+                        )
+                    )
+                    for candidate in candidates:
+                        if _is_package_eligible_for_fefo(
+                            candidate,
+                            duration_minutes=duration_minutes,
+                            start_at=start_at,
+                            now=current_time,
+                        ):
+                            selected_pkg = candidate
+                            break
 
-        if selected_pkg is not None:
-            held_amount = _allocate_package_credit_amount(selected_pkg)
-            selected_pkg.reserved_credits += 1
-            selected_pkg.reserved_amount = (
-                selected_pkg.reserved_amount + held_amount
-            ).quantize(Decimal("0.01"))
-            selected_pkg.save(
-                update_fields=["reserved_credits", "reserved_amount", "updated_at"]
-            )
+            if selected_pkg is not None:
+                held_amount = _allocate_package_credit_amount(selected_pkg)
+                selected_pkg.reserved_credits += 1
+                selected_pkg.reserved_amount = (
+                    selected_pkg.reserved_amount + held_amount
+                ).quantize(Decimal("0.01"))
+                selected_pkg.save(
+                    update_fields=["reserved_credits", "reserved_amount", "updated_at"]
+                )
 
-            booking.student_package = selected_pkg
-            booking.held_amount = held_amount
-            booking.save(update_fields=["student_package", "held_amount", "updated_at"])
-            return booking
+                booking.student_package = selected_pkg
+                booking.held_amount = held_amount
+                booking.save(
+                    update_fields=["student_package", "held_amount", "updated_at"]
+                )
+            else:
+                try:
+                    reserve_funds(
+                        tenant=tenant,
+                        wallet=locked_wallet,
+                        amount=price,
+                        idempotency_key=f"tenant:{tenant.id}:booking:{booking.id}:reserve",
+                        reference_id=f"booking_{booking.id}",
+                        description=f"Booking hold: booking #{booking.id}",
+                    )
+                except InsufficientBalanceError as exc:
+                    raise InsufficientBalanceError(
+                        "Insufficient balance for booking hold"
+                    ) from exc
 
-        try:
-            reserve_funds(
-                tenant=tenant,
-                wallet=locked_wallet,
-                amount=price,
-                idempotency_key=f"tenant:{tenant.id}:booking:{booking.id}:reserve",
-                reference_id=f"booking_{booking.id}",
-                description=f"Booking hold: booking #{booking.id}",
-            )
-        except InsufficientBalanceError as exc:
-            raise InsufficientBalanceError(
-                "Insufficient balance for booking hold"
-            ) from exc
-
+        safe_record_backend_funnel_event(
+            tenant=tenant,
+            event_name=FunnelEvent.EventName.BOOKING_REQUESTED,
+            visitor_id=visitor_id,
+            user=student,
+            prefer_signup_visitor=True,
+            metadata={
+                "lesson_type": booking.lesson_type,
+                "duration_minutes": booking.duration_minutes,
+            },
+        )
         return booking
 
 
@@ -1739,6 +1755,9 @@ def resolve_dispute(
                 "updated_at",
             ]
         )
+
+        if outcome.target_status == Booking.Status.COMPLETED:
+            safe_record_trial_completed(booking=locked_booking, tenant=tenant)
 
         notify_dispute_resolved(locked_booking, resolution=resolution)
         booking_id = locked_booking.id

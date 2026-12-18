@@ -1,3 +1,4 @@
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
@@ -352,6 +353,7 @@ def initiate_package_checkout(
     student: "User",
     offer_id: int,
     use_quick_fill_20: bool = False,
+    visitor_id: Optional[uuid.UUID] = None,
 ) -> "Order":
     """
     Validate offer access, wallet state, and shortfall, snapshot offer pricing,
@@ -406,6 +408,7 @@ def initiate_package_checkout(
         order_purpose=Order.Purpose.PACKAGE_CHECKOUT,
         target_offer=offer,
         locked_checkout_snapshot=snapshot,
+        visitor_id=visitor_id,
     )
 
 
@@ -475,6 +478,7 @@ def initiate_single_lesson_checkout(
     student: "User",
     target_lesson_option: str,
     use_quick_fill_20: bool = False,
+    visitor_id: Optional[uuid.UUID] = None,
 ) -> "Order":
     """
     Validate single-lesson option (including trial eligibility), wallet state,
@@ -533,6 +537,7 @@ def initiate_single_lesson_checkout(
         order_purpose=Order.Purpose.SINGLE_LESSON_TOPUP,
         target_lesson_option=option,
         locked_checkout_snapshot=snapshot,
+        visitor_id=visitor_id,
     )
 
 

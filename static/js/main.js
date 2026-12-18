@@ -5659,10 +5659,183 @@ function initQuickContactModal() {
 }
 
 /* --------------------------------------------------------------------------
+   11b. First-Party Funnel Analytics (sendBeacon + keepalive fallback)
+   -------------------------------------------------------------------------- */
+const _funnelBoundDocuments = new WeakSet();
+const _FUNNEL_UTM_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const _FUNNEL_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/;
+const _FUNNEL_ALLOWED_OPTIONS = new Set(['trial', 'regular_25', 'regular_50']);
+
+function _resolveFunnelCsrfToken(documentRef = typeof document !== 'undefined' ? document : null) {
+    const cookieToken = getCookie('csrftoken');
+    if (cookieToken) return cookieToken;
+    if (documentRef && typeof documentRef.querySelectorAll === 'function') {
+        const inputs = documentRef.querySelectorAll('input');
+        for (let i = 0; i < inputs.length; i++) {
+            const el = inputs[i];
+            if (el && el.name === 'csrfmiddlewaretoken' && el.value) {
+                return el.value;
+            }
+        }
+    }
+    return '';
+}
+
+function _extractFunnelUtmSource(searchStr) {
+    if (!searchStr || typeof URLSearchParams === 'undefined') return '';
+    try {
+        const raw = (new URLSearchParams(searchStr).get('utm_source') || '').trim();
+        if (!raw || raw.includes('@') || !_FUNNEL_UTM_RE.test(raw)) return '';
+        return raw;
+    } catch (_) {
+        return '';
+    }
+}
+
+function _extractFunnelReferrerDomain(referrerStr, currentHost) {
+    if (!referrerStr || typeof URL === 'undefined') return '';
+    try {
+        const parsed = new URL(referrerStr);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+        const host = (parsed.hostname || '').toLowerCase();
+        if (!host || (currentHost && host === String(currentHost).toLowerCase())) {
+            return '';
+        }
+        if (!_FUNNEL_DOMAIN_RE.test(host)) return '';
+        return host;
+    } catch (_) {
+        return '';
+    }
+}
+
+function _dispatchFunnelBeacon(beaconUrl, payload, csrfToken, { navigatorRef, fetchRef } = {}) {
+    if (!beaconUrl || !payload || !payload.event_name || !csrfToken) return false;
+
+    const navRef = navigatorRef !== undefined
+        ? navigatorRef
+        : (typeof navigator !== 'undefined' ? navigator : null);
+    if (navRef && typeof navRef.sendBeacon === 'function' && typeof URLSearchParams !== 'undefined') {
+        const params = new URLSearchParams();
+        params.set('csrfmiddlewaretoken', csrfToken);
+        params.set('event_name', payload.event_name);
+        if (payload.utm_source) params.set('utm_source', payload.utm_source);
+        if (payload.referrer_domain) params.set('referrer_domain', payload.referrer_domain);
+        if (payload.metadata && Object.keys(payload.metadata).length > 0) {
+            params.set('metadata', JSON.stringify(payload.metadata));
+        }
+        try {
+            if (navRef.sendBeacon(beaconUrl, params)) {
+                return true;
+            }
+        } catch (_) {}
+    }
+
+    const activeFetch = fetchRef !== undefined
+        ? fetchRef
+        : (typeof fetch === 'function' ? fetch : null);
+    if (typeof activeFetch === 'function') {
+        const jsonBody = { event_name: payload.event_name };
+        if (payload.utm_source) jsonBody.utm_source = payload.utm_source;
+        if (payload.referrer_domain) jsonBody.referrer_domain = payload.referrer_domain;
+        if (payload.metadata && Object.keys(payload.metadata).length > 0) {
+            jsonBody.metadata = payload.metadata;
+        }
+        try {
+            const req = activeFetch(beaconUrl, {
+                method: 'POST',
+                keepalive: true,
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': csrfToken,
+                },
+                body: JSON.stringify(jsonBody),
+            });
+            if (req && typeof req.catch === 'function') {
+                req.catch(() => {});
+            }
+            return true;
+        } catch (_) {}
+    }
+    return false;
+}
+
+function initFunnelAnalytics({
+    documentRef = typeof document !== 'undefined' ? document : null,
+    windowRef = typeof window !== 'undefined' ? window : null,
+    navigatorRef = undefined,
+    fetchRef = undefined,
+} = {}) {
+    if (!documentRef) return;
+    const configEl = documentRef.getElementById('funnelAnalyticsConfig');
+    if (!configEl || !configEl.dataset) return;
+    if (configEl.dataset.funnelSkip === 'true') return;
+
+    const beaconUrl = configEl.dataset.beaconUrl || '';
+    if (!beaconUrl) return;
+
+    const loc = windowRef && windowRef.location ? windowRef.location : {};
+    const utmSource = _extractFunnelUtmSource(loc.search || '');
+    const referrerDomain = _extractFunnelReferrerDomain(documentRef.referrer || '', loc.hostname || '');
+
+    const emit = (eventName, metadata = null) => {
+        const csrfToken = _resolveFunnelCsrfToken(documentRef);
+        if (!csrfToken) return false;
+        return _dispatchFunnelBeacon(
+            beaconUrl,
+            {
+                event_name: eventName,
+                utm_source: utmSource,
+                referrer_domain: referrerDomain,
+                metadata,
+            },
+            csrfToken,
+            { navigatorRef, fetchRef },
+        );
+    };
+
+    const pageEvent = (configEl.dataset.pageEvent || '').trim();
+    if (pageEvent && configEl.dataset.funnelPageSent !== 'true') {
+        configEl.dataset.funnelPageSent = 'true';
+        emit(pageEvent);
+    }
+
+    if (_funnelBoundDocuments.has(documentRef)) return;
+    _funnelBoundDocuments.add(documentRef);
+
+    if (typeof documentRef.addEventListener === 'function') {
+        documentRef.addEventListener('click', (event) => {
+            const target = event && event.target;
+            if (!target || typeof target.closest !== 'function') return;
+            const slotEl = target.closest('.next-time-pill, .preview-slot-link');
+            if (!slotEl || slotEl.tagName !== 'A') return;
+
+            let source = '';
+            let rawOption = '';
+            if (slotEl.classList && slotEl.classList.contains('next-time-pill')) {
+                source = 'home_strip';
+                rawOption = (slotEl.dataset && slotEl.dataset.lessonOption) || 'trial';
+            } else {
+                source = 'availability_preview';
+                const dayPicker = documentRef.getElementById('dayPicker');
+                rawOption = (dayPicker && dayPicker.dataset && dayPicker.dataset.selectedLessonOption) || 'trial';
+            }
+
+            const metadata = { source };
+            if (_FUNNEL_ALLOWED_OPTIONS.has(rawOption)) {
+                metadata.lesson_option = rawOption;
+            }
+            emit('slot_clicked', metadata);
+        });
+    }
+}
+
+/* --------------------------------------------------------------------------
    12. Single Application Bootstrap
    -------------------------------------------------------------------------- */
 if (typeof document !== 'undefined') {
     document.addEventListener('DOMContentLoaded', () => {
+        initFunnelAnalytics();
         initSignupTimezoneDetection();
         initPasswordToggles();
         initYouTubeFacades();
@@ -5750,5 +5923,6 @@ if (typeof module !== 'undefined' && module.exports) {
         initContactChannelsEditor,
         initContactCopyChips,
         initQuickContactModal,
+        initFunnelAnalytics,
     };
 }

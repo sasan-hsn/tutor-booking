@@ -1,0 +1,77 @@
+<section class="conversion-funnel-section" id="conversionFunnelSection" aria-labelledby="conversionFunnelHeading">
+    <div class="lessons-header">
+        <div>
+            <h2 class="section-heading mb-0" id="conversionFunnelHeading">
+                Conversion Funnel <i class="bi bi-funnel text-muted" aria-hidden="true"></i>
+            </h2>
+            <p class="text-muted small mb-0 mt-1">First-party unique visitor progression · 180-day retention</p>
+        </div>
+        <ul class="nav sage-pill-tabs funnel-window-tabs" id="conversionFunnelTabs" role="tablist" aria-label="Funnel timeframe">
+            {% for win in conversion_funnel.windows %}
+            <li class="nav-item" role="presentation">
+                <button
+                    class="nav-link {% if win.is_default %}active{% endif %}"
+                    id="funnelTab-{{ win.key }}"
+                    data-bs-toggle="tab"
+                    data-bs-target="#funnelPane-{{ win.key }}"
+                    type="button"
+                    role="tab"
+                    aria-controls="funnelPane-{{ win.key }}"
+                    aria-selected="{% if win.is_default %}true{% else %}false{% endif %}"
+                >
+                    {{ win.label }}
+                </button>
+            </li>
+            {% endfor %}
+        </ul>
+    </div>
+
+    <div class="conversion-funnel-card">
+        <div class="tab-content" id="conversionFunnelTabContent">
+            {% for win in conversion_funnel.windows %}
+            <div
+                class="tab-pane fade {% if win.is_default %}show active{% endif %}"
+                id="funnelPane-{{ win.key }}"
+                role="tabpanel"
+                aria-labelledby="funnelTab-{{ win.key }}"
+                tabindex="0"
+            >
+                <div class="conversion-funnel-meta-row">
+                    <div class="conversion-funnel-kpis">
+                        <span class="conversion-funnel-kpi-chip">
+                            <span class="conversion-funnel-kpi-label">Landing &rarr; Paid</span>
+                            <strong class="tabular-nums">{{ win.overall_rate_display }}</strong>
+                        </span>
+                        <a href="{% url 'chat:guest_inquiries' %}" class="conversion-funnel-kpi-chip conversion-funnel-kpi-link text-decoration-none">
+                            <i class="bi bi-chat-square-text" aria-hidden="true"></i>
+                            <span class="conversion-funnel-kpi-label">Guest Inquiries</span>
+                            <strong class="tabular-nums">{{ win.guest_inquiries_count }}</strong>
+                        </a>
+                    </div>
+                    {% if not conversion_funnel.has_events %}
+                    <span class="small text-muted">Events appear as learners browse and book.</span>
+                    {% endif %}
+                </div>
+
+                <div class="conversion-funnel-list" role="list" aria-label="{{ win.label }} conversion steps">
+                    {% for step in win.steps %}
+                    <div class="conversion-funnel-row" role="listitem" data-funnel-step="{{ step.key }}">
+                        <div class="conversion-funnel-step-meta">
+                            <span class="conversion-funnel-step-num tabular-nums">{{ forloop.counter }}</span>
+                            <span class="conversion-funnel-step-label">{{ step.label }}</span>
+                        </div>
+                        <div class="conversion-funnel-bar-track" aria-hidden="true">
+                            <div class="conversion-funnel-bar-fill" style="width: {{ step.bar_pct }}%;"></div>
+                        </div>
+                        <div class="conversion-funnel-stats">
+                            <span class="conversion-funnel-count tabular-nums">{{ step.count }}</span>
+                            <span class="conversion-funnel-rate tabular-nums" title="Step-to-step conversion rate">{{ step.rate_display }}</span>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</section>

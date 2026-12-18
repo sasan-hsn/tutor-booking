@@ -40,6 +40,11 @@ from accounts.rate_limiting import (
 from chat.services import record_booking_event
 from packages.exceptions import PackageError
 from packages.models import StudentPackage
+from portfolio.analytics import (
+    build_conversion_funnel_summary,
+    get_visitor_id_from_request,
+    safe_record_trial_completed,
+)
 from portfolio.models import TeacherProfile
 from wallet.exceptions import (
     CurrencyMismatchError,
@@ -588,6 +593,7 @@ def book_slot(request):
                 lesson_option=lesson_option,
                 resolve_fn=resolve_lesson_option,
                 student_package_id=student_package_id,
+                visitor_id=get_visitor_id_from_request(request),
             )
 
             booking_id = booking.id
@@ -716,6 +722,9 @@ def teacher_dashboard(request):
         is_approved=False,
     ).count()
 
+    tenant = Tenant.objects.filter(teacher_profile=teacher).first()
+    conversion_funnel = build_conversion_funnel_summary(tenant=tenant)
+
     return render(
         request,
         "booking/teacher_dashboard.html",
@@ -727,6 +736,7 @@ def teacher_dashboard(request):
             "past_has_next": past_page.has_next(),
             "lesson_requests_count": lesson_requests_count,
             "pending_reviews_count": pending_reviews_count,
+            "conversion_funnel": conversion_funnel,
         },
     )
 
@@ -1590,6 +1600,10 @@ def complete_lesson(request, booking_id):
             action="consume",
             actor=request.user,
             reason=Booking.SettlementReason.COMPLETED,
+        )
+        safe_record_trial_completed(
+            booking=booking,
+            tenant=Tenant.objects.filter(teacher_profile=teacher).first(),
         )
     return JsonResponse({"success": True})
 

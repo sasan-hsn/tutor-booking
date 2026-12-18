@@ -356,6 +356,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "packages.tasks.forfeit_expired_packages_task",
         "schedule": 86400.0,
     },
+    "prune-old-funnel-events-daily": {
+        "task": "portfolio.tasks.prune_old_funnel_events_task",
+        "schedule": 86400.0,
+    },
 }
 
 TEACHER_DAILY_DIGEST_HOUR = int(os.getenv("TEACHER_DAILY_DIGEST_HOUR", "20"))

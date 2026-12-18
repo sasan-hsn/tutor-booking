@@ -3978,4 +3978,189 @@ describe('Contact Copy Chips and Quick Contact Modal', () => {
     });
 });
 
+describe('First-Party Funnel Analytics (initFunnelAnalytics)', () => {
+    test('dispatches landing_view via sendBeacon with CSRF token, utm_source, and external referrer domain', () => {
+        const { initFunnelAnalytics } = require('./main.js');
+        const doc = new MockDocument();
+        doc.cookie = 'csrftoken=csrf-token-123';
+        doc.referrer = 'https://l.instagram.com/p/abc?fbclid=xyz';
+
+        const config = doc.createElement('div');
+        config.id = 'funnelAnalyticsConfig';
+        config.dataset.beaconUrl = '/analytics/event/';
+        config.dataset.pageEvent = 'landing_view';
+        config.dataset.funnelSkip = 'false';
+        doc.appendChild(config);
+
+        const homePill = doc.createElement('a');
+        homePill.className = 'next-time-pill';
+        homePill.dataset.lessonOption = 'trial';
+        doc.appendChild(homePill);
+
+        const beaconCalls = [];
+        const originalDocument = global.document;
+        const originalWindow = global.window;
+        const originalFetch = global.fetch;
+
+        global.document = doc;
+        global.window = {
+            location: {
+                pathname: '/',
+                hostname: 'englishwithmary.ir',
+                search: '?utm_source=ig_bio&ignored=1',
+            },
+        };
+        const mockNavigator = {
+            sendBeacon: (url, body) => {
+                beaconCalls.push({ url, body });
+                return true;
+            },
+        };
+        global.fetch = async () => {
+            throw new Error('fetch should not run when sendBeacon succeeds');
+        };
+
+        try {
+            initFunnelAnalytics({
+                documentRef: doc,
+                windowRef: global.window,
+                navigatorRef: mockNavigator,
+            });
+            assert.strictEqual(beaconCalls.length, 1);
+            assert.strictEqual(beaconCalls[0].url, '/analytics/event/');
+            assert.ok(beaconCalls[0].body instanceof URLSearchParams);
+            assert.strictEqual(beaconCalls[0].body.get('csrfmiddlewaretoken'), 'csrf-token-123');
+            assert.strictEqual(beaconCalls[0].body.get('event_name'), 'landing_view');
+            assert.strictEqual(beaconCalls[0].body.get('utm_source'), 'ig_bio');
+            assert.strictEqual(beaconCalls[0].body.get('referrer_domain'), 'l.instagram.com');
+
+            doc.dispatchEvent({ type: 'click', target: homePill });
+            assert.strictEqual(beaconCalls.length, 2);
+            assert.strictEqual(beaconCalls[1].body.get('event_name'), 'slot_clicked');
+            assert.deepStrictEqual(JSON.parse(beaconCalls[1].body.get('metadata')), {
+                source: 'home_strip',
+                lesson_option: 'trial',
+            });
+        } finally {
+            global.document = originalDocument;
+            global.window = originalWindow;
+            global.fetch = originalFetch;
+        }
+    });
+
+    test('falls back to fetch keepalive JSON when sendBeacon fails or is unavailable on slot clicks', async () => {
+        const { initFunnelAnalytics } = require('./main.js');
+        const doc = new MockDocument();
+        doc.cookie = 'csrftoken=csrf-slot-456';
+        doc.referrer = 'https://englishwithmary.ir/';
+
+        const config = doc.createElement('div');
+        config.id = 'funnelAnalyticsConfig';
+        config.dataset.beaconUrl = '/analytics/event/';
+        config.dataset.pageEvent = 'availability_preview_view';
+        config.dataset.funnelSkip = 'false';
+        doc.appendChild(config);
+
+        const dayPicker = doc.createElement('div');
+        dayPicker.id = 'dayPicker';
+        dayPicker.dataset.selectedLessonOption = 'regular_25';
+        const slotLink = doc.createElement('a');
+        slotLink.className = 'slot-pill slot-open preview-slot-link';
+        dayPicker.appendChild(slotLink);
+        doc.appendChild(dayPicker);
+
+        const fetchCalls = [];
+        const originalDocument = global.document;
+        const originalWindow = global.window;
+        const originalFetch = global.fetch;
+
+        global.document = doc;
+        global.window = {
+            location: {
+                pathname: '/book/',
+                hostname: 'englishwithmary.ir',
+                search: '?utm_source=student@example.com',
+            },
+        };
+        const failingNavigator = {
+            sendBeacon: () => false,
+        };
+        const mockFetch = async (url, opts) => {
+            fetchCalls.push({ url, opts });
+            return { ok: true, status: 201 };
+        };
+
+        try {
+            initFunnelAnalytics({
+                documentRef: doc,
+                windowRef: global.window,
+                navigatorRef: failingNavigator,
+                fetchRef: mockFetch,
+            });
+            assert.strictEqual(fetchCalls.length, 1);
+            assert.strictEqual(fetchCalls[0].url, '/analytics/event/');
+            assert.strictEqual(fetchCalls[0].opts.method, 'POST');
+            assert.strictEqual(fetchCalls[0].opts.keepalive, true);
+            assert.strictEqual(fetchCalls[0].opts.credentials, 'same-origin');
+            assert.strictEqual(fetchCalls[0].opts.headers['X-CSRFToken'], 'csrf-slot-456');
+            assert.deepStrictEqual(JSON.parse(fetchCalls[0].opts.body), {
+                event_name: 'availability_preview_view',
+            });
+
+            doc.dispatchEvent({ type: 'click', target: slotLink });
+            assert.strictEqual(fetchCalls.length, 2);
+            assert.deepStrictEqual(JSON.parse(fetchCalls[1].opts.body), {
+                event_name: 'slot_clicked',
+                metadata: {
+                    lesson_option: 'regular_25',
+                    source: 'availability_preview',
+                },
+            });
+        } finally {
+            global.document = originalDocument;
+            global.window = originalWindow;
+            global.fetch = originalFetch;
+        }
+    });
+
+    test('skips beacons when funnelSkip is true (teacher session)', () => {
+        const { initFunnelAnalytics } = require('./main.js');
+        const doc = new MockDocument();
+        doc.cookie = 'csrftoken=csrf-teacher-999';
+
+        const config = doc.createElement('div');
+        config.id = 'funnelAnalyticsConfig';
+        config.dataset.beaconUrl = '/analytics/event/';
+        config.dataset.pageEvent = 'landing_view';
+        config.dataset.funnelSkip = 'true';
+        doc.appendChild(config);
+
+        const pill = doc.createElement('a');
+        pill.className = 'next-time-pill';
+        pill.dataset.lessonOption = 'trial';
+        doc.appendChild(pill);
+
+        const beaconCalls = [];
+        const originalDocument = global.document;
+        global.document = doc;
+        const mockNavigator = {
+            sendBeacon: (url, body) => {
+                beaconCalls.push({ url, body });
+                return true;
+            },
+        };
+
+        try {
+            initFunnelAnalytics({
+                documentRef: doc,
+                navigatorRef: mockNavigator,
+            });
+            doc.dispatchEvent({ type: 'click', target: pill });
+            assert.strictEqual(beaconCalls.length, 0);
+        } finally {
+            global.document = originalDocument;
+        }
+    });
+});
+
 

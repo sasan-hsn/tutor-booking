@@ -57,6 +57,8 @@
     </div>
 </div>
 
+{% include 'booking/partials/_conversion_funnel_card.html' %}
+
 <div class="modal fade" id="lessonRequestsModal" data-url="{% url 'booking:teacher_lesson_requests' %}"
     data-respond-url="{% url 'booking:respond_to_booking' booking_id=0 %}" tabindex="-1"
     aria-labelledby="lessonRequestsModalLabel" aria-hidden="true">

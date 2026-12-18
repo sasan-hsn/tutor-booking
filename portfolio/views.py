@@ -53,6 +53,16 @@ from packages.services import (
     get_dust_threshold,
 )
 
+from .analytics import (
+    BeaconValidationError,
+    ensure_visitor_cookie,
+    get_visitor_id_from_request,
+    handle_beacon_request,
+    is_teacher_request,
+    prepare_public_csrf_token,
+    safe_record_backend_funnel_event,
+    set_visitor_cookie,
+)
 from .contacts import CHANNEL_PLATFORM_PLACEHOLDERS, MAX_CONTACT_CHANNELS
 from .forms import (
     CertificateForm,
@@ -62,7 +72,7 @@ from .forms import (
     TeacherBookingSettingsForm,
     TeacherPortfolioSettingsForm,
 )
-from .models import Certificate, TeacherProfile
+from .models import Certificate, FunnelEvent, TeacherProfile
 from .seo import DEFAULT_SEO_DESCRIPTION, DEFAULT_SEO_TITLE
 
 _YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -173,6 +183,7 @@ def _is_trial_free(teacher) -> bool:
 
 
 def landing_page(request):
+    prepare_public_csrf_token(request)
     teacher = (
         TeacherProfile.objects.select_related("user")
         .prefetch_related("certificates")
@@ -284,7 +295,9 @@ def landing_page(request):
         "seo_description": seo_description,
         **storefront_ctx,
     }
-    return render(request, "portfolio/home.html", context)
+    response = render(request, "portfolio/home.html", context)
+    ensure_visitor_cookie(request, response)
+    return response
 
 
 def build_visitor_slot_signup_url(
@@ -387,6 +400,7 @@ def availability_preview(request):
         return redirect(target)
 
     teacher = TeacherProfile.objects.select_related("user").first()
+    prepare_public_csrf_token(request)
     preview_ctx = _resolve_preview_context(request, teacher)
     brand_title = (
         f"English with {teacher.display_name}" if teacher else DEFAULT_SEO_TITLE
@@ -404,13 +418,16 @@ def availability_preview(request):
             else "Browse open 1-on-1 English lesson times in your local timezone."
         ),
     }
-    return render(request, "portfolio/availability_preview.html", context)
+    response = render(request, "portfolio/availability_preview.html", context)
+    ensure_visitor_cookie(request, response)
+    return response
 
 
 @require_GET
 def availability_preview_week_ajax(request):
     """Return rendered week columns JSON for /book/ option, week, and timezone updates."""
     teacher = TeacherProfile.objects.select_related("user").first()
+    prepare_public_csrf_token(request)
     preview_ctx = _resolve_preview_context(request, teacher)
     html = render_to_string(
         "partials/_day_picker_columns.html",
@@ -439,6 +456,7 @@ def availability_preview_week_ajax(request):
 @require_GET
 def visual_guide(request):
     """Render the public Visual Booking & Payment Guide with live teacher pricing context."""
+    prepare_public_csrf_token(request)
     teacher = TeacherProfile.objects.select_related("user").first()
     tenant = get_default_tenant(teacher=teacher) if teacher else None
 
@@ -495,7 +513,9 @@ def visual_guide(request):
         "seo_title": seo_title,
         "seo_description": seo_description,
     }
-    return render(request, "portfolio/guide.html", context)
+    response = render(request, "portfolio/guide.html", context)
+    ensure_visitor_cookie(request, response)
+    return response
 
 
 def _get_legal_brand_and_contact():
@@ -513,6 +533,7 @@ def _get_legal_brand_and_contact():
 @require_GET
 def terms_of_service(request):
     """Render the public Terms of Service & Financial Policy editorial page."""
+    prepare_public_csrf_token(request)
     brand_title, _ = _get_legal_brand_and_contact()
     terms_markdown = load_terms_markdown()
     context = {
@@ -532,12 +553,15 @@ def terms_of_service(request):
             "24-hour cancellation rules, wallet credit protection, and lesson packages."
         ),
     }
-    return render(request, "portfolio/legal_document.html", context)
+    response = render(request, "portfolio/legal_document.html", context)
+    ensure_visitor_cookie(request, response)
+    return response
 
 
 @require_GET
 def privacy_policy(request):
     """Render the public Privacy Policy editorial page."""
+    prepare_public_csrf_token(request)
     brand_title, contact_email = _get_legal_brand_and_contact()
     context = {
         "document_eyebrow": "Legal & Privacy",
@@ -560,7 +584,9 @@ def privacy_policy(request):
             "and 180-day anonymous analytics retention."
         ),
     }
-    return render(request, "portfolio/legal_document.html", context)
+    response = render(request, "portfolio/legal_document.html", context)
+    ensure_visitor_cookie(request, response)
+    return response
 
 
 def _build_teacher_account_context(
@@ -827,7 +853,26 @@ def submit_guest_inquiry(request):
         on_saved=lambda _: record_guest_inquiry_attempt(client_ip),
     )
 
-    return JsonResponse(
+    minted_visitor = None
+    visitor_uuid = get_visitor_id_from_request(request)
+    if not is_teacher_request(request):
+        if visitor_uuid is None:
+            import uuid as uuid_lib
+
+            minted_visitor = uuid_lib.uuid4()
+            visitor_uuid = minted_visitor
+        inquiry_user = request.user if request.user.is_authenticated else None
+        safe_record_backend_funnel_event(
+            tenant=tenant,
+            event_name=FunnelEvent.EventName.GUEST_INQUIRY_SENT,
+            visitor_id=visitor_uuid,
+            user=inquiry_user,
+            request=request,
+            prefer_signup_visitor=False,
+            metadata={"topic": inquiry.topic},
+        )
+
+    response = JsonResponse(
         {
             "success": True,
             "inquiry_id": inquiry.id,
@@ -835,3 +880,20 @@ def submit_guest_inquiry(request):
         },
         status=201,
     )
+    if minted_visitor is not None:
+        set_visitor_cookie(request, response, minted_visitor)
+    return response
+
+
+@require_POST
+def record_funnel_event_beacon(request):
+    """Ingest CSRF-protected first-party frontend funnel beacons with strict PII guards."""
+    try:
+        payload, status_code, minted_visitor = handle_beacon_request(request)
+    except BeaconValidationError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+
+    response = JsonResponse(payload, status=status_code)
+    if minted_visitor is not None:
+        set_visitor_cookie(request, response, minted_visitor)
+    return response

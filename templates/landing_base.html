@@ -176,6 +176,10 @@
 
     <!-- Main Content -->
     <main class="flex-grow-1">
+        <div id="funnelAnalyticsConfig" hidden
+            data-beacon-url="{% url 'portfolio:record_funnel_event' %}"
+            data-page-event="{% block funnel_page_event %}{% endblock %}"
+            data-funnel-skip="{% if user.is_authenticated and user.role == 'teacher' %}true{% else %}false{% endif %}"></div>
         {% block page_content %}
         {% endblock %}
     </main>
