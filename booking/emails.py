@@ -175,9 +175,7 @@ def build_booking_ics(booking, site_domain: str = None) -> str:
     site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
     if not site_domain:
         parsed_netloc = urlparse(site_url).netloc
-        site_domain = (
-            parsed_netloc.split(":")[0] if parsed_netloc else "englishwithmary.ir"
-        )
+        site_domain = parsed_netloc.split(":")[0] if parsed_netloc else "localhost"
 
     now_utc = timezone.now().astimezone(dt_timezone.utc)
     start_utc = booking.start_at.astimezone(dt_timezone.utc)

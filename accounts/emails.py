@@ -25,7 +25,7 @@ def send_verification_email(user, next_url: str | None = None) -> bool:
 
     site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
     site_domain = urlparse(site_url).netloc or site_url
-    site_name = getattr(settings, "SITE_NAME", "English with Mary")
+    site_name = getattr(settings, "SITE_NAME", "Tutor Booking")
 
     token = email_verification_token_generator.make_token(user)
     verify_path = reverse("accounts:verify_email", kwargs={"token": token})
@@ -73,7 +73,7 @@ def send_email_change_confirmation_email(user) -> bool:
 
     site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
     site_domain = urlparse(site_url).netloc or site_url
-    site_name = getattr(settings, "SITE_NAME", "English with Mary")
+    site_name = getattr(settings, "SITE_NAME", "Tutor Booking")
 
     token = email_change_token_generator.make_token(user, user.pending_email)
     confirm_path = reverse("accounts:confirm_email_change", kwargs={"token": token})
@@ -126,7 +126,7 @@ def send_email_change_advisory_email(user) -> bool:
 
     site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
     site_domain = urlparse(site_url).netloc or site_url
-    site_name = getattr(settings, "SITE_NAME", "English with Mary")
+    site_name = getattr(settings, "SITE_NAME", "Tutor Booking")
 
     token = email_change_revocation_token_generator.make_token(user, user.pending_email)
     revoke_path = reverse("accounts:revoke_email_change", kwargs={"token": token})
@@ -180,7 +180,7 @@ def send_google_only_password_reset_notice_email(user) -> bool:
 
     site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
     site_domain = urlparse(site_url).netloc or site_url
-    site_name = getattr(settings, "SITE_NAME", "English with Mary")
+    site_name = getattr(settings, "SITE_NAME", "Tutor Booking")
 
     login_url = f"{site_url}{reverse('accounts:login')}"
     settings_url = f"{site_url}{reverse('accounts:profile_settings')}"

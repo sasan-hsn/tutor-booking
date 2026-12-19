@@ -27,7 +27,7 @@ def send_chat_unread_digest_email(
 
     site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
     site_domain = urlparse(site_url).netloc or site_url
-    site_name = getattr(settings, "SITE_NAME", "English with Mary")
+    site_name = getattr(settings, "SITE_NAME", "Tutor Booking")
 
     conversation_path = reverse(
         "chat:conversation_detail",
@@ -122,7 +122,7 @@ def send_guest_inquiry_teacher_email(inquiry_id: int) -> bool:
 
     site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
     site_domain = urlparse(site_url).netloc or site_url
-    site_name = getattr(settings, "SITE_NAME", "English with Mary")
+    site_name = getattr(settings, "SITE_NAME", "Tutor Booking")
     inquiries_url = f"{site_url}{reverse('chat:guest_inquiries')}"
 
     reply_email = inquiry.get_valid_reply_email()

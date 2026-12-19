@@ -65,6 +65,7 @@ from .analytics import (
     set_visitor_cookie,
 )
 from .contacts import CHANNEL_PLATFORM_PLACEHOLDERS, MAX_CONTACT_CHANNELS
+from .context_processors import resolve_brand_title
 from .forms import (
     CertificateForm,
     ContactChannelFormSet,
@@ -74,7 +75,11 @@ from .forms import (
     TeacherPortfolioSettingsForm,
 )
 from .models import Certificate, FunnelEvent, TeacherProfile
-from .seo import DEFAULT_SEO_DESCRIPTION, DEFAULT_SEO_TITLE
+from .seo import (
+    get_default_seo_description,
+    get_default_seo_title,
+    get_default_site_name,
+)
 
 _YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _YOUTUBE_HOSTS = {
@@ -223,14 +228,14 @@ def landing_page(request):
         teacher.meeting_link if teacher else ""
     )
     seo_title = (
-        f"English with {teacher.display_name} — 1-on-1 Online English Tutor"
+        f"{resolve_brand_title(teacher)} — 1-on-1 Online English Tutor"
         if teacher
-        else DEFAULT_SEO_TITLE
+        else get_default_seo_title()
     )
     seo_description = (
         teacher.headline.strip()
         if teacher and teacher.headline and teacher.headline.strip()
-        else DEFAULT_SEO_DESCRIPTION
+        else get_default_seo_description()
     )
 
     strip_offers_trial = bool(
@@ -403,9 +408,7 @@ def availability_preview(request):
     teacher = TeacherProfile.objects.select_related("user").first()
     prepare_public_csrf_token(request)
     preview_ctx = _resolve_preview_context(request, teacher)
-    brand_title = (
-        f"English with {teacher.display_name}" if teacher else DEFAULT_SEO_TITLE
-    )
+    brand_title = resolve_brand_title(teacher) if teacher else get_default_site_name()
     context = {
         **preview_ctx,
         "reviews": _get_approved_reviews(teacher),
@@ -481,9 +484,7 @@ def visual_guide(request):
         else getattr(settings, "MIN_TOPUP_AMOUNT", Decimal("20.00"))
     )
     currency = tenant.default_currency if tenant is not None else "USD"
-    guide_brand = (
-        f"English with {teacher.display_name}" if teacher else "English with Mary"
-    )
+    guide_brand = resolve_brand_title(teacher) if teacher else get_default_site_name()
     seo_title = f"Visual Booking & Payment Guide — {guide_brand}"
     seo_description = (
         "Step-by-step visual guide to booking 1-on-1 English lessons, "
@@ -522,9 +523,7 @@ def visual_guide(request):
 def _get_legal_brand_and_contact():
     """Return (brand_title, contact_email) from the active TeacherProfile."""
     teacher = TeacherProfile.objects.select_related("user").first()
-    brand_title = (
-        f"English with {teacher.display_name}" if teacher else DEFAULT_SEO_TITLE
-    )
+    brand_title = resolve_brand_title(teacher) if teacher else get_default_site_name()
     contact_email = (
         teacher.contact_email.strip() if teacher and teacher.contact_email else ""
     )

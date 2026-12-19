@@ -1,8 +1,24 @@
+from django.conf import settings
 from django.contrib.auth import views as auth_views
 from django.urls import path, reverse_lazy
 
 from . import views
 from .forms import StyledPasswordResetForm, StyledSetPasswordForm
+
+
+class DynamicSitePasswordResetView(auth_views.PasswordResetView):
+    """Inject settings.SITE_NAME at request time instead of freezing it at URL import."""
+
+    def form_valid(self, form):
+        site_name = (
+            getattr(settings, "SITE_NAME", "") or ""
+        ).strip() or "Tutor Booking"
+        self.extra_email_context = {
+            **(self.extra_email_context or {}),
+            "site_name": site_name,
+        }
+        return super().form_valid(form)
+
 
 app_name = "accounts"
 urlpatterns = [
@@ -52,12 +68,11 @@ urlpatterns = [
     ),
     path(
         "password_reset/",
-        auth_views.PasswordResetView.as_view(
+        DynamicSitePasswordResetView.as_view(
             template_name="accounts/password_reset_form.html",
             email_template_name="accounts/password_reset_email.txt",
             html_email_template_name="accounts/password_reset_email.html",
             subject_template_name="accounts/password_reset_subject.txt",
-            extra_email_context={"site_name": "English with Mary"},
             success_url=reverse_lazy("accounts:password_reset_done"),
             form_class=StyledPasswordResetForm,
         ),

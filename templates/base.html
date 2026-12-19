@@ -6,14 +6,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     {% block meta_robots %}{% endblock %}
-    <meta name="description" content="{% block meta_description %}{{ default_seo_description|default:'English with Mary — 1-on-1 online English tutor for conversation, IELTS preparation, and business English. Book a free 25-minute trial lesson.' }}{% endblock %}">
-    <title>{% block title %}{{ default_seo_title|default:'English with Mary — 1-on-1 Online English Tutor' }}{% endblock %}</title>
+    <meta name="description" content="{% block meta_description %}{{ default_seo_description|default:'Tutor Booking — 1-on-1 online English tutor for conversation, IELTS preparation, and business English. Book a free 25-minute trial lesson.' }}{% endblock %}">
+    <title>{% block title %}{{ default_seo_title|default:'Tutor Booking — 1-on-1 Online English Tutor' }}{% endblock %}</title>
     {% block canonical_tag %}{% if canonical_url %}<link rel="canonical" href="{% block canonical_url %}{{ canonical_url }}{% endblock %}">{% endif %}{% endblock %}
 
     <!-- Open Graph -->
-    <meta property="og:site_name" content="{% block og_site_name %}{% if default_teacher %}{{ brand_title }}{% else %}English with Mary{% endif %}{% endblock %}">
-    <meta property="og:title" content="{% block og_title %}{{ default_seo_title|default:'English with Mary — 1-on-1 Online English Tutor' }}{% endblock %}">
-    <meta property="og:description" content="{% block og_description %}{{ default_seo_description|default:'English with Mary — 1-on-1 online English tutor for conversation, IELTS preparation, and business English. Book a free 25-minute trial lesson.' }}{% endblock %}">
+    <meta property="og:site_name" content="{% block og_site_name %}{% if default_teacher %}{{ brand_title }}{% else %}{{ default_site_name|default:'Tutor Booking' }}{% endif %}{% endblock %}">
+    <meta property="og:title" content="{% block og_title %}{{ default_seo_title|default:'Tutor Booking — 1-on-1 Online English Tutor' }}{% endblock %}">
+    <meta property="og:description" content="{% block og_description %}{{ default_seo_description|default:'Tutor Booking — 1-on-1 online English tutor for conversation, IELTS preparation, and business English. Book a free 25-minute trial lesson.' }}{% endblock %}">
     <meta property="og:type" content="{% block og_type %}website{% endblock %}">
     {% block og_url_tag %}{% if canonical_url %}<meta property="og:url" content="{% block og_url %}{{ canonical_url }}{% endblock %}">{% endif %}{% endblock %}
     {% block og_image_tag %}{% if og_image_url %}<meta property="og:image" content="{% block og_image %}{{ og_image_url }}{% endblock %}">{% endif %}{% endblock %}
