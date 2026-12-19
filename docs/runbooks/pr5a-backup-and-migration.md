@@ -83,7 +83,7 @@ What `booking/0015_classify_legacy_external_bookings` enforces:
    ```bash
    docker compose -f docker-compose.prod.yml up -d
    docker compose -f docker-compose.prod.yml ps
-   curl -I https://englishwithmary.ir/health/
+   curl -I https://englishbymary.com/health/
    ```
 
 ---

@@ -58,7 +58,7 @@ class GlobalTeacherContextTests(RoleTestCase):
         with self.assertNumQueries(1):
             ctx = global_teacher_context(self.factory.get("/"))
         self.assertEqual(
-            ctx["brand_title"], f"English with {self.teacher.display_name}"
+            ctx["brand_title"], f"English by {self.teacher.display_name}"
         )
 
     def test_brand_title_falls_back_when_display_name_blank(self):
@@ -72,7 +72,7 @@ class GlobalTeacherContextTests(RoleTestCase):
             return_value="   ",
         ):
             ctx = global_teacher_context(self.factory.get("/"))
-            self.assertEqual(ctx["brand_title"], "English with Mary")
+            self.assertEqual(ctx["brand_title"], "English by Mary")
 
             self.teacher_user.first_name = "  "
             self.teacher_user.save(update_fields=["first_name"])
@@ -80,7 +80,7 @@ class GlobalTeacherContextTests(RoleTestCase):
             self.assertEqual(ctx_empty["brand_title"], "Tutor Booking")
 
     def test_brand_title_renders_across_landing_and_dashboard_bases(self):
-        expected = f"English with {self.teacher.display_name}"
+        expected = f"English by {self.teacher.display_name}"
         landing_resp = self.client.get(reverse("portfolio:landing_page"))
         self.assertEqual(landing_resp.status_code, 200)
         self.assertEqual(landing_resp.context["brand_title"], expected)

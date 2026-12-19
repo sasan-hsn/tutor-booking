@@ -1,4 +1,4 @@
-# Project Context: tutor_booking (englishwithmary.ir)
+# Project Context: tutor_booking (englishbymary.com)
 
 This document is a full history/context handoff for an AI coding assistant picking up this project. Read this before making any changes — it explains *why* things are built the way they are, not just what exists.
 
@@ -13,7 +13,7 @@ This document is a full history/context handoff for an AI coding assistant picki
 - **Core features:** Public landing/portfolio page (bio, testimonials, pricing), student booking flow (view availability, book lessons, manage appointments), teacher dashboard (availability management, bookings, calendar, student roster).
 - **Origin:** Built as the final Capstone project for Harvard's CS50W (Web Programming with Python and JavaScript). Submission is now complete. The project has since moved into an "industrial phase" — adding features beyond CS50 scope for real-world production use.
 - **Repo:** `sasan-hsn/tutor-booking`
-- **Live site:** https://englishwithmary.ir
+- **Live site:** https://englishbymary.com
 
 ## Tech stack
 - **Backend:** Django (monolith, server-rendered templates — no separate frontend framework)

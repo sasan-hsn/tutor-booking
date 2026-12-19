@@ -173,11 +173,13 @@ class BookingNotificationTasksTests(RoleTestCase):
         self.assertIn("Lesson Request Received – Alex Taylor", email.subject)
         self.assertIn("Alex Taylor", email.body)
         self.assertNotIn("English with Mary", email.body)
+        self.assertNotIn("English by Mary", email.body)
 
         html_content = email.alternatives[0][0]
         self.assertIn("Alex Taylor", html_content)
         self.assertIn("Business English &amp; Exam Prep Coach", html_content)
         self.assertNotIn("English with Mary", html_content)
+        self.assertNotIn("English by Mary", html_content)
 
     def test_missing_student_email_skips_silently(self):
         self.student_user.email = ""
@@ -415,11 +417,13 @@ class BookingNotificationTasksTests(RoleTestCase):
         self.assertIn("Lesson Confirmed – Sarah Connor", email.subject)
         self.assertIn("Sarah Connor", email.body)
         self.assertNotIn("English with Mary", email.body)
+        self.assertNotIn("English by Mary", email.body)
 
         html_content = email.alternatives[0][0]
         self.assertIn("Sarah Connor", html_content)
         self.assertIn("IELTS &amp; Advanced Pronunciation Coach", html_content)
         self.assertNotIn("English with Mary", html_content)
+        self.assertNotIn("English by Mary", html_content)
 
         # .ics check
         filename, ics_content, _ = email.attachments[0]

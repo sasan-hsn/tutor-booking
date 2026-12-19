@@ -742,7 +742,7 @@ class PasswordResetTestCase(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         email = mail.outbox[0]
         self.assertEqual(email.to, ["resetuser@example.com"])
-        self.assertIn("Password reset for English with Mary", email.subject)
+        self.assertIn("Password reset for English by Mary", email.subject)
         self.assertIn("24 hours", email.body)
         # Verify HTML alternative was also generated with the brand and link
         self.assertEqual(len(email.alternatives), 1)
@@ -750,6 +750,15 @@ class PasswordResetTestCase(TestCase):
         # Check reset URL structure in the email body
         uid = urlsafe_base64_encode(force_bytes(self.user.pk))
         self.assertIn(f"/accounts/reset/{uid}/", email.body)
+
+    @override_settings(SITE_NAME="Custom Tutor Platform")
+    def test_password_reset_email_uses_dynamic_site_name(self):
+        self.client.post(
+            reverse("accounts:password_reset"),
+            {"email": "resetuser@example.com"},
+        )
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Password reset for Custom Tutor Platform", mail.outbox[0].subject)
 
     def test_password_reset_request_nonexistent_email_sends_no_email_and_redirects(
         self,

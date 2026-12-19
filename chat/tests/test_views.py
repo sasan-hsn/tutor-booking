@@ -835,7 +835,7 @@ class ChatViewsIntegrationTests(TestCase):
         self.assertIn("dashboard-content--flush", inbox_html)
         self.assertEqual(inbox_html.count("<main"), 1)
         self.assertIn('<section class="chat-split-main', inbox_html)
-        self.assertIn("<title>Messages – English with Teacher_user</title>", inbox_html)
+        self.assertIn("<title>Messages – English by Teacher_user</title>", inbox_html)
 
         # Student detail (/messages/<id>/) renders teacher avatar & flush framing
         self.client.force_login(self.student)

@@ -6,11 +6,32 @@ from django.templatetags.static import static
 from django.urls import reverse
 from django.views.decorators.http import require_safe
 
-DEFAULT_SEO_TITLE = "English with Mary — 1-on-1 Online English Tutor"
+DEFAULT_SITE_NAME = "Tutor Booking"
+DEFAULT_SEO_TITLE = f"{DEFAULT_SITE_NAME} — 1-on-1 Online English Tutor"
 DEFAULT_SEO_DESCRIPTION = (
-    "English with Mary — 1-on-1 online English tutor for conversation, "
+    f"{DEFAULT_SITE_NAME} — 1-on-1 online English tutor for conversation, "
     "IELTS preparation, and business English. Book a free 25-minute trial lesson."
 )
+
+
+def get_default_site_name() -> str:
+    """Return the configured SITE_NAME with a neutral multi-tenant fallback."""
+    return (getattr(settings, "SITE_NAME", "") or "").strip() or DEFAULT_SITE_NAME
+
+
+def get_default_seo_title(site_name: str | None = None) -> str:
+    """Return the default SEO title derived from the given brand or settings.SITE_NAME."""
+    brand = (site_name or "").strip() or get_default_site_name()
+    return f"{brand} — 1-on-1 Online English Tutor"
+
+
+def get_default_seo_description(site_name: str | None = None) -> str:
+    """Return the default SEO meta description derived from the given brand or settings.SITE_NAME."""
+    brand = (site_name or "").strip() or get_default_site_name()
+    return (
+        f"{brand} — 1-on-1 online English tutor for conversation, "
+        "IELTS preparation, and business English. Book a free 25-minute trial lesson."
+    )
 DEFAULT_OG_IMAGE_STATIC_PATH = "images/hero-piture.png"
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "testserver"})
@@ -38,7 +59,7 @@ def resolve_origin(*, scheme: str | None = None, host: str | None = None) -> str
     """Resolve the canonical site origin (scheme + netloc) without a trailing slash.
 
     Prefers non-loopback ``settings.SITE_URL`` (so production always resolves to
-    ``https://englishwithmary.ir`` regardless of proxy/host headers), while honoring
+    ``https://englishbymary.com`` regardless of proxy/host headers), while honoring
     concrete request hosts in local development and falling back cleanly when
     ``SITE_URL`` is unset.
     """

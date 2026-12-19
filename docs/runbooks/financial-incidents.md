@@ -1,6 +1,6 @@
 # Financial Operations & Incident Runbooks
 
-This guide consolidates the operational procedures for monitoring, triaging, and resolving financial incidents on the `englishwithmary.ir` platform.
+This guide consolidates the operational procedures for monitoring, triaging, and resolving financial incidents on the `englishbymary.com` platform.
 
 All production Django commands below assume execution from `/home/deployer/app` using `docker compose -f docker-compose.prod.yml exec web ...`. For local development, run `python manage.py ...` directly inside your activated virtual environment.
 
@@ -167,7 +167,7 @@ print('Snapshot:', o.payment_instructions_snapshot)
 docker compose -f docker-compose.prod.yml ps
 
 # Verify web health endpoint
-curl -i https://englishwithmary.ir/health/
+curl -i https://englishbymary.com/health/
 
 # Inspect recent logs for errors
 docker compose -f docker-compose.prod.yml logs --tail=100 web celery_worker celery_beat

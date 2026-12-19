@@ -194,13 +194,13 @@ GOOGLE_OAUTH_IP_WINDOW_SECONDS = int(os.getenv("GOOGLE_OAUTH_IP_WINDOW_SECONDS",
 
 # Email configuration
 # Site identity and URL for absolute links in emails and tasks
-SITE_NAME = os.getenv("SITE_NAME", "English with Mary")
+SITE_NAME = os.getenv("SITE_NAME", "English by Mary")
 SITE_URL = os.getenv(
-    "SITE_URL", "http://127.0.0.1:8000" if DEBUG else "https://englishwithmary.ir"
+    "SITE_URL", "http://127.0.0.1:8000" if DEBUG else "https://englishbymary.com"
 )
 
 DEFAULT_FROM_EMAIL = os.getenv(
-    "DEFAULT_FROM_EMAIL", f"{SITE_NAME} <noreply@englishwithmary.ir>"
+    "DEFAULT_FROM_EMAIL", f"{SITE_NAME} <noreply@englishbymary.com>"
 )
 SERVER_EMAIL = DEFAULT_FROM_EMAIL
 

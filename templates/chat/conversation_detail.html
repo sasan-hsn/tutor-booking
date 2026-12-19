@@ -1,7 +1,7 @@
 {% extends "dashboard_base.html" %}
 {% load chat_tags static humanize avatar_tags %}
 
-{% block title %}Messages with {{ counterpart.get_full_name|default:counterpart.username }}{% if default_teacher %} – English with {{ default_teacher.display_name }}{% elif user.teacher_profile %} – English with {{ user.teacher_profile.display_name }}{% endif %}{% endblock %}
+{% block title %}Messages with {{ counterpart.get_full_name|default:counterpart.username }}{% if default_teacher %} – {{ brand_title }}{% elif user.teacher_profile %} – English by {{ user.teacher_profile.display_name }}{% endif %}{% endblock %}
 
 {% block dashboard_content_class %} dashboard-content--flush{% endblock %}
 

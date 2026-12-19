@@ -1,6 +1,6 @@
 # Tutor Booking: Lesson Packages & Hybrid Checkout Architecture Specification
 **Document Status**: Final Architecture Design (Approved)  
-**Target Platform**: `englishwithmary.ir` (Single-teacher storefront, multi-tenant ready)  
+**Target Platform**: `englishbymary.com` (Single-teacher storefront, multi-tenant ready)  
 **Date**: December 5, 2026  
 **Related Docs**: [payments-design.md](file:///f:/projects/tutor-booking/docs/payments-design.md) · [ADR-0011](file:///f:/projects/tutor-booking/docs/adr/0011-lesson-packages-ledger-and-hybrid-checkout.md) · [GLOSSARY.md](file:///f:/projects/tutor-booking/GLOSSARY.md) · [CONTEXT.md](file:///f:/projects/tutor-booking/CONTEXT.md)
 

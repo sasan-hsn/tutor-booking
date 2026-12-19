@@ -23,7 +23,7 @@
    ```bash
    docker compose -f docker-compose.prod.yml run --rm web python manage.py verify_pr5a_migration
    ```
-2. Look up your Tenant ID and create/verify your dedicated test student account (e.g. `smoke-student@englishwithmary.ir`).
+2. Look up your Tenant ID and create/verify your dedicated test student account (e.g. `smoke-student@englishbymary.com`).
    ```bash
    docker compose -f docker-compose.prod.yml run --rm web python manage.py shell -c \
      "from accounts.models import Tenant; print([(t.id, t.name, t.payments_enabled) for t in Tenant.objects.all()])"

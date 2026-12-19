@@ -14,7 +14,7 @@ from portfolio.models import TeacherProfile
 
 
 class SitemapTests(TestCase):
-    @override_settings(SITE_URL="https://englishwithmary.ir")
+    @override_settings(SITE_URL="https://englishbymary.com")
     def test_sitemap_xml_returns_200_valid_xml_with_only_public_routes(self):
         response = self.client.get("/sitemap.xml")
         self.assertEqual(response.status_code, 200)
@@ -30,11 +30,11 @@ class SitemapTests(TestCase):
         self.assertEqual(
             locs,
             [
-                "https://englishwithmary.ir/",
-                "https://englishwithmary.ir/book/",
-                "https://englishwithmary.ir/guide/",
-                "https://englishwithmary.ir/terms/",
-                "https://englishwithmary.ir/privacy/",
+                "https://englishbymary.com/",
+                "https://englishbymary.com/book/",
+                "https://englishbymary.com/guide/",
+                "https://englishbymary.com/terms/",
+                "https://englishbymary.com/privacy/",
             ],
         )
 
@@ -53,25 +53,25 @@ class SitemapTests(TestCase):
             for prefix in excluded_prefixes:
                 self.assertNotIn(prefix, loc)
 
-    @override_settings(SITE_URL="", ALLOWED_HOSTS=["englishwithmary.ir"])
+    @override_settings(SITE_URL="", ALLOWED_HOSTS=["englishbymary.com"])
     def test_sitemap_xml_falls_back_to_request_host_without_example_com(self):
         response = self.client.get(
             "/sitemap.xml",
-            HTTP_HOST="englishwithmary.ir",
+            HTTP_HOST="englishbymary.com",
             secure=True,
         )
         self.assertEqual(response.status_code, 200)
         body = response.content.decode("utf-8")
         self.assertNotIn("example.com", body)
-        self.assertIn("<loc>https://englishwithmary.ir/</loc>", body)
-        self.assertIn("<loc>https://englishwithmary.ir/book/</loc>", body)
-        self.assertIn("<loc>https://englishwithmary.ir/guide/</loc>", body)
-        self.assertIn("<loc>https://englishwithmary.ir/terms/</loc>", body)
-        self.assertIn("<loc>https://englishwithmary.ir/privacy/</loc>", body)
+        self.assertIn("<loc>https://englishbymary.com/</loc>", body)
+        self.assertIn("<loc>https://englishbymary.com/book/</loc>", body)
+        self.assertIn("<loc>https://englishbymary.com/guide/</loc>", body)
+        self.assertIn("<loc>https://englishbymary.com/terms/</loc>", body)
+        self.assertIn("<loc>https://englishbymary.com/privacy/</loc>", body)
 
 
 class RobotsTxtTests(TestCase):
-    @override_settings(SITE_URL="https://englishwithmary.ir")
+    @override_settings(SITE_URL="https://englishbymary.com")
     def test_robots_txt_returns_plain_text_directives_and_sitemap(self):
         response = self.client.get("/robots.txt")
         self.assertEqual(response.status_code, 200)
@@ -83,7 +83,7 @@ class RobotsTxtTests(TestCase):
         body = response.content.decode("utf-8")
         self.assertIn("User-agent: *", body)
         self.assertIn("Allow: /", body)
-        self.assertIn("Sitemap: https://englishwithmary.ir/sitemap.xml", body)
+        self.assertIn("Sitemap: https://englishbymary.com/sitemap.xml", body)
 
         expected_disallows = [
             "/admin/",
@@ -101,39 +101,39 @@ class RobotsTxtTests(TestCase):
 
         rp = RobotFileParser()
         rp.parse(body.splitlines())
-        self.assertTrue(rp.can_fetch("*", "https://englishwithmary.ir/"))
-        self.assertTrue(rp.can_fetch("*", "https://englishwithmary.ir/guide/"))
+        self.assertTrue(rp.can_fetch("*", "https://englishbymary.com/"))
+        self.assertTrue(rp.can_fetch("*", "https://englishbymary.com/guide/"))
 
         blocked_urls = [
-            "https://englishwithmary.ir/admin/",
-            "https://englishwithmary.ir/accounts/login/",
-            "https://englishwithmary.ir/accounts/signup/",
-            "https://englishwithmary.ir/dashboard/student/",
-            "https://englishwithmary.ir/dashboard/student/booking/",
-            "https://englishwithmary.ir/dashboard/student/book-slot/",
-            "https://englishwithmary.ir/dashboard/teacher/",
-            "https://englishwithmary.ir/dashboard/finance/",
-            "https://englishwithmary.ir/wallet/",
-            "https://englishwithmary.ir/packages/my/",
-            "https://englishwithmary.ir/messages/",
-            "https://englishwithmary.ir/notifications/mark-all-read/",
-            "https://englishwithmary.ir/teacher/settings/account/",
-            "https://englishwithmary.ir/health/",
+            "https://englishbymary.com/admin/",
+            "https://englishbymary.com/accounts/login/",
+            "https://englishbymary.com/accounts/signup/",
+            "https://englishbymary.com/dashboard/student/",
+            "https://englishbymary.com/dashboard/student/booking/",
+            "https://englishbymary.com/dashboard/student/book-slot/",
+            "https://englishbymary.com/dashboard/teacher/",
+            "https://englishbymary.com/dashboard/finance/",
+            "https://englishbymary.com/wallet/",
+            "https://englishbymary.com/packages/my/",
+            "https://englishbymary.com/messages/",
+            "https://englishbymary.com/notifications/mark-all-read/",
+            "https://englishbymary.com/teacher/settings/account/",
+            "https://englishbymary.com/health/",
         ]
         for url in blocked_urls:
             with self.subTest(url=url):
                 self.assertFalse(rp.can_fetch("*", url))
 
-    @override_settings(SITE_URL="", ALLOWED_HOSTS=["englishwithmary.ir"])
+    @override_settings(SITE_URL="", ALLOWED_HOSTS=["englishbymary.com"])
     def test_robots_txt_falls_back_to_request_origin(self):
         response = self.client.get(
             "/robots.txt",
-            HTTP_HOST="englishwithmary.ir",
+            HTTP_HOST="englishbymary.com",
             secure=True,
         )
         self.assertEqual(response.status_code, 200)
         self.assertIn(
-            "Sitemap: https://englishwithmary.ir/sitemap.xml",
+            "Sitemap: https://englishbymary.com/sitemap.xml",
             response.content.decode("utf-8"),
         )
 
@@ -143,7 +143,7 @@ class PublicSeoMetaTagsTests(RoleTestCase):
         super().setUp()
         self.teacher = self.teacher_user.teacher_profile
 
-    @override_settings(SITE_URL="https://englishwithmary.ir")
+    @override_settings(SITE_URL="https://englishbymary.com")
     def test_landing_page_seo_meta_canonical_og_and_no_noindex(self):
         response = self.client.get(
             f"{reverse('portfolio:landing_page')}?buy_offer=1&utm_source=social"
@@ -156,14 +156,14 @@ class PublicSeoMetaTagsTests(RoleTestCase):
         self.assertNotIn("nofollow", html.lower())
 
         expected_title = (
-            f"English with {self.teacher.display_name} — 1-on-1 Online English Tutor"
+            f"English by {self.teacher.display_name} — 1-on-1 Online English Tutor"
         )
         self.assertIn(f"<title>{expected_title}</title>", html)
         self.assertIn("1-on-1 online English tutor", html)
         self.assertIn("conversation, IELTS preparation, and business English", html)
         self.assertIn("free 25-minute trial lesson", html)
         self.assertIn(
-            '<link rel="canonical" href="https://englishwithmary.ir/">',
+            '<link rel="canonical" href="https://englishbymary.com/">',
             html,
         )
         self.assertIn(
@@ -172,16 +172,16 @@ class PublicSeoMetaTagsTests(RoleTestCase):
         )
         self.assertIn('<meta property="og:type" content="website">', html)
         self.assertIn(
-            '<meta property="og:url" content="https://englishwithmary.ir/">',
+            '<meta property="og:url" content="https://englishbymary.com/">',
             html,
         )
         self.assertIn(
-            '<meta property="og:image" content="https://englishwithmary.ir/static/images/hero-piture.png">',
+            '<meta property="og:image" content="https://englishbymary.com/static/images/hero-piture.png">',
             html,
         )
 
-    @override_settings(SITE_URL="https://englishwithmary.ir")
-    def test_landing_page_uses_english_with_mary_defaults_when_no_teacher(self):
+    @override_settings(SITE_URL="https://englishbymary.com")
+    def test_landing_page_uses_site_name_defaults_when_no_teacher(self):
         PackageOffer.objects.all().delete()
         Tenant.objects.all().delete()
         TeacherProfile.objects.all().delete()
@@ -191,19 +191,31 @@ class PublicSeoMetaTagsTests(RoleTestCase):
         html = response.content.decode("utf-8")
 
         self.assertIn(
-            "<title>English with Mary — 1-on-1 Online English Tutor</title>",
+            "<title>English by Mary — 1-on-1 Online English Tutor</title>",
             html,
         )
         self.assertIn(
-            '<meta property="og:site_name" content="English with Mary">',
+            '<meta property="og:site_name" content="English by Mary">',
             html,
         )
         self.assertIn(
-            '<link rel="canonical" href="https://englishwithmary.ir/">',
+            '<link rel="canonical" href="https://englishbymary.com/">',
             html,
         )
 
-    @override_settings(SITE_URL="https://englishwithmary.ir")
+        with override_settings(SITE_NAME="Custom Tutor Platform"):
+            custom_response = self.client.get(reverse("portfolio:landing_page"))
+            custom_html = custom_response.content.decode("utf-8")
+            self.assertIn(
+                "<title>Custom Tutor Platform — 1-on-1 Online English Tutor</title>",
+                custom_html,
+            )
+            self.assertIn(
+                '<meta property="og:site_name" content="Custom Tutor Platform">',
+                custom_html,
+            )
+
+    @override_settings(SITE_URL="https://englishbymary.com")
     def test_landing_page_uses_teacher_headline_and_hero_image_when_configured(self):
         with tempfile.TemporaryDirectory() as media_tmp:
             with override_settings(MEDIA_ROOT=media_tmp):
@@ -230,11 +242,11 @@ class PublicSeoMetaTagsTests(RoleTestCase):
                     html,
                 )
                 self.assertIn(
-                    f'<meta property="og:image" content="https://englishwithmary.ir{self.teacher.hero_image.url}">',
+                    f'<meta property="og:image" content="https://englishbymary.com{self.teacher.hero_image.url}">',
                     html,
                 )
 
-    @override_settings(SITE_URL="https://englishwithmary.ir")
+    @override_settings(SITE_URL="https://englishbymary.com")
     def test_guide_page_seo_meta_canonical_og_and_no_noindex(self):
         response = self.client.get(f"{reverse('portfolio:visual_guide')}?ref=footer")
         self.assertEqual(response.status_code, 200)
@@ -244,14 +256,14 @@ class PublicSeoMetaTagsTests(RoleTestCase):
         self.assertNotIn("noindex", html.lower())
         self.assertNotIn("nofollow", html.lower())
 
-        expected_title = f"Visual Booking &amp; Payment Guide — English with {self.teacher.display_name}"
+        expected_title = f"Visual Booking &amp; Payment Guide — English by {self.teacher.display_name}"
         self.assertIn(f"<title>{expected_title}</title>", html)
         self.assertIn(
             '<meta name="description" content="Step-by-step visual guide to booking 1-on-1 English lessons',
             html,
         )
         self.assertIn(
-            '<link rel="canonical" href="https://englishwithmary.ir/guide/">',
+            '<link rel="canonical" href="https://englishbymary.com/guide/">',
             html,
         )
         self.assertIn(
@@ -260,11 +272,11 @@ class PublicSeoMetaTagsTests(RoleTestCase):
         )
         self.assertIn('<meta property="og:type" content="website">', html)
         self.assertIn(
-            '<meta property="og:url" content="https://englishwithmary.ir/guide/">',
+            '<meta property="og:url" content="https://englishbymary.com/guide/">',
             html,
         )
         self.assertIn(
-            '<meta property="og:image" content="https://englishwithmary.ir/', html
+            '<meta property="og:image" content="https://englishbymary.com/', html
         )
 
     def test_base_template_seo_blocks_are_overridable(self):
@@ -272,18 +284,18 @@ class PublicSeoMetaTagsTests(RoleTestCase):
             "{% extends 'base.html' %}"
             "{% block title %}Custom Title{% endblock %}"
             "{% block meta_description %}Custom Description{% endblock %}"
-            "{% block canonical_url %}https://englishwithmary.ir/custom/{% endblock %}"
+            "{% block canonical_url %}https://englishbymary.com/custom/{% endblock %}"
             "{% block og_title %}Custom OG Title{% endblock %}"
             "{% block og_description %}Custom OG Description{% endblock %}"
             "{% block og_type %}article{% endblock %}"
-            "{% block og_url %}https://englishwithmary.ir/custom/{% endblock %}"
-            "{% block og_image %}https://englishwithmary.ir/static/images/custom.png{% endblock %}"
+            "{% block og_url %}https://englishbymary.com/custom/{% endblock %}"
+            "{% block og_image %}https://englishbymary.com/static/images/custom.png{% endblock %}"
         )
         rendered = tpl.render(
             Context(
                 {
-                    "canonical_url": "https://englishwithmary.ir/default/",
-                    "og_image_url": "https://englishwithmary.ir/static/images/hero-piture.png",
+                    "canonical_url": "https://englishbymary.com/default/",
+                    "og_image_url": "https://englishbymary.com/static/images/hero-piture.png",
                 }
             )
         )
@@ -292,7 +304,7 @@ class PublicSeoMetaTagsTests(RoleTestCase):
             '<meta name="description" content="Custom Description">', rendered
         )
         self.assertIn(
-            '<link rel="canonical" href="https://englishwithmary.ir/custom/">',
+            '<link rel="canonical" href="https://englishbymary.com/custom/">',
             rendered,
         )
         self.assertIn('<meta property="og:title" content="Custom OG Title">', rendered)
@@ -302,11 +314,11 @@ class PublicSeoMetaTagsTests(RoleTestCase):
         )
         self.assertIn('<meta property="og:type" content="article">', rendered)
         self.assertIn(
-            '<meta property="og:url" content="https://englishwithmary.ir/custom/">',
+            '<meta property="og:url" content="https://englishbymary.com/custom/">',
             rendered,
         )
         self.assertIn(
-            '<meta property="og:image" content="https://englishwithmary.ir/static/images/custom.png">',
+            '<meta property="og:image" content="https://englishbymary.com/static/images/custom.png">',
             rendered,
         )
 
@@ -339,7 +351,7 @@ class LegalPagesSEOTests(RoleTestCase):
         self.assertIn("legal-article-card", html)
         self.assertIn("legal-prose", html)
         self.assertIn("Privacy Policy", html)
-        self.assertIn(f"English with {self.teacher.display_name}", html)
+        self.assertIn(f"English by {self.teacher.display_name}", html)
         self.assertIn("mary@example.com", html)
         self.assertIn("visitor_id", html)
         self.assertIn("180", html)

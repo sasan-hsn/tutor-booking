@@ -176,7 +176,7 @@ def build_booking_ics(booking, site_domain: str = None) -> str:
     if not site_domain:
         parsed_netloc = urlparse(site_url).netloc
         site_domain = (
-            parsed_netloc.split(":")[0] if parsed_netloc else "englishwithmary.ir"
+            parsed_netloc.split(":")[0] if parsed_netloc else "localhost"
         )
 
     now_utc = timezone.now().astimezone(dt_timezone.utc)

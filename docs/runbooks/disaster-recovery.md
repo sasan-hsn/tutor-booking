@@ -1,6 +1,6 @@
 # Disaster Recovery Runbook: Backup, Restore & Verification
 
-This runbook provides step-by-step instructions for operating, verifying, and recovering the `englishwithmary.ir` platform in both local development and production VPS environments.
+This runbook provides step-by-step instructions for operating, verifying, and recovering the `englishbymary.com` platform in both local development and production VPS environments.
 
 ## Overview
 
@@ -201,7 +201,7 @@ docker compose -f docker-compose.prod.yml up -d
 Verify service health:
 ```bash
 docker compose -f docker-compose.prod.yml ps
-curl -I https://englishwithmary.ir/health/
+curl -I https://englishbymary.com/health/
 ```
 
 ---
