@@ -32,6 +32,7 @@ Status: fresh recovery/deployment bugs are already fixed (media/static 403 issue
   - [x] Global IP ceiling on login & structured security audit logging (#195)
 - [x] Error monitoring in production (e.g. Sentry — free tier is enough at this scale) (#199)
 - [x] Actually test restoring from a `.sql.gz` backup file (an untested backup is a risk) (#201, #202, #203, #204, #205)
+- [ ] Rate limiting and access control (e.g. invite gating) on the Teacher Sign Up endpoint (`/accounts/signup/teacher/`, `accounts.views.teacher_signup`) — currently unthrottled and open without invite/staff restriction (follow-up from #423 / #428)
 
 ## 🚀 Major planned features (rough priority order)
 - [x] Celery + Redis background task infrastructure & automated email notifications (Booking confirmations, reminders, cancellations, auto-expire sweep, teacher daily digest, Brevo HTTP API integration, resilient broker dispatch) (#160, #178, #180)
@@ -54,7 +55,7 @@ Status: fresh recovery/deployment bugs are already fixed (media/static 403 issue
 
 ## 🔮 Architecture & Integrations — future / low priority
 - [ ] Direct Google Meet API integration — automatically generate and attach unique Google Meet room links per booking (replaces static teacher meeting link)
-- [ ] Social Auth (Google Sign-In / OAuth) — deferred to avoid unnecessary auth complexity, collision edge cases, and onboarding friction at current stage
+- [x] Social Auth (Google Sign-In / OAuth) — student-only OAuth 2.0 / OIDC with PKCE (`google-auth`), Linked Identity management, and Google-Only Account lifecycle (see ADR 0015) (#423, #424, #425, #426, #427, #428)
 - [ ] JWT / separate API layer — only if/when a mobile app or public third-party API is built. Do NOT use this to replace the current session-based auth on the main site (see CLAUDE.md, Architecture Decisions #4, for the reasoning already worked through).
 
 ## Notes
