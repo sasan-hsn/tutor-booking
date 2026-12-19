@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 
 from tutor_booking.admin import ReadOnlyModelAdmin
 
-from .models import StudentProfile, Tenant, TermsAcceptance, User
+from .models import SocialAccount, StudentProfile, Tenant, TermsAcceptance, User
 from .services import deactivate_and_anonymize_user, format_validation_error
 
 
@@ -44,5 +44,6 @@ class UserAdmin(BaseUserAdmin):
 
 admin.site.register(User, UserAdmin)
 admin.site.register(StudentProfile)
+admin.site.register(SocialAccount, ReadOnlyModelAdmin)
 admin.site.register(Tenant, ReadOnlyModelAdmin)
 admin.site.register(TermsAcceptance, ReadOnlyModelAdmin)

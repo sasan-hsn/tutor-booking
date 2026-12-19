@@ -20,6 +20,15 @@ EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 # Celery tasks run synchronously during tests
 CELERY_TASK_ALWAYS_EAGER = True
 
+# Allow plain-HTTP TestCase clients to send session/CSRF cookies even when DEBUG=False
+SESSION_COOKIE_SECURE = False
+CSRF_COOKIE_SECURE = False
+
+# Isolate tests from local .env Google OAuth credentials; toggle via @override_settings
+GOOGLE_OAUTH_ENABLED = False
+GOOGLE_OAUTH_CLIENT_ID = ""
+GOOGLE_OAUTH_CLIENT_SECRET = ""
+
 # Overrides for PostgreSQL test database
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
 if not TEST_DATABASE_URL:

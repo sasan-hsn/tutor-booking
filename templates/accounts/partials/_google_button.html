@@ -1,0 +1,17 @@
+{% load static %}
+{% if google_oauth_enabled %}
+<form method="post" action="{% url 'accounts:google_oauth_start' %}" data-google-oauth-form class="mb-3">
+    {% csrf_token %}
+    <input type="hidden" name="intent" value="auth">
+    <input type="hidden" name="source" value="{{ google_source }}">
+    <input type="hidden" name="next" value="{{ next|default:'' }}">
+    <input type="hidden" name="timezone" value="" data-google-tz-input>
+    <button type="submit" class="btn-google-oauth w-100">
+        <img src="{% static 'images/google-g.svg' %}" alt="" width="18" height="18" aria-hidden="true">
+        <span>Continue with Google</span>
+    </button>
+</form>
+<div class="auth-divider my-3" role="separator" aria-label="or">
+    <span>or</span>
+</div>
+{% endif %}

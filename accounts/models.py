@@ -137,3 +137,50 @@ class TermsAcceptance(models.Model):
 
     def __str__(self):
         return f"TermsAcceptance: {self.user} - v{self.version} ({self.tenant})"
+
+
+class SocialAccount(models.Model):
+    class Provider(models.TextChoices):
+        GOOGLE = "google", "Google"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="social_accounts",
+    )
+    provider = models.CharField(max_length=32, choices=Provider.choices)
+    provider_subject = models.CharField(max_length=255)
+    email_at_link = models.EmailField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_login_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["provider", "provider_subject"],
+                name="unique_social_provider_subject",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "provider"],
+                name="unique_user_social_provider",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.email_at_link and self.email_at_link.strip():
+            self.email_at_link = self.email_at_link.strip().lower()
+        else:
+            self.email_at_link = ""
+
+    def save(self, *args, **kwargs):
+        if self.email_at_link and self.email_at_link.strip():
+            self.email_at_link = self.email_at_link.strip().lower()
+        else:
+            self.email_at_link = ""
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return (
+            f"{self.get_provider_display()} ({self.provider_subject}) -> {self.user_id}"
+        )
