@@ -267,11 +267,39 @@ _PENDING_EMAIL_CONFLICT_MESSAGE = (
 )
 
 
-def _google_account_eligibility_error(user) -> str | None:
+def _google_account_eligibility_error(user, *, for_link: bool = False) -> str | None:
     if not user.is_active:
         return "This account is inactive."
     if user.role != User.Role.STUDENT or user.is_staff or user.is_superuser:
+        if for_link:
+            return "Google account linking is not available for this account."
         return "Please sign in with your password."
+    return None
+
+
+def _get_google_social_account(user) -> SocialAccount | None:
+    return SocialAccount.objects.filter(
+        user=user,
+        provider=SocialAccount.Provider.GOOGLE,
+    ).first()
+
+
+def _check_and_record_google_oauth_rate_limit(request, redirect_url: str):
+    client_ip = get_client_ip(request)
+    is_allowed, retry_after = check_google_oauth_rate_limit(client_ip)
+    if not is_allowed:
+        minutes = max(1, round(retry_after / 60))
+        messages.warning(
+            request,
+            (
+                f"Too many Google sign-in attempts. Please try again in "
+                f"{minutes} minute{'s' if minutes != 1 else ''}."
+            ),
+        )
+        response = redirect(redirect_url)
+        response["Retry-After"] = str(retry_after)
+        return response
+    record_google_oauth_attempt(client_ip)
     return None
 
 
@@ -313,36 +341,22 @@ def _google_oauth_start_link(request):
         messages.info(request, "Google sign-in is currently unavailable.")
         return redirect(settings_url)
 
-    error_msg = _google_account_eligibility_error(request.user)
+    error_msg = _google_account_eligibility_error(request.user, for_link=True)
     if error_msg:
         messages.error(request, error_msg)
         return redirect(settings_url)
 
-    if SocialAccount.objects.filter(
-        user=request.user,
-        provider=SocialAccount.Provider.GOOGLE,
-    ).exists():
+    if _get_google_social_account(request.user) is not None:
         messages.error(
             request, "Your account is already connected to a Google account."
         )
         return redirect(settings_url)
 
-    client_ip = get_client_ip(request)
-    is_allowed, retry_after = check_google_oauth_rate_limit(client_ip)
-    if not is_allowed:
-        minutes = max(1, round(retry_after / 60))
-        messages.warning(
-            request,
-            (
-                f"Too many Google sign-in attempts. Please try again in "
-                f"{minutes} minute{'s' if minutes != 1 else ''}."
-            ),
-        )
-        response = redirect(settings_url)
-        response["Retry-After"] = str(retry_after)
-        return response
-
-    record_google_oauth_attempt(client_ip)
+    rate_limit_response = _check_and_record_google_oauth_rate_limit(
+        request, settings_url
+    )
+    if rate_limit_response is not None:
+        return rate_limit_response
 
     state = generate_oauth_state()
     nonce = generate_nonce()
@@ -393,22 +407,9 @@ def google_oauth_start(request):
     if request.user.is_authenticated:
         return _redirect_to_safe_next_or_dashboard(request, request.user, safe_next)
 
-    client_ip = get_client_ip(request)
-    is_allowed, retry_after = check_google_oauth_rate_limit(client_ip)
-    if not is_allowed:
-        minutes = max(1, round(retry_after / 60))
-        messages.warning(
-            request,
-            (
-                f"Too many Google sign-in attempts. Please try again in "
-                f"{minutes} minute{'s' if minutes != 1 else ''}."
-            ),
-        )
-        response = redirect(origin_url)
-        response["Retry-After"] = str(retry_after)
-        return response
-
-    record_google_oauth_attempt(client_ip)
+    rate_limit_response = _check_and_record_google_oauth_rate_limit(request, origin_url)
+    if rate_limit_response is not None:
+        return rate_limit_response
 
     tz_name = normalize_timezone_name(request.POST.get("timezone"))
     state = generate_oauth_state()
@@ -440,7 +441,7 @@ def google_oauth_start(request):
 @student_required
 def _google_oauth_callback_link(request, pending: dict):
     settings_url = reverse("accounts:profile_settings")
-    error_msg = _google_account_eligibility_error(request.user)
+    error_msg = _google_account_eligibility_error(request.user, for_link=True)
     if error_msg:
         messages.error(request, error_msg)
         return redirect(settings_url)
@@ -466,15 +467,12 @@ def _google_oauth_callback_link(request, pending: dict):
 
     with transaction.atomic():
         user = User.objects.select_for_update().get(pk=request.user.pk)
-        error_msg = _google_account_eligibility_error(user)
+        error_msg = _google_account_eligibility_error(user, for_link=True)
         if error_msg:
             messages.error(request, error_msg)
             return redirect(settings_url)
 
-        if SocialAccount.objects.filter(
-            user=user,
-            provider=SocialAccount.Provider.GOOGLE,
-        ).exists():
+        if _get_google_social_account(user) is not None:
             messages.error(
                 request, "Your account is already connected to a Google account."
             )
@@ -530,22 +528,11 @@ def google_oauth_callback(request):
         messages.info(request, "Google sign-in is currently unavailable.")
         return redirect("accounts:login")
 
-    client_ip = get_client_ip(request)
-    is_allowed, retry_after = check_google_oauth_rate_limit(client_ip)
-    if not is_allowed:
-        minutes = max(1, round(retry_after / 60))
-        messages.warning(
-            request,
-            (
-                f"Too many Google sign-in attempts. Please try again in "
-                f"{minutes} minute{'s' if minutes != 1 else ''}."
-            ),
-        )
-        response = redirect("accounts:login")
-        response["Retry-After"] = str(retry_after)
-        return response
-
-    record_google_oauth_attempt(client_ip)
+    rate_limit_response = _check_and_record_google_oauth_rate_limit(
+        request, "accounts:login"
+    )
+    if rate_limit_response is not None:
+        return rate_limit_response
 
     pending = pop_pending_oauth_state(request.session, request.GET.get("state"))
     if pending is None:
@@ -787,10 +774,7 @@ def google_oauth_disconnect(request):
     settings_url = reverse("accounts:profile_settings")
     with transaction.atomic():
         user = User.objects.select_for_update().get(pk=request.user.pk)
-        social = SocialAccount.objects.filter(
-            user=user,
-            provider=SocialAccount.Provider.GOOGLE,
-        ).first()
+        social = _get_google_social_account(user)
         if social is None:
             messages.info(request, "Your account is not currently connected to Google.")
             return redirect(settings_url)
@@ -837,12 +821,13 @@ def _build_student_settings_context(
     if password_form is None:
         password_form = StyledPasswordChangeForm(request.user)
     deactivation_blockers = get_student_deactivation_blockers(request.user)
+    is_student = request.user.role == User.Role.STUDENT
     google_social_account = (
-        SocialAccount.objects.filter(
-            user=request.user,
-            provider=SocialAccount.Provider.GOOGLE,
-        ).first()
-        if request.user.role == User.Role.STUDENT
+        _get_google_social_account(request.user) if is_student else None
+    )
+    google_link_eligibility_error = (
+        _google_account_eligibility_error(request.user, for_link=True)
+        if is_student
         else None
     )
     return {
@@ -852,6 +837,7 @@ def _build_student_settings_context(
         "can_deactivate": not deactivation_blockers,
         "google_oauth_enabled": is_google_oauth_enabled(),
         "google_social_account": google_social_account,
+        "google_link_eligibility_error": google_link_eligibility_error,
         "has_usable_password": request.user.has_usable_password(),
         "deactivate_error": deactivate_error,
         "deactivate_error_is_blocker": deactivate_error_is_blocker,

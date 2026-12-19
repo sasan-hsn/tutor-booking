@@ -1354,7 +1354,11 @@ class GoogleOAuthLinkAndDisconnectTests(TestCase):
             start_url, {"intent": "link", "source": "settings"}, follow=True
         )
         self.assertRedirects(staff_resp, reverse("accounts:profile_settings"))
-        self.assertContains(staff_resp, "Please sign in with your password.")
+        self.assertContains(
+            staff_resp, "Google account linking is not available for this account."
+        )
+        self.assertNotContains(staff_resp, "Connect Google")
+        self.assertNotContains(staff_resp, "Please sign in with your password.")
         self.assertNotIn(OAUTH_SESSION_KEY, staff_client.session)
 
         # Kill-switch blocks authenticated link start cleanly while keeping @student_required.
@@ -1416,6 +1420,21 @@ class GoogleOAuthLinkAndDisconnectTests(TestCase):
         self.assertEqual(parsed.netloc, "accounts.google.com")
         query = parse_qs(parsed.query)
         return query["state"][0], query["nonce"][0]
+
+    def _store_link_state(self, client, *, state, nonce, expected_user_id):
+        session = client.session
+        store_pending_oauth_state(
+            session,
+            state=state,
+            nonce=nonce,
+            code_verifier=f"verifier-{state}",
+            intent="link",
+            source="settings",
+            next_url="",
+            timezone_name="UTC",
+            expected_user_id=expected_user_id,
+        )
+        session.save()
 
     @patch("accounts.oauth.id_token.verify_oauth2_token")
     @patch("accounts.views.exchange_code_for_tokens")
@@ -1537,19 +1556,12 @@ class GoogleOAuthLinkAndDisconnectTests(TestCase):
 
         # Logged out before callback: abort with error message and zero mutation.
         anon_client = Client()
-        session = anon_client.session
-        store_pending_oauth_state(
-            session,
+        self._store_link_state(
+            anon_client,
             state="state-logged-out",
             nonce="nonce-logged-out",
-            code_verifier="verifier-logged-out",
-            intent="link",
-            source="settings",
-            next_url="",
-            timezone_name="UTC",
             expected_user_id=student_a.pk,
         )
-        session.save()
         out_resp = anon_client.get(
             cb_url, {"state": "state-logged-out", "code": "code-out"}, follow=True
         )
@@ -1561,19 +1573,12 @@ class GoogleOAuthLinkAndDisconnectTests(TestCase):
         # Switched to another student before callback: abort with error and zero mutation.
         switch_client = Client()
         switch_client.force_login(student_b)
-        session = switch_client.session
-        store_pending_oauth_state(
-            session,
+        self._store_link_state(
+            switch_client,
             state="state-switched",
             nonce="nonce-switched",
-            code_verifier="verifier-switched",
-            intent="link",
-            source="settings",
-            next_url="",
-            timezone_name="UTC",
             expected_user_id=student_a.pk,
         )
-        session.save()
         sw_resp = switch_client.get(
             cb_url, {"state": "state-switched", "code": "code-sw"}, follow=True
         )
@@ -1586,19 +1591,12 @@ class GoogleOAuthLinkAndDisconnectTests(TestCase):
         # Switched to Teacher before callback: abort cleanly with error and zero mutation.
         t_switch_client = Client()
         t_switch_client.force_login(self.teacher_user)
-        session = t_switch_client.session
-        store_pending_oauth_state(
-            session,
+        self._store_link_state(
+            t_switch_client,
             state="state-teacher-switch",
             nonce="nonce-teacher-switch",
-            code_verifier="verifier-teacher-switch",
-            intent="link",
-            source="settings",
-            next_url="",
-            timezone_name="UTC",
             expected_user_id=student_a.pk,
         )
-        session.save()
         tsw_resp = t_switch_client.get(
             cb_url,
             {"state": "state-teacher-switch", "code": "code-tsw"},
@@ -1612,19 +1610,12 @@ class GoogleOAuthLinkAndDisconnectTests(TestCase):
         # Teacher matching expected_user_id is rejected by @student_required (403).
         t_client = Client()
         t_client.force_login(self.teacher_user)
-        session = t_client.session
-        store_pending_oauth_state(
-            session,
+        self._store_link_state(
+            t_client,
             state="state-teacher-own",
             nonce="nonce-teacher-own",
-            code_verifier="verifier-teacher-own",
-            intent="link",
-            source="settings",
-            next_url="",
-            timezone_name="UTC",
             expected_user_id=self.teacher_user.pk,
         )
-        session.save()
         t_resp = t_client.get(
             cb_url, {"state": "state-teacher-own", "code": "code-t-own"}
         )
@@ -1633,19 +1624,12 @@ class GoogleOAuthLinkAndDisconnectTests(TestCase):
 
         # Consent cancellation when logged out returns cleanly to login without mutation.
         cancel_out_client = Client()
-        session = cancel_out_client.session
-        store_pending_oauth_state(
-            session,
+        self._store_link_state(
+            cancel_out_client,
             state="state-cancel-out",
             nonce="nonce-cancel-out",
-            code_verifier="verifier-cancel-out",
-            intent="link",
-            source="settings",
-            next_url="",
-            timezone_name="UTC",
             expected_user_id=student_a.pk,
         )
-        session.save()
         cancel_out_resp = cancel_out_client.get(
             cb_url,
             {"state": "state-cancel-out", "error": "access_denied"},
@@ -1752,19 +1736,12 @@ class GoogleOAuthLinkAndDisconnectTests(TestCase):
         # Already-linked user completing a stale link state from another tab is rejected.
         stale_client = Client()
         stale_client.force_login(linker)
-        session = stale_client.session
-        store_pending_oauth_state(
-            session,
+        self._store_link_state(
+            stale_client,
             state="state-stale-already-linked",
             nonce="nonce-stale-already-linked",
-            code_verifier="verifier-stale-already-linked",
-            intent="link",
-            source="settings",
-            next_url="",
-            timezone_name="UTC",
             expected_user_id=linker.pk,
         )
-        session.save()
         mock_exchange.return_value = {"id_token": "jwt-stale"}
         mock_verify.return_value = _make_claims(
             sub="sub-second",

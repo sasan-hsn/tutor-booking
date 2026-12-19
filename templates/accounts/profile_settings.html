@@ -180,6 +180,8 @@
                         </div>
                         {% if google_social_account and google_social_account.email_at_link %}
                         <div class="small text-muted text-break">{{ google_social_account.email_at_link }}</div>
+                        {% elif not google_social_account and google_link_eligibility_error %}
+                        <div class="small text-muted">{{ google_link_eligibility_error }}</div>
                         {% elif not google_social_account and not google_oauth_enabled %}
                         <div class="small text-muted">Google sign-in is currently unavailable.</div>
                         {% endif %}
@@ -195,7 +197,7 @@
                             Disconnect
                         </button>
                     </form>
-                    {% elif google_oauth_enabled %}
+                    {% elif google_oauth_enabled and not google_link_eligibility_error %}
                     <form method="post" action="{% url 'accounts:google_oauth_start' %}" class="mb-0">
                         {% csrf_token %}
                         <input type="hidden" name="intent" value="link">
