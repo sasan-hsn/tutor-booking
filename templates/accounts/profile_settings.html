@@ -1,5 +1,5 @@
 {% extends "dashboard_base.html" %}
-{% load avatar_tags %}
+{% load avatar_tags static %}
 
 {% block page_content %}
 <div class="settings-shell mx-auto" style="max-width: 720px;">
@@ -18,7 +18,7 @@
     </div>
     {% for message in messages %}
         {% if 'error' in message.tags or 'warning' in message.tags %}
-        <div class="alert alert-{{ message.tags|default:'warning' }} mb-3" role="alert">{{ message }}</div>
+        <div class="alert alert-{% if message.level_tag == 'error' %}danger{% else %}{{ message.level_tag|default:'warning' }}{% endif %} mb-3" role="alert">{{ message }}</div>
         {% endif %}
     {% endfor %}
     {% endif %}
@@ -159,6 +159,63 @@
             </form>
         </div>
     </div>
+
+    {% if user.role == 'student' %}
+    <!-- Connected Sign-In Methods Card -->
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body p-4">
+            <h5 class="fw-bold mb-1">Connected Sign-In Methods</h5>
+            <p class="small text-muted mb-3">Link or manage external sign-in methods for your account.</p>
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
+                <div class="d-flex align-items-center gap-3 min-w-0">
+                    <img src="{% static 'images/google-g.svg' %}" alt="" width="22" height="22" class="flex-shrink-0" aria-hidden="true">
+                    <div class="min-w-0">
+                        <div class="d-flex align-items-center flex-wrap gap-2">
+                            <span class="fw-semibold">Google</span>
+                            {% if google_social_account %}
+                            <span class="badge bg-success">Connected</span>
+                            {% else %}
+                            <span class="badge bg-secondary-subtle text-secondary-emphasis">Not connected</span>
+                            {% endif %}
+                        </div>
+                        {% if google_social_account and google_social_account.email_at_link %}
+                        <div class="small text-muted text-break">{{ google_social_account.email_at_link }}</div>
+                        {% elif not google_social_account and not google_oauth_enabled %}
+                        <div class="small text-muted">Google sign-in is currently unavailable.</div>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="flex-shrink-0">
+                    {% if google_social_account %}
+                    <form method="post" action="{% url 'accounts:google_oauth_disconnect' %}" class="mb-0">
+                        {% csrf_token %}
+                        <button type="submit"
+                            class="btn btn-outline-danger btn-sm"
+                            {% if not has_usable_password %}disabled aria-disabled="true"{% endif %}>
+                            Disconnect
+                        </button>
+                    </form>
+                    {% elif google_oauth_enabled %}
+                    <form method="post" action="{% url 'accounts:google_oauth_start' %}" class="mb-0">
+                        {% csrf_token %}
+                        <input type="hidden" name="intent" value="link">
+                        <input type="hidden" name="source" value="settings">
+                        <button type="submit" class="btn-google-oauth btn-sm">
+                            <img src="{% static 'images/google-g.svg' %}" alt="" width="16" height="16" aria-hidden="true">
+                            <span>Connect Google</span>
+                        </button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+            {% if google_social_account and not has_usable_password %}
+            <div class="alert alert-warning small mt-3 mb-0" role="alert">
+                Set a password before disconnecting Google so you do not lose access to your account.
+            </div>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
 
     <!-- Compact Danger Zone Card -->
     <div class="card border border-danger-subtle shadow-sm">

@@ -6,6 +6,7 @@ from django.contrib.auth import login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.http import HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -292,11 +293,92 @@ def _resolve_google_display_names(claims: dict) -> tuple[str, str]:
     return given_name[:150], family_name[:150]
 
 
+_GOOGLE_LOGIN_HINT_DOMAINS = frozenset({"gmail.com", "googlemail.com"})
+
+
+def _resolve_google_login_hint(email: str | None) -> str | None:
+    cleaned = (email or "").strip().lower()
+    if "@" not in cleaned:
+        return None
+    _, domain = cleaned.rsplit("@", 1)
+    if domain in _GOOGLE_LOGIN_HINT_DOMAINS:
+        return cleaned
+    return None
+
+
+@student_required
+def _google_oauth_start_link(request):
+    settings_url = reverse("accounts:profile_settings")
+    if not is_google_oauth_enabled():
+        messages.info(request, "Google sign-in is currently unavailable.")
+        return redirect(settings_url)
+
+    error_msg = _google_account_eligibility_error(request.user)
+    if error_msg:
+        messages.error(request, error_msg)
+        return redirect(settings_url)
+
+    if SocialAccount.objects.filter(
+        user=request.user,
+        provider=SocialAccount.Provider.GOOGLE,
+    ).exists():
+        messages.error(
+            request, "Your account is already connected to a Google account."
+        )
+        return redirect(settings_url)
+
+    client_ip = get_client_ip(request)
+    is_allowed, retry_after = check_google_oauth_rate_limit(client_ip)
+    if not is_allowed:
+        minutes = max(1, round(retry_after / 60))
+        messages.warning(
+            request,
+            (
+                f"Too many Google sign-in attempts. Please try again in "
+                f"{minutes} minute{'s' if minutes != 1 else ''}."
+            ),
+        )
+        response = redirect(settings_url)
+        response["Retry-After"] = str(retry_after)
+        return response
+
+    record_google_oauth_attempt(client_ip)
+
+    state = generate_oauth_state()
+    nonce = generate_nonce()
+    code_verifier, code_challenge = generate_pkce_pair()
+
+    store_pending_oauth_state(
+        request.session,
+        state=state,
+        nonce=nonce,
+        code_verifier=code_verifier,
+        intent="link",
+        source="settings",
+        next_url="",
+        timezone_name="UTC",
+        expected_user_id=request.user.pk,
+    )
+
+    redirect_uri = build_google_redirect_uri()
+    auth_url = build_google_authorization_url(
+        state=state,
+        nonce=nonce,
+        code_challenge=code_challenge,
+        redirect_uri=redirect_uri,
+        login_hint=_resolve_google_login_hint(request.user.email),
+    )
+    return redirect(auth_url)
+
+
 @require_POST
 def google_oauth_start(request):
+    intent = (request.POST.get("intent") or "auth").strip()
+    if intent == "link":
+        return _google_oauth_start_link(request)
+
     raw_source = (request.POST.get("source") or "").strip()
     source = raw_source if raw_source in {"login", "student_signup"} else "login"
-    intent = (request.POST.get("intent") or "auth").strip()
     safe_next = get_safe_redirect_url(request, request.POST.get("next"))
     origin_url = _google_origin_redirect_url(source, safe_next)
 
@@ -355,6 +437,93 @@ def google_oauth_start(request):
     return redirect(auth_url)
 
 
+@student_required
+def _google_oauth_callback_link(request, pending: dict):
+    settings_url = reverse("accounts:profile_settings")
+    error_msg = _google_account_eligibility_error(request.user)
+    if error_msg:
+        messages.error(request, error_msg)
+        return redirect(settings_url)
+
+    code = (request.GET.get("code") or "").strip()
+    redirect_uri = build_google_redirect_uri()
+    try:
+        token_data = exchange_code_for_tokens(
+            code=code,
+            code_verifier=pending.get("code_verifier") or "",
+            redirect_uri=redirect_uri,
+        )
+        claims = verify_google_id_token(
+            token_data["id_token"],
+            expected_nonce=pending.get("nonce") or "",
+        )
+    except GoogleOAuthError as exc:
+        messages.error(request, exc.user_message)
+        return redirect(settings_url)
+
+    sub = claims["sub"]
+    email = claims["email"]
+
+    with transaction.atomic():
+        user = User.objects.select_for_update().get(pk=request.user.pk)
+        error_msg = _google_account_eligibility_error(user)
+        if error_msg:
+            messages.error(request, error_msg)
+            return redirect(settings_url)
+
+        if SocialAccount.objects.filter(
+            user=user,
+            provider=SocialAccount.Provider.GOOGLE,
+        ).exists():
+            messages.error(
+                request, "Your account is already connected to a Google account."
+            )
+            return redirect(settings_url)
+
+        if (
+            SocialAccount.objects.filter(
+                provider=SocialAccount.Provider.GOOGLE,
+                provider_subject=sub,
+            )
+            .exclude(user=user)
+            .exists()
+        ):
+            messages.error(
+                request,
+                "This Google account is already linked to another account.",
+            )
+            return redirect(settings_url)
+
+        if (
+            User.objects.filter(Q(email__iexact=email) | Q(pending_email__iexact=email))
+            .exclude(pk=user.pk)
+            .exists()
+        ):
+            messages.error(
+                request,
+                "This Google email address is already associated with another account.",
+            )
+            return redirect(settings_url)
+
+        try:
+            with transaction.atomic():
+                SocialAccount.objects.create(
+                    user=user,
+                    provider=SocialAccount.Provider.GOOGLE,
+                    provider_subject=sub,
+                    email_at_link=email,
+                )
+        except IntegrityError:
+            messages.error(
+                request,
+                "We couldn't finish connecting your Google account because another request ran at the same time. Please try again.",
+            )
+            return redirect(settings_url)
+
+    messages.success(request, "Your Google account has been connected.")
+    return redirect(settings_url)
+
+
 @require_GET
 def google_oauth_callback(request):
     if not is_google_oauth_enabled():
@@ -387,14 +556,33 @@ def google_oauth_callback(request):
         return redirect("accounts:login")
 
     raw_source = pending.get("source") or "login"
-    source = raw_source if raw_source in {"login", "student_signup"} else "login"
+    source = (
+        raw_source if raw_source in {"login", "student_signup", "settings"} else "login"
+    )
     safe_next = get_safe_redirect_url(request, pending.get("next"))
-    origin_url = _google_origin_redirect_url(source, safe_next)
     intent = pending.get("intent") or "auth"
+    if intent == "link" or source == "settings":
+        origin_url = (
+            reverse("accounts:profile_settings")
+            if (
+                request.user.is_authenticated and request.user.role == User.Role.STUDENT
+            )
+            else reverse("accounts:login")
+        )
+    else:
+        origin_url = _google_origin_redirect_url(source, safe_next)
 
     oauth_error = (request.GET.get("error") or "").strip()
     if oauth_error:
-        if oauth_error == "access_denied":
+        if intent == "link":
+            if oauth_error == "access_denied":
+                messages.info(request, "Google account linking was cancelled.")
+            else:
+                messages.error(
+                    request,
+                    "Google account linking could not be completed. Please try again.",
+                )
+        elif oauth_error == "access_denied":
             messages.info(request, "Google sign-in was cancelled.")
         else:
             messages.error(
@@ -402,6 +590,20 @@ def google_oauth_callback(request):
                 "Google sign-in could not be completed. Please try again.",
             )
         return redirect(origin_url)
+
+    if intent == "link":
+        expected_user_id = pending.get("expected_user_id")
+        if (
+            not request.user.is_authenticated
+            or expected_user_id is None
+            or request.user.pk != expected_user_id
+        ):
+            messages.error(
+                request,
+                "Your session changed before Google linking completed. Please try again.",
+            )
+            return redirect(origin_url)
+        return _google_oauth_callback_link(request, pending)
 
     if intent != "auth":
         messages.error(request, "Unsupported Google sign-in request.")
@@ -579,6 +781,33 @@ def google_oauth_callback(request):
     return response
 
 
+@student_required
+@require_POST
+def google_oauth_disconnect(request):
+    settings_url = reverse("accounts:profile_settings")
+    with transaction.atomic():
+        user = User.objects.select_for_update().get(pk=request.user.pk)
+        social = SocialAccount.objects.filter(
+            user=user,
+            provider=SocialAccount.Provider.GOOGLE,
+        ).first()
+        if social is None:
+            messages.info(request, "Your account is not currently connected to Google.")
+            return redirect(settings_url)
+
+        if not user.has_usable_password():
+            messages.error(
+                request,
+                "Set a password before disconnecting Google so you do not lose access to your account.",
+            )
+            return redirect(settings_url)
+
+        social.delete()
+
+    messages.success(request, "Your Google account has been disconnected.")
+    return redirect(settings_url)
+
+
 @require_POST
 def user_logout(request):
     next_url = request.POST.get("next") or request.GET.get("next")
@@ -608,11 +837,22 @@ def _build_student_settings_context(
     if password_form is None:
         password_form = StyledPasswordChangeForm(request.user)
     deactivation_blockers = get_student_deactivation_blockers(request.user)
+    google_social_account = (
+        SocialAccount.objects.filter(
+            user=request.user,
+            provider=SocialAccount.Provider.GOOGLE,
+        ).first()
+        if request.user.role == User.Role.STUDENT
+        else None
+    )
     return {
         "form": form,
         "password_form": password_form,
         "deactivation_blockers": deactivation_blockers,
         "can_deactivate": not deactivation_blockers,
+        "google_oauth_enabled": is_google_oauth_enabled(),
+        "google_social_account": google_social_account,
+        "has_usable_password": request.user.has_usable_password(),
         "deactivate_error": deactivate_error,
         "deactivate_error_is_blocker": deactivate_error_is_blocker,
         "open_deactivate_modal": open_deactivate_modal,
