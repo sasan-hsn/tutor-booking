@@ -11,7 +11,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from accounts.models import StudentProfile, Tenant
+from accounts.models import SocialAccount, StudentProfile, Tenant
 from booking.models import Booking
 from packages.models import StudentPackage
 from payments.models import Payout
@@ -369,6 +369,8 @@ def _anonymize_user_and_profile(
     locked_user.pending_email = None
     locked_user.timezone = "UTC"
     locked_user.save()
+
+    SocialAccount.objects.filter(user=locked_user).delete()
 
     avatar_to_delete: tuple[object, str] | None = None
     student_profile = (

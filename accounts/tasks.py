@@ -7,6 +7,7 @@ from celery import shared_task
 from django.contrib.auth import get_user_model
 
 from . import emails
+from .models import SocialAccount
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -161,4 +162,67 @@ def safe_send_email_change_confirmation_email(user_id: int):
     except Exception:
         logger.exception(
             "Failed to enqueue email change confirmation task for user #%s", user_id
+        )
+
+
+@shared_task(
+    bind=True,
+    max_retries=3,
+    default_retry_delay=60,
+    retry_backoff=True,
+)
+def send_google_only_password_reset_notice_email_task(self, user_id: int):
+    """Deliver informational notice when an active Google-Only Account requests password reset."""
+    try:
+        user = User.objects.get(pk=user_id)
+    except User.DoesNotExist:
+        logger.warning(
+            "User #%s not found; skipping Google-only reset notice task.", user_id
+        )
+        return
+
+    if (
+        not user.is_active
+        or user.role != user.Role.STUDENT
+        or user.has_usable_password()
+        or not user.email
+    ):
+        logger.info(
+            "User #%s is ineligible for Google-only reset notice; skipping.", user_id
+        )
+        return
+
+    has_google_link = SocialAccount.objects.filter(
+        user=user,
+        provider=SocialAccount.Provider.GOOGLE,
+    ).exists()
+    if not has_google_link:
+        logger.info(
+            "User #%s has no linked Google account; skipping reset notice.", user_id
+        )
+        return
+
+    try:
+        emails.send_google_only_password_reset_notice_email(user)
+    except Exception as exc:
+        if is_transient_email_error(exc):
+            logger.exception(
+                "Transient error sending Google-only reset notice to user #%s. Retrying...",
+                user_id,
+            )
+            raise self.retry(exc=exc)
+        logger.exception(
+            "Non-transient error sending Google-only reset notice to user #%s.", user_id
+        )
+        raise
+
+
+def safe_send_google_only_password_reset_notice_email(user_id: int):
+    """Safely enqueue Google-only password reset notice task without crashing caller."""
+    try:
+        send_google_only_password_reset_notice_email_task.delay(user_id)
+    except Exception:
+        logger.exception(
+            "Failed to enqueue Google-only password reset notice task for user #%s",
+            user_id,
         )

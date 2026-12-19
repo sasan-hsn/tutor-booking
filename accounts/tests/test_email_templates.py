@@ -127,3 +127,30 @@ class EmailTemplateTests(SimpleTestCase):
             "https://englishwithmary.ir/accounts/email-change/revoke/dummy-token/",
             txt_rendered,
         )
+
+    def test_google_only_password_reset_notice_templates_render(self):
+        context = {
+            "user_name": "Jane Doe",
+            "login_url": "https://englishwithmary.ir/accounts/login/",
+            "settings_url": "https://englishwithmary.ir/accounts/settings/",
+            "site_name": "English with Mary",
+            "site_url": "https://englishwithmary.ir",
+            "site_domain": "englishwithmary.ir",
+        }
+        html_rendered = render_to_string(
+            "accounts/emails/google_only_password_reset_notice.html", context
+        )
+        txt_rendered = render_to_string(
+            "accounts/emails/google_only_password_reset_notice.txt", context
+        )
+
+        self.assertIn("Jane Doe", html_rendered)
+        self.assertIn("Google Sign-In", html_rendered)
+        self.assertIn("https://englishwithmary.ir/accounts/login/", html_rendered)
+        self.assertIn("https://englishwithmary.ir/accounts/settings/", html_rendered)
+        self.assertNotIn("/accounts/reset/", html_rendered)
+
+        self.assertIn("Hello Jane Doe", txt_rendered)
+        self.assertIn("https://englishwithmary.ir/accounts/login/", txt_rendered)
+        self.assertIn("https://englishwithmary.ir/accounts/settings/", txt_rendered)
+        self.assertNotIn("/accounts/reset/", txt_rendered)
