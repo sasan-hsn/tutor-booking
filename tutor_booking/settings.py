@@ -174,6 +174,24 @@ PASSWORD_RESET_TIMEOUT = 60 * 60 * 24
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
+USE_X_FORWARDED_HOST = False
+
+# Google OAuth 2.0 / OpenID Connect (Student Sign-Up & Login)
+GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
+_raw_google_oauth_enabled = os.getenv("GOOGLE_OAUTH_ENABLED", "").strip().lower()
+if _raw_google_oauth_enabled in ("false", "0", "no"):
+    GOOGLE_OAUTH_ENABLED = False
+else:
+    GOOGLE_OAUTH_ENABLED = bool(GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET)
+
+GOOGLE_OAUTH_IP_LIMIT = int(os.getenv("GOOGLE_OAUTH_IP_LIMIT", "20"))
+GOOGLE_OAUTH_IP_WINDOW_SECONDS = int(os.getenv("GOOGLE_OAUTH_IP_WINDOW_SECONDS", "900"))
+
 # Email configuration
 # Site identity and URL for absolute links in emails and tasks
 SITE_NAME = os.getenv("SITE_NAME", "English with Mary")

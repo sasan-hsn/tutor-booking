@@ -414,6 +414,9 @@ TRIAL_BOOKING_IP_WINDOW_SECONDS = 3600
 GUEST_INQUIRY_IP_LIMIT = 3
 GUEST_INQUIRY_IP_WINDOW_SECONDS = 3600
 
+GOOGLE_OAUTH_IP_LIMIT = 20
+GOOGLE_OAUTH_IP_WINDOW_SECONDS = 900
+
 
 def _check_ip_window_rate_limit(
     prefix: str,
@@ -585,3 +588,40 @@ def record_guest_inquiry_attempt(
         GUEST_INQUIRY_IP_WINDOW_SECONDS,
     )
     _record_ip_window_attempt("guest_inquiry", ip, window_seconds=resolved_window)
+
+
+def check_google_oauth_rate_limit(
+    ip: str | None,
+    *,
+    limit: int | None = None,
+    window_seconds: int | None = None,
+) -> tuple[bool, int]:
+    """Check whether a Google OAuth start/callback request is allowed for this IP."""
+    resolved_limit = _resolve_int_setting(
+        limit, "GOOGLE_OAUTH_IP_LIMIT", GOOGLE_OAUTH_IP_LIMIT
+    )
+    resolved_window = _resolve_int_setting(
+        window_seconds,
+        "GOOGLE_OAUTH_IP_WINDOW_SECONDS",
+        GOOGLE_OAUTH_IP_WINDOW_SECONDS,
+    )
+    return _check_ip_window_rate_limit(
+        "google_oauth",
+        ip,
+        limit=resolved_limit,
+        window_seconds=resolved_window,
+    )
+
+
+def record_google_oauth_attempt(
+    ip: str | None,
+    *,
+    window_seconds: int | None = None,
+) -> None:
+    """Record a Google OAuth start/callback request for per-IP sliding-window throttling."""
+    resolved_window = _resolve_int_setting(
+        window_seconds,
+        "GOOGLE_OAUTH_IP_WINDOW_SECONDS",
+        GOOGLE_OAUTH_IP_WINDOW_SECONDS,
+    )
+    _record_ip_window_attempt("google_oauth", ip, window_seconds=resolved_window)

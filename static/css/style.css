@@ -1355,6 +1355,58 @@ select.form-select::-ms-expand {
     outline-offset: 1px;
 }
 
+/* Google Sign-In Button & Auth Divider */
+.btn-google-oauth {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.625rem;
+    min-height: 42px;
+    padding: 0.5rem 0.875rem;
+    background-color: #ffffff;
+    color: #1f1f1f;
+    border: 1px solid #dadce0;
+    border-radius: 0.5rem;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 1.25;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn-google-oauth:hover {
+    background-color: #f8f9fa;
+    border-color: #c6c9cc;
+    box-shadow: 0 1px 2px rgba(60, 64, 67, 0.12);
+}
+
+.btn-google-oauth:focus-visible {
+    outline: 2px solid var(--primary-blue);
+    outline-offset: 2px;
+}
+
+.btn-google-oauth img {
+    flex-shrink: 0;
+}
+
+.auth-divider {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    color: var(--text-muted, #6c757d);
+    font-size: 0.8125rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background-color: var(--border-color, #dee2e6);
+}
+
 /* --------------------------------------------------------------------------
    5. Layout: Dashboard Core
    -------------------------------------------------------------------------- */

@@ -1,12 +1,17 @@
+from urllib.parse import quote
+
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.http import HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.urls.exceptions import NoReverseMatch
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
 
@@ -30,12 +35,27 @@ from .forms import (
     TeacherSignUpForm,
 )
 from .legal import get_default_tenant
-from .models import TermsAcceptance, User
+from .models import SocialAccount, TermsAcceptance, User
+from .oauth import (
+    GoogleOAuthError,
+    build_google_authorization_url,
+    build_google_redirect_uri,
+    exchange_code_for_tokens,
+    generate_nonce,
+    generate_oauth_state,
+    generate_pkce_pair,
+    is_google_oauth_enabled,
+    pop_pending_oauth_state,
+    store_pending_oauth_state,
+    verify_google_id_token,
+)
 from .rate_limiting import (
+    check_google_oauth_rate_limit,
     check_login_rate_limit,
     check_resend_rate_limit,
     check_signup_rate_limit,
     get_client_ip,
+    record_google_oauth_attempt,
     record_login_failure,
     record_resend_attempt,
     record_signup_attempt,
@@ -57,7 +77,10 @@ from .tokens import (
 )
 from .utils import (
     TIMEZONE_ALIASES,
+    generate_unique_student_username,
     get_safe_redirect_url,
+    is_disposable_email_domain,
+    normalize_timezone_name,
     resolve_login_rate_limit_identifier,
 )
 
@@ -90,6 +113,7 @@ def student_signup(request):
                     "form": form,
                     "next": safe_next or "",
                     "timezone_aliases": TIMEZONE_ALIASES,
+                    "google_oauth_enabled": is_google_oauth_enabled(),
                 },
                 status=429,
             )
@@ -137,6 +161,7 @@ def student_signup(request):
             "form": form,
             "next": safe_next or "",
             "timezone_aliases": TIMEZONE_ALIASES,
+            "google_oauth_enabled": is_google_oauth_enabled(),
         },
     )
     ensure_visitor_cookie(request, response)
@@ -169,7 +194,12 @@ def user_login(request):
             response = render(
                 request,
                 "accounts/login.html",
-                {"form": form, "next": safe_next or ""},
+                {
+                    "form": form,
+                    "next": safe_next or "",
+                    "timezone_aliases": TIMEZONE_ALIASES,
+                    "google_oauth_enabled": is_google_oauth_enabled(),
+                },
                 status=429,
             )
             response["Retry-After"] = str(retry_after)
@@ -196,9 +226,294 @@ def user_login(request):
     else:
         form = StyledAuthenticationForm()
     response = render(
-        request, "accounts/login.html", {"form": form, "next": safe_next or ""}
+        request,
+        "accounts/login.html",
+        {
+            "form": form,
+            "next": safe_next or "",
+            "timezone_aliases": TIMEZONE_ALIASES,
+            "google_oauth_enabled": is_google_oauth_enabled(),
+        },
     )
     ensure_visitor_cookie(request, response)
+    return response
+
+
+def _google_origin_redirect_url(source: str, safe_next: str | None) -> str:
+    url_name = (
+        "accounts:student_signup" if source == "student_signup" else "accounts:login"
+    )
+    base_url = reverse(url_name)
+    if safe_next:
+        return f"{base_url}?next={quote(safe_next, safe='')}"
+    return base_url
+
+
+def _redirect_to_safe_next_or_dashboard(request, user, safe_next: str | None):
+    if safe_next:
+        try:
+            return redirect(safe_next)
+        except NoReverseMatch:
+            pass
+    if user.role == User.Role.TEACHER:
+        return redirect("booking:teacher_dashboard")
+    return redirect("booking:student_dashboard")
+
+
+def _resolve_google_display_names(claims: dict) -> tuple[str, str]:
+    given_name = (claims.get("given_name") or "").strip()
+    family_name = (claims.get("family_name") or "").strip()
+    full_name = (claims.get("name") or "").strip()
+    email_local = claims["email"].split("@", 1)[0].strip()
+
+    if not given_name:
+        if full_name:
+            parts = full_name.split(None, 1)
+            given_name = parts[0]
+            if not family_name and len(parts) > 1:
+                family_name = parts[1]
+        else:
+            given_name = email_local or "Student"
+
+    return given_name[:150], family_name[:150]
+
+
+@require_POST
+def google_oauth_start(request):
+    raw_source = (request.POST.get("source") or "").strip()
+    source = raw_source if raw_source in {"login", "student_signup"} else "login"
+    intent = (request.POST.get("intent") or "auth").strip()
+    safe_next = get_safe_redirect_url(request, request.POST.get("next"))
+    origin_url = _google_origin_redirect_url(source, safe_next)
+
+    if not is_google_oauth_enabled():
+        messages.info(request, "Google sign-in is currently unavailable.")
+        return redirect(origin_url)
+
+    if intent != "auth":
+        messages.error(request, "Unsupported Google sign-in request.")
+        return redirect(origin_url)
+
+    if request.user.is_authenticated:
+        return _redirect_to_safe_next_or_dashboard(request, request.user, safe_next)
+
+    client_ip = get_client_ip(request)
+    is_allowed, retry_after = check_google_oauth_rate_limit(client_ip)
+    if not is_allowed:
+        minutes = max(1, round(retry_after / 60))
+        messages.warning(
+            request,
+            (
+                f"Too many Google sign-in attempts. Please try again in "
+                f"{minutes} minute{'s' if minutes != 1 else ''}."
+            ),
+        )
+        response = redirect(origin_url)
+        response["Retry-After"] = str(retry_after)
+        return response
+
+    record_google_oauth_attempt(client_ip)
+
+    tz_name = normalize_timezone_name(request.POST.get("timezone"))
+    state = generate_oauth_state()
+    nonce = generate_nonce()
+    code_verifier, code_challenge = generate_pkce_pair()
+
+    store_pending_oauth_state(
+        request.session,
+        state=state,
+        nonce=nonce,
+        code_verifier=code_verifier,
+        intent=intent,
+        source=source,
+        next_url=safe_next or "",
+        timezone_name=tz_name,
+        expected_user_id=None,
+    )
+
+    redirect_uri = build_google_redirect_uri()
+    auth_url = build_google_authorization_url(
+        state=state,
+        nonce=nonce,
+        code_challenge=code_challenge,
+        redirect_uri=redirect_uri,
+    )
+    return redirect(auth_url)
+
+
+@require_GET
+def google_oauth_callback(request):
+    if not is_google_oauth_enabled():
+        messages.info(request, "Google sign-in is currently unavailable.")
+        return redirect("accounts:login")
+
+    client_ip = get_client_ip(request)
+    is_allowed, retry_after = check_google_oauth_rate_limit(client_ip)
+    if not is_allowed:
+        minutes = max(1, round(retry_after / 60))
+        messages.warning(
+            request,
+            (
+                f"Too many Google sign-in attempts. Please try again in "
+                f"{minutes} minute{'s' if minutes != 1 else ''}."
+            ),
+        )
+        response = redirect("accounts:login")
+        response["Retry-After"] = str(retry_after)
+        return response
+
+    record_google_oauth_attempt(client_ip)
+
+    pending = pop_pending_oauth_state(request.session, request.GET.get("state"))
+    if pending is None:
+        messages.error(
+            request,
+            "Your Google sign-in session expired or was invalid. Please try again.",
+        )
+        return redirect("accounts:login")
+
+    raw_source = pending.get("source") or "login"
+    source = raw_source if raw_source in {"login", "student_signup"} else "login"
+    safe_next = get_safe_redirect_url(request, pending.get("next"))
+    origin_url = _google_origin_redirect_url(source, safe_next)
+    intent = pending.get("intent") or "auth"
+
+    oauth_error = (request.GET.get("error") or "").strip()
+    if oauth_error:
+        if oauth_error == "access_denied":
+            messages.info(request, "Google sign-in was cancelled.")
+        else:
+            messages.error(
+                request,
+                "Google sign-in could not be completed. Please try again.",
+            )
+        return redirect(origin_url)
+
+    if intent != "auth":
+        messages.error(request, "Unsupported Google sign-in request.")
+        return redirect(origin_url)
+
+    if request.user.is_authenticated:
+        return _redirect_to_safe_next_or_dashboard(request, request.user, safe_next)
+
+    code = (request.GET.get("code") or "").strip()
+    redirect_uri = build_google_redirect_uri()
+    try:
+        token_data = exchange_code_for_tokens(
+            code=code,
+            code_verifier=pending.get("code_verifier") or "",
+            redirect_uri=redirect_uri,
+        )
+        claims = verify_google_id_token(
+            token_data["id_token"],
+            expected_nonce=pending.get("nonce") or "",
+        )
+    except GoogleOAuthError as exc:
+        messages.error(request, exc.user_message)
+        return redirect(origin_url)
+
+    email = claims["email"]
+    sub = claims["sub"]
+    tz_name = normalize_timezone_name(pending.get("timezone"))
+
+    try:
+        with transaction.atomic():
+            social = (
+                SocialAccount.objects.select_related("user")
+                .filter(
+                    provider=SocialAccount.Provider.GOOGLE,
+                    provider_subject=sub,
+                )
+                .first()
+            )
+            if social is not None:
+                user = User.objects.select_for_update().get(pk=social.user_id)
+                if not user.is_active:
+                    messages.error(request, "This account is inactive.")
+                    return redirect(origin_url)
+                if user.role != User.Role.STUDENT or user.is_staff or user.is_superuser:
+                    messages.error(request, "Please sign in with your password.")
+                    return redirect(origin_url)
+                social.last_login_at = timezone.now()
+                social.save(update_fields=["last_login_at"])
+                created = False
+            else:
+                if User.objects.filter(
+                    Q(email__iexact=email) | Q(pending_email__iexact=email)
+                ).exists():
+                    messages.error(
+                        request,
+                        "An account with this email already exists. Please sign in with your password.",
+                    )
+                    return redirect(origin_url)
+
+                if is_disposable_email_domain(email):
+                    messages.error(
+                        request,
+                        "Disposable or temporary email addresses are not allowed. Please use a permanent email address.",
+                    )
+                    return redirect(origin_url)
+
+                first_name, last_name = _resolve_google_display_names(claims)
+                username = generate_unique_student_username(
+                    first_name=first_name,
+                    last_name=last_name,
+                    email=email,
+                )
+                user = User(
+                    username=username,
+                    first_name=first_name,
+                    last_name=last_name,
+                    email=email,
+                    role=User.Role.STUDENT,
+                    timezone=tz_name,
+                    is_email_verified=True,
+                )
+                user.set_unusable_password()
+                user.save()
+                SocialAccount.objects.create(
+                    user=user,
+                    provider=SocialAccount.Provider.GOOGLE,
+                    provider_subject=sub,
+                    email_at_link=email,
+                    last_login_at=timezone.now(),
+                )
+                created = True
+    except IntegrityError:
+        messages.error(
+            request,
+            "We couldn't finish signing you in because another request ran at the same time. Please try again.",
+        )
+        return redirect(origin_url)
+
+    login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+
+    minted_visitor = None
+    if created:
+        visitor_uuid, minted_visitor = resolve_or_mint_visitor_id(request)
+        tenant = get_default_tenant()
+        safe_record_backend_funnel_event(
+            tenant=tenant,
+            event_name=FunnelEvent.EventName.SIGNUP_COMPLETED,
+            visitor_id=visitor_uuid,
+            user=user,
+            request=request,
+            prefer_signup_visitor=False,
+            metadata={"has_next": bool(safe_next), "provider": "google"},
+        )
+        safe_record_backend_funnel_event(
+            tenant=tenant,
+            event_name=FunnelEvent.EventName.EMAIL_VERIFIED,
+            visitor_id=visitor_uuid,
+            user=user,
+            request=request,
+            prefer_signup_visitor=False,
+            metadata={"provider": "google"},
+        )
+
+    response = _redirect_to_safe_next_or_dashboard(request, user, safe_next)
+    if minted_visitor is not None:
+        set_visitor_cookie(request, response, minted_visitor)
     return response
 
 

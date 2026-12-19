@@ -1,4 +1,5 @@
 {% extends "landing_base.html" %}
+{% load static %}
 
 {% block title %}Sign Up{% endblock %}
 
@@ -7,6 +8,14 @@
     <div class="glass-card p-4 mx-auto" style="max-width: 420px;">
         <h1 class="h3 mb-2">Sign Up</h1>
         <p class="text-muted small mb-4">Create your student account to book your first lesson.</p>
+        {% if messages %}
+        {% for message in messages %}
+        <div class="alert alert-{% if message.level_tag == 'error' %}danger{% elif message.level_tag == 'debug' %}secondary{% else %}{{ message.level_tag|default:'info' }}{% endif %} py-2 small mb-3" role="alert">
+            {{ message }}
+        </div>
+        {% endfor %}
+        {% endif %}
+        {% include "accounts/partials/_google_button.html" with google_source="student_signup" %}
         <form method="post" id="signupForm">
             {% csrf_token %}
             <input type="hidden" name="next" value="{{ next|default:'' }}">
@@ -84,4 +93,11 @@
         {{ timezone_aliases|json_script:"timezone-aliases-data" }}
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+{% if google_oauth_enabled %}
+<script src="{% static 'js/google_oauth.js' %}"></script>
+{% endif %}
 {% endblock %}
