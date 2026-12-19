@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import time
+import uuid
 from io import StringIO
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
@@ -10,7 +11,7 @@ from django.core import mail
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import IntegrityError
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from google.auth.exceptions import GoogleAuthError
 
@@ -530,39 +531,464 @@ class GoogleOAuthFlowTests(TestCase):
 
     @patch("accounts.views.verify_google_id_token")
     @patch("accounts.views.exchange_code_for_tokens")
-    def test_existing_email_and_pending_email_fail_closed_in_ticket_1(
+    def test_verified_student_auto_links_preserves_password_and_profile(
         self, mock_exchange, mock_verify
     ):
-        User.objects.create_user(
+        user = User.objects.create_user(
             username="pw_student",
             email="pwstudent@gmail.com",
+            password="Password123!",
+            role=User.Role.STUDENT,
+            first_name="SavedFirst",
+            last_name="SavedLast",
+            timezone="Asia/Tokyo",
+            is_email_verified=True,
+        )
+        deep_next = "/dashboard/student/booking/?lesson_option=trial"
+
+        state, nonce = self._start_oauth(
+            source="login", next_url=deep_next, tz="Europe/London"
+        )
+        mock_exchange.return_value = {"id_token": "jwt-link-verified"}
+        mock_verify.return_value = _make_claims(
+            sub="sub-link-verified",
+            email="PWStudent@Gmail.com",
+            nonce=nonce,
+            given_name="GoogleFirst",
+            family_name="GoogleLast",
+        )
+        resp = self.client.get(
+            reverse("accounts:google_oauth_callback"),
+            {"state": state, "code": "code-link-verified"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp["Location"], deep_next)
+        self.assertEqual(resp.wsgi_request.user.pk, user.pk)
+
+        user.refresh_from_db()
+        self.assertTrue(user.is_email_verified)
+        self.assertTrue(user.has_usable_password())
+        self.assertEqual(user.first_name, "SavedFirst")
+        self.assertEqual(user.last_name, "SavedLast")
+        self.assertEqual(user.timezone, "Asia/Tokyo")
+
+        social = SocialAccount.objects.get(user=user)
+        self.assertEqual(social.provider, SocialAccount.Provider.GOOGLE)
+        self.assertEqual(social.provider_subject, "sub-link-verified")
+        self.assertEqual(social.email_at_link, "pwstudent@gmail.com")
+        self.assertIsNotNone(social.last_login_at)
+
+        self.assertFalse(FunnelEvent.objects.filter(user=user).exists())
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Existing password login still works after linking.
+        self.client.logout()
+        pw_login = self.client.post(
+            reverse("accounts:login"),
+            {"username": "pwstudent@gmail.com", "password": "Password123!"},
+        )
+        self.assertRedirects(pw_login, reverse("booking:student_dashboard"))
+        self.assertEqual(pw_login.wsgi_request.user.pk, user.pk)
+
+    @patch("accounts.views.verify_google_id_token")
+    @patch("accounts.views.exchange_code_for_tokens")
+    def test_unverified_student_auto_links_clears_password_flushes_prior_session_and_emits_funnel_event(
+        self, mock_exchange, mock_verify
+    ):
+        from accounts.legal import get_default_tenant
+
+        user = User.objects.create_user(
+            username="unverified_student",
+            email="claimed@gmail.com",
+            password="AttackerPassword123!",
+            role=User.Role.STUDENT,
+            first_name="OrigFirst",
+            last_name="OrigLast",
+            timezone="Asia/Tokyo",
+            is_email_verified=False,
+        )
+        signup_visitor_id = uuid.uuid4()
+        FunnelEvent.objects.create(
+            tenant=get_default_tenant(),
+            event_name=FunnelEvent.EventName.SIGNUP_COMPLETED,
+            visitor_id=signup_visitor_id,
+            user=user,
+            event_date=user.date_joined.date(),
+        )
+
+        # Simulate an active prior session created with the unverified password.
+        prior_client = Client()
+        prior_login = prior_client.post(
+            reverse("accounts:login"),
+            {"username": "claimed@gmail.com", "password": "AttackerPassword123!"},
+        )
+        self.assertRedirects(prior_login, reverse("booking:student_dashboard"))
+        self.assertEqual(
+            prior_client.get(reverse("accounts:profile_settings")).status_code, 200
+        )
+
+        # Real email owner completes Google Sign-In in a separate session.
+        state, nonce = self._start_oauth(source="login", tz="Europe/London")
+        mock_exchange.return_value = {"id_token": "jwt-link-unverified"}
+        mock_verify.return_value = _make_claims(
+            sub="sub-link-unverified",
+            email="claimed@gmail.com",
+            nonce=nonce,
+            given_name="GoogleFirst",
+            family_name="GoogleLast",
+        )
+        cb_resp = self.client.get(
+            reverse("accounts:google_oauth_callback"),
+            {"state": state, "code": "code-link-unverified"},
+        )
+        self.assertRedirects(cb_resp, reverse("booking:student_dashboard"))
+
+        # New Google session stays authenticated on subsequent requests.
+        self.assertEqual(
+            self.client.get(reverse("accounts:profile_settings")).status_code, 200
+        )
+        # Prior unverified session is invalidated.
+        prior_after = prior_client.get(reverse("accounts:profile_settings"))
+        self.assertEqual(prior_after.status_code, 302)
+        self.assertTrue(prior_after["Location"].startswith(reverse("accounts:login")))
+
+        user.refresh_from_db()
+        self.assertTrue(user.is_email_verified)
+        self.assertFalse(user.has_usable_password())
+        self.assertTrue(user.password.startswith("!"))
+        self.assertEqual(user.first_name, "OrigFirst")
+        self.assertEqual(user.last_name, "OrigLast")
+        self.assertEqual(user.timezone, "Asia/Tokyo")
+
+        social = SocialAccount.objects.get(user=user)
+        self.assertEqual(social.provider, SocialAccount.Provider.GOOGLE)
+        self.assertEqual(social.provider_subject, "sub-link-unverified")
+        self.assertEqual(social.email_at_link, "claimed@gmail.com")
+        self.assertIsNotNone(social.last_login_at)
+
+        # Prior unverified password can no longer authenticate.
+        pw_attempt = Client().post(
+            reverse("accounts:login"),
+            {"username": "claimed@gmail.com", "password": "AttackerPassword123!"},
+        )
+        self.assertEqual(pw_attempt.status_code, 200)
+        self.assertFalse(pw_attempt.wsgi_request.user.is_authenticated)
+
+        # email_verified FunnelEvent emitted with Google metadata; no duplicate signup_completed.
+        self.assertEqual(
+            FunnelEvent.objects.filter(
+                user=user, event_name=FunnelEvent.EventName.SIGNUP_COMPLETED
+            ).count(),
+            1,
+        )
+        verified_events = FunnelEvent.objects.filter(
+            user=user, event_name=FunnelEvent.EventName.EMAIL_VERIFIED
+        )
+        self.assertEqual(verified_events.count(), 1)
+        verified_event = verified_events.get()
+        self.assertEqual(verified_event.metadata.get("provider"), "google")
+        self.assertEqual(verified_event.visitor_id, signup_visitor_id)
+
+    @patch("accounts.views.verify_google_id_token")
+    @patch("accounts.views.exchange_code_for_tokens")
+    def test_existing_student_linked_to_different_google_sub_rejected(
+        self, mock_exchange, mock_verify
+    ):
+        for is_verified, email, orig_sub, new_sub in (
+            (True, "linked_verified@gmail.com", "sub-v-orig", "sub-v-new"),
+            (False, "linked_unverified@gmail.com", "sub-u-orig", "sub-u-new"),
+        ):
+            with self.subTest(is_verified=is_verified):
+                user = User.objects.create_user(
+                    username=f"linked_{is_verified}",
+                    email=email,
+                    password="Password123!",
+                    role=User.Role.STUDENT,
+                    is_email_verified=is_verified,
+                )
+                SocialAccount.objects.create(
+                    user=user,
+                    provider=SocialAccount.Provider.GOOGLE,
+                    provider_subject=orig_sub,
+                    email_at_link=email,
+                )
+
+                prior_client = Client()
+                prior_client.post(
+                    reverse("accounts:login"),
+                    {"username": email, "password": "Password123!"},
+                )
+
+                state, nonce = self._start_oauth(source="login")
+                mock_exchange.return_value = {"id_token": "jwt-sub-conflict"}
+                mock_verify.return_value = _make_claims(
+                    sub=new_sub, email=email, nonce=nonce
+                )
+                resp = self.client.get(
+                    reverse("accounts:google_oauth_callback"),
+                    {"state": state, "code": "code-sub-conflict"},
+                    follow=True,
+                )
+                self.assertRedirects(resp, reverse("accounts:login"))
+                self.assertContains(resp, "different Google account")
+                self.assertFalse(resp.wsgi_request.user.is_authenticated)
+
+                user.refresh_from_db()
+                self.assertEqual(user.is_email_verified, is_verified)
+                self.assertTrue(user.has_usable_password())
+                self.assertEqual(
+                    list(
+                        SocialAccount.objects.filter(user=user).values_list(
+                            "provider_subject", flat=True
+                        )
+                    ),
+                    [orig_sub],
+                )
+                self.assertFalse(
+                    FunnelEvent.objects.filter(
+                        user=user, event_name=FunnelEvent.EventName.EMAIL_VERIFIED
+                    ).exists()
+                )
+                self.assertEqual(
+                    prior_client.get(reverse("accounts:profile_settings")).status_code,
+                    200,
+                )
+
+    @patch("accounts.views.verify_google_id_token")
+    @patch("accounts.views.exchange_code_for_tokens")
+    def test_existing_inactive_student_email_match_rejected_without_mutation(
+        self, mock_exchange, mock_verify
+    ):
+        for is_verified, email, sub in (
+            (False, "inactive_unverified@gmail.com", "sub-inact-u"),
+            (True, "inactive_verified@gmail.com", "sub-inact-v"),
+        ):
+            with self.subTest(is_verified=is_verified):
+                user = User.objects.create_user(
+                    username=f"inactive_match_{is_verified}",
+                    email=email,
+                    password="Password123!",
+                    role=User.Role.STUDENT,
+                    is_active=False,
+                    is_email_verified=is_verified,
+                )
+                state, nonce = self._start_oauth(source="login")
+                mock_exchange.return_value = {"id_token": "jwt-inact"}
+                mock_verify.return_value = _make_claims(
+                    sub=sub, email=email, nonce=nonce
+                )
+                resp = self.client.get(
+                    reverse("accounts:google_oauth_callback"),
+                    {"state": state, "code": "code-inact"},
+                    follow=True,
+                )
+                self.assertRedirects(resp, reverse("accounts:login"))
+                self.assertContains(resp, "This account is inactive.")
+                self.assertFalse(resp.wsgi_request.user.is_authenticated)
+
+                user.refresh_from_db()
+                self.assertFalse(user.is_active)
+                self.assertEqual(user.is_email_verified, is_verified)
+                self.assertTrue(user.has_usable_password())
+                self.assertFalse(SocialAccount.objects.filter(user=user).exists())
+                self.assertFalse(
+                    FunnelEvent.objects.filter(
+                        user=user, event_name=FunnelEvent.EventName.EMAIL_VERIFIED
+                    ).exists()
+                )
+
+    @patch("accounts.views.verify_google_id_token")
+    @patch("accounts.views.exchange_code_for_tokens")
+    def test_existing_teacher_staff_and_superuser_email_match_rejected(
+        self, mock_exchange, mock_verify
+    ):
+        staff_student = User.objects.create_user(
+            username="staff_student",
+            email="staffstudent@gmail.com",
+            password="StaffPassword123!",
+            role=User.Role.STUDENT,
+            is_staff=True,
+            is_email_verified=False,
+        )
+        superuser_student = User.objects.create_user(
+            username="super_student",
+            email="superstudent@gmail.com",
+            password="SuperPassword123!",
+            role=User.Role.STUDENT,
+            is_superuser=True,
+            is_email_verified=False,
+        )
+
+        for target_user, sub in (
+            (self.teacher_user, "sub-priv-teacher"),
+            (staff_student, "sub-priv-staff"),
+            (superuser_student, "sub-priv-super"),
+        ):
+            with self.subTest(username=target_user.username):
+                was_verified = target_user.is_email_verified
+                state, nonce = self._start_oauth(source="login")
+                mock_exchange.return_value = {"id_token": "jwt-priv"}
+                mock_verify.return_value = _make_claims(
+                    sub=sub, email=target_user.email, nonce=nonce
+                )
+                resp = self.client.get(
+                    reverse("accounts:google_oauth_callback"),
+                    {"state": state, "code": "code-priv"},
+                    follow=True,
+                )
+                self.assertRedirects(resp, reverse("accounts:login"))
+                self.assertContains(resp, "Please sign in with your password.")
+                self.assertNotContains(resp, "already exists")
+                self.assertFalse(resp.wsgi_request.user.is_authenticated)
+
+                target_user.refresh_from_db()
+                self.assertEqual(target_user.is_email_verified, was_verified)
+                self.assertTrue(target_user.has_usable_password())
+                self.assertFalse(
+                    SocialAccount.objects.filter(user=target_user).exists()
+                )
+
+    @patch("accounts.views.verify_google_id_token")
+    @patch("accounts.views.exchange_code_for_tokens")
+    def test_pending_email_collision_rejected_without_clearing_reservation(
+        self, mock_exchange, mock_verify
+    ):
+        holder = User.objects.create_user(
+            username="pending_holder",
+            email="holder@example.com",
             password="Password123!",
             role=User.Role.STUDENT,
             pending_email="reserved@gmail.com",
             is_email_verified=True,
         )
+        overlap_owner = User.objects.create_user(
+            username="overlap_owner",
+            email="overlap@gmail.com",
+            password="Password123!",
+            role=User.Role.STUDENT,
+            is_email_verified=True,
+        )
+        overlap_holder = User.objects.create_user(
+            username="overlap_holder",
+            email="other@example.com",
+            password="Password123!",
+            role=User.Role.STUDENT,
+            pending_email="overlap@gmail.com",
+            is_email_verified=True,
+        )
+        moving_student = User.objects.create_user(
+            username="moving_student",
+            email="moving@gmail.com",
+            password="Password123!",
+            role=User.Role.STUDENT,
+            pending_email="moving-new@outlook.com",
+            is_email_verified=True,
+        )
 
-        for target_email, sub in (
-            ("pwstudent@gmail.com", "sub-collide-active"),
-            ("reserved@gmail.com", "sub-collide-pending"),
+        # Case 1 & 2: Google email matches a pending_email reservation.
+        for target_email, sub, pending_user in (
+            ("reserved@gmail.com", "sub-pending-only", holder),
+            ("overlap@gmail.com", "sub-pending-overlap", overlap_holder),
         ):
-            state, nonce = self._start_oauth(source="login")
-            mock_exchange.return_value = {"id_token": "jwt-collide"}
-            mock_verify.return_value = _make_claims(
-                sub=sub,
-                email=target_email,
-                nonce=nonce,
-            )
-            resp = self.client.get(
-                reverse("accounts:google_oauth_callback"),
-                {"state": state, "code": "code-collide"},
-                follow=True,
-            )
-            self.assertRedirects(resp, reverse("accounts:login"))
-            self.assertContains(resp, "already exists")
-            self.assertFalse(
-                SocialAccount.objects.filter(provider_subject=sub).exists()
-            )
+            with self.subTest(target_email=target_email):
+                state, nonce = self._start_oauth(source="login")
+                mock_exchange.return_value = {"id_token": "jwt-pending"}
+                mock_verify.return_value = _make_claims(
+                    sub=sub, email=target_email, nonce=nonce
+                )
+                resp = self.client.get(
+                    reverse("accounts:google_oauth_callback"),
+                    {"state": state, "code": "code-pending"},
+                    follow=True,
+                )
+                self.assertRedirects(resp, reverse("accounts:login"))
+                self.assertContains(resp, "pending email change")
+                self.assertFalse(resp.wsgi_request.user.is_authenticated)
+                self.assertFalse(
+                    SocialAccount.objects.filter(provider_subject=sub).exists()
+                )
+                pending_user.refresh_from_db()
+                self.assertEqual(pending_user.pending_email, target_email)
+
+        self.assertFalse(User.objects.filter(email="reserved@gmail.com").exists())
+        self.assertFalse(SocialAccount.objects.filter(user=overlap_owner).exists())
+
+        # Case 3: Matching active email succeeds when user's pending_email is a different address.
+        state, nonce = self._start_oauth(source="login")
+        mock_exchange.return_value = {"id_token": "jwt-moving"}
+        mock_verify.return_value = _make_claims(
+            sub="sub-moving", email="moving@gmail.com", nonce=nonce
+        )
+        moving_resp = self.client.get(
+            reverse("accounts:google_oauth_callback"),
+            {"state": state, "code": "code-moving"},
+        )
+        self.assertRedirects(moving_resp, reverse("booking:student_dashboard"))
+        moving_student.refresh_from_db()
+        self.assertEqual(moving_student.pending_email, "moving-new@outlook.com")
+        self.assertTrue(
+            SocialAccount.objects.filter(
+                user=moving_student, provider_subject="sub-moving"
+            ).exists()
+        )
+
+    @patch("accounts.views.verify_google_id_token")
+    @patch("accounts.views.exchange_code_for_tokens")
+    def test_gmail_dot_and_plus_variants_stay_distinct_and_trial_claim_applies(
+        self, mock_exchange, mock_verify
+    ):
+        from accounts.legal import get_default_tenant
+        from accounts.utils import compute_canonical_email_hash
+        from booking.models import TrialClaim
+        from booking.services import is_trial_eligible
+
+        teacher_profile = TeacherProfile.objects.get(user=self.teacher_user)
+        tenant = get_default_tenant()
+
+        original_student = User.objects.create_user(
+            username="alice_orig",
+            email="alice@gmail.com",
+            password="Password123!",
+            role=User.Role.STUDENT,
+            is_email_verified=True,
+        )
+        TrialClaim.objects.create(
+            tenant=tenant,
+            canonical_email_hash=compute_canonical_email_hash("alice@gmail.com"),
+            status=TrialClaim.Status.CONSUMED,
+        )
+
+        # Dot + plus-tag variant creates a distinct account (never fuzzy-merged).
+        state, nonce = self._start_oauth(source="student_signup")
+        mock_exchange.return_value = {"id_token": "jwt-variant"}
+        mock_verify.return_value = _make_claims(
+            sub="sub-variant", email="a.lice+study@gmail.com", nonce=nonce
+        )
+        resp = self.client.get(
+            reverse("accounts:google_oauth_callback"),
+            {"state": state, "code": "code-variant"},
+        )
+        self.assertRedirects(resp, reverse("booking:student_dashboard"))
+
+        variant_user = User.objects.get(email="a.lice+study@gmail.com")
+        self.assertNotEqual(variant_user.pk, original_student.pk)
+        self.assertFalse(SocialAccount.objects.filter(user=original_student).exists())
+        self.assertTrue(
+            SocialAccount.objects.filter(
+                user=variant_user, provider_subject="sub-variant"
+            ).exists()
+        )
+        # TrialClaim canonical deduplication still blocks Trial Lesson eligibility.
+        self.assertFalse(is_trial_eligible(teacher_profile, variant_user))
+
+        # Control: unrelated Gmail account remains trial-eligible.
+        unrelated_user = User.objects.create_user(
+            username="bob_unrelated",
+            email="bob@gmail.com",
+            role=User.Role.STUDENT,
+            is_email_verified=True,
+        )
+        self.assertTrue(is_trial_eligible(teacher_profile, unrelated_user))
 
     @patch("accounts.views.verify_google_id_token")
     @patch("accounts.views.exchange_code_for_tokens")
@@ -724,6 +1150,58 @@ class GoogleOAuthFlowTests(TestCase):
         self.assertRedirects(resp, reverse("accounts:student_signup"))
         self.assertContains(resp, "another request ran at the same time")
         self.assertFalse(User.objects.filter(email="racer@gmail.com").exists())
+
+    @patch("accounts.views.verify_google_id_token")
+    @patch("accounts.views.exchange_code_for_tokens")
+    @patch("accounts.views.SocialAccount.objects.create")
+    def test_integrity_error_race_during_existing_student_linking_rolls_back(
+        self, mock_create, mock_exchange, mock_verify
+    ):
+        user = User.objects.create_user(
+            username="race_unverified",
+            email="race_existing@gmail.com",
+            password="Password123!",
+            role=User.Role.STUDENT,
+            is_email_verified=False,
+        )
+        prior_client = Client()
+        prior_client.post(
+            reverse("accounts:login"),
+            {"username": "race_existing@gmail.com", "password": "Password123!"},
+        )
+        self.assertEqual(
+            prior_client.get(reverse("accounts:profile_settings")).status_code, 200
+        )
+
+        state, nonce = self._start_oauth(source="login")
+        mock_exchange.return_value = {"id_token": "jwt-race-existing"}
+        mock_verify.return_value = _make_claims(
+            sub="sub-race-existing", email="race_existing@gmail.com", nonce=nonce
+        )
+        mock_create.side_effect = IntegrityError("duplicate key")
+
+        resp = self.client.get(
+            reverse("accounts:google_oauth_callback"),
+            {"state": state, "code": "code-race-existing"},
+            follow=True,
+        )
+        self.assertRedirects(resp, reverse("accounts:login"))
+        self.assertContains(resp, "another request ran at the same time")
+        self.assertFalse(resp.wsgi_request.user.is_authenticated)
+
+        user.refresh_from_db()
+        self.assertFalse(user.is_email_verified)
+        self.assertTrue(user.has_usable_password())
+        self.assertFalse(SocialAccount.objects.filter(user=user).exists())
+        self.assertFalse(
+            FunnelEvent.objects.filter(
+                user=user, event_name=FunnelEvent.EventName.EMAIL_VERIFIED
+            ).exists()
+        )
+        # Prior session remains active because transaction rolled back before session flush.
+        self.assertEqual(
+            prior_client.get(reverse("accounts:profile_settings")).status_code, 200
+        )
 
     @override_settings(GOOGLE_OAUTH_IP_LIMIT=1, GOOGLE_OAUTH_IP_WINDOW_SECONDS=900)
     def test_rate_limit_redirects_cleanly_with_retry_after(self):

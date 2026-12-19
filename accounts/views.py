@@ -6,7 +6,6 @@ from django.contrib.auth import login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q
 from django.http import HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -62,6 +61,7 @@ from .rate_limiting import (
     reset_login_rate_limit,
 )
 from .services import (
+    _flush_user_sessions,
     deactivate_and_anonymize_user,
     get_student_deactivation_blockers,
 )
@@ -260,6 +260,20 @@ def _redirect_to_safe_next_or_dashboard(request, user, safe_next: str | None):
     return redirect("booking:student_dashboard")
 
 
+_PENDING_EMAIL_CONFLICT_MESSAGE = (
+    "This email address is currently reserved by a pending email change. "
+    "Please sign in with your password or confirm that change first."
+)
+
+
+def _google_account_eligibility_error(user) -> str | None:
+    if not user.is_active:
+        return "This account is inactive."
+    if user.role != User.Role.STUDENT or user.is_staff or user.is_superuser:
+        return "Please sign in with your password."
+    return None
+
+
 def _resolve_google_display_names(claims: dict) -> tuple[str, str]:
     given_name = (claims.get("given_name") or "").strip()
     family_name = (claims.get("family_name") or "").strip()
@@ -415,6 +429,7 @@ def google_oauth_callback(request):
     email = claims["email"]
     sub = claims["sub"]
     tz_name = normalize_timezone_name(pending.get("timezone"))
+    newly_verified_existing_user = False
 
     try:
         with transaction.atomic():
@@ -428,63 +443,101 @@ def google_oauth_callback(request):
             )
             if social is not None:
                 user = User.objects.select_for_update().get(pk=social.user_id)
-                if not user.is_active:
-                    messages.error(request, "This account is inactive.")
-                    return redirect(origin_url)
-                if user.role != User.Role.STUDENT or user.is_staff or user.is_superuser:
-                    messages.error(request, "Please sign in with your password.")
+                error_msg = _google_account_eligibility_error(user)
+                if error_msg:
+                    messages.error(request, error_msg)
                     return redirect(origin_url)
                 social.last_login_at = timezone.now()
                 social.save(update_fields=["last_login_at"])
                 created = False
             else:
-                if User.objects.filter(
-                    Q(email__iexact=email) | Q(pending_email__iexact=email)
-                ).exists():
-                    messages.error(
-                        request,
-                        "An account with this email already exists. Please sign in with your password.",
-                    )
-                    return redirect(origin_url)
+                existing_user = (
+                    User.objects.select_for_update().filter(email__iexact=email).first()
+                )
+                if existing_user is not None:
+                    error_msg = _google_account_eligibility_error(existing_user)
+                    if error_msg:
+                        messages.error(request, error_msg)
+                        return redirect(origin_url)
+                    if User.objects.filter(pending_email__iexact=email).exists():
+                        messages.error(request, _PENDING_EMAIL_CONFLICT_MESSAGE)
+                        return redirect(origin_url)
 
-                if is_disposable_email_domain(email):
-                    messages.error(
-                        request,
-                        "Disposable or temporary email addresses are not allowed. Please use a permanent email address.",
-                    )
+                    existing_google_link = SocialAccount.objects.filter(
+                        user=existing_user,
+                        provider=SocialAccount.Provider.GOOGLE,
+                    ).first()
+                    if existing_google_link is not None:
+                        if existing_google_link.provider_subject != sub:
+                            messages.error(
+                                request,
+                                "This account is already linked to a different Google account. Please sign in with your password or use the linked Google account.",
+                            )
+                            return redirect(origin_url)
+                        existing_google_link.last_login_at = timezone.now()
+                        existing_google_link.save(update_fields=["last_login_at"])
+                    else:
+                        if not existing_user.is_email_verified:
+                            existing_user.set_unusable_password()
+                            existing_user.is_email_verified = True
+                            existing_user.save(
+                                update_fields=["password", "is_email_verified"]
+                            )
+                            newly_verified_existing_user = True
+                        SocialAccount.objects.create(
+                            user=existing_user,
+                            provider=SocialAccount.Provider.GOOGLE,
+                            provider_subject=sub,
+                            email_at_link=email,
+                            last_login_at=timezone.now(),
+                        )
+                    user = existing_user
+                    created = False
+                elif User.objects.filter(pending_email__iexact=email).exists():
+                    messages.error(request, _PENDING_EMAIL_CONFLICT_MESSAGE)
                     return redirect(origin_url)
+                else:
+                    if is_disposable_email_domain(email):
+                        messages.error(
+                            request,
+                            "Disposable or temporary email addresses are not allowed. Please use a permanent email address.",
+                        )
+                        return redirect(origin_url)
 
-                first_name, last_name = _resolve_google_display_names(claims)
-                username = generate_unique_student_username(
-                    first_name=first_name,
-                    last_name=last_name,
-                    email=email,
-                )
-                user = User(
-                    username=username,
-                    first_name=first_name,
-                    last_name=last_name,
-                    email=email,
-                    role=User.Role.STUDENT,
-                    timezone=tz_name,
-                    is_email_verified=True,
-                )
-                user.set_unusable_password()
-                user.save()
-                SocialAccount.objects.create(
-                    user=user,
-                    provider=SocialAccount.Provider.GOOGLE,
-                    provider_subject=sub,
-                    email_at_link=email,
-                    last_login_at=timezone.now(),
-                )
-                created = True
+                    first_name, last_name = _resolve_google_display_names(claims)
+                    username = generate_unique_student_username(
+                        first_name=first_name,
+                        last_name=last_name,
+                        email=email,
+                    )
+                    user = User(
+                        username=username,
+                        first_name=first_name,
+                        last_name=last_name,
+                        email=email,
+                        role=User.Role.STUDENT,
+                        timezone=tz_name,
+                        is_email_verified=True,
+                    )
+                    user.set_unusable_password()
+                    user.save()
+                    SocialAccount.objects.create(
+                        user=user,
+                        provider=SocialAccount.Provider.GOOGLE,
+                        provider_subject=sub,
+                        email_at_link=email,
+                        last_login_at=timezone.now(),
+                    )
+                    created = True
     except IntegrityError:
         messages.error(
             request,
             "We couldn't finish signing you in because another request ran at the same time. Please try again.",
         )
         return redirect(origin_url)
+
+    if newly_verified_existing_user:
+        _flush_user_sessions(user.pk)
 
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
 
@@ -508,6 +561,15 @@ def google_oauth_callback(request):
             user=user,
             request=request,
             prefer_signup_visitor=False,
+            metadata={"provider": "google"},
+        )
+    elif newly_verified_existing_user:
+        safe_record_backend_funnel_event(
+            tenant=get_default_tenant(),
+            event_name=FunnelEvent.EventName.EMAIL_VERIFIED,
+            user=user,
+            request=request,
+            prefer_signup_visitor=True,
             metadata={"provider": "google"},
         )
 
