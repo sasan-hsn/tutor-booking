@@ -96,6 +96,14 @@ _Avoid_: Activation code, confirmation hash, verification key
 A one-click security URL included in advisory emails that allows an account holder to immediately terminate an unauthorized pending email change.
 _Avoid_: Undo link, cancellation button
 
+**Linked Identity**:
+An external sign-in identity (such as a Google account identified by its immutable provider subject identifier) attached to a student account as a sign-in credential, distinct from the account's primary platform email address.
+_Avoid_: Social profile, connected email, third-party account, SSO link
+
+**Google-Only Account**:
+A student account that signs in solely through a linked Google identity and has no platform password set.
+_Avoid_: Passwordless user, OAuth-only user, social-only account, external user
+
 **Login Lockout**:
 A temporary security block on authentication attempts for a specific (IP address, account) or client after repeated failed login attempts.
 _Avoid_: Account ban, account suspension, IP blacklist

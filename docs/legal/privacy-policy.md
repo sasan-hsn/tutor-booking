@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last Updated:** 2026-12-16
+**Last Updated:** 2026-12-19
 
 ---
 
@@ -9,6 +9,7 @@ This Privacy Policy explains how **[[BRAND_TITLE]]** collects, uses, and protect
 ## 1. Information We Collect
 
 - **Account & Profile Details:** When you register as a Student or configure a Teacher profile, we store your name, username, email address, timezone, and optional contact links in our **PostgreSQL** database.
+- **Google Sign-In (Optional Student Authentication):** When you choose **Continue with Google** or link a Google account in Account Settings, we request only the `openid`, `email`, and `profile` OAuth 2.0 / OpenID Connect scopes. We receive your verified email address, name claims, and immutable Google subject identifier (`sub`), and store the `sub` identifier (along with the email address at link time, link timestamp, and last Google sign-in timestamp) to authenticate returning sessions and manage your linked sign-in method. We do not request access to your contacts, calendar, Drive, or Gmail messages, and we do not import or store your Google profile picture.
 - **Bookings, Lessons & Messaging:** We store scheduled lesson times, package credit allocations, ledger balances, dispute notes, and 1-on-1 messages sent through the built-in Teacher-Student **Conversation** workspace.
 - **Payment & Deposit Verification Records:** When you submit a **USDT (BEP-20)** transaction ID (`TxID`) or receive a teacher-verified manual top-up, we record the submitted transaction hash, credit amount, deposit expiry metadata, and your **Terms Acceptance** audit record (version, timestamp, and request IP address). We never collect or custody wallet private keys or recovery phrases.
 
@@ -22,6 +23,7 @@ This Privacy Policy explains how **[[BRAND_TITLE]]** collects, uses, and protect
 - **Brevo (Transactional Email):** Account verification codes, password reset links, and essential booking or payment status notifications are delivered through Brevo.
 - **Sentry (Error & Performance Monitoring):** Diagnostic error events and latency telemetry are reported to Sentry so outages or bugs affecting bookings or wallet top-ups can be resolved promptly.
 - **YouTube (Click-to-Load Intro Video Embeds):** The landing page displays a static thumbnail facade first and only loads the interactive YouTube player embed after you explicitly click play.
+- **Google (OAuth 2.0 / OpenID Connect Sign-In):** Optional student authentication, account linking, and account deactivation re-verification communicate directly with Google OAuth 2.0 endpoints when you initiate a Google sign-in action.
 
 ## 4. Data Retention
 

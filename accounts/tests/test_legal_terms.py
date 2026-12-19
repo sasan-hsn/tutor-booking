@@ -251,3 +251,25 @@ class RenderTermsHtmlTests(SimpleTestCase):
         self.assertIn("YouTube", rendered)
         self.assertIn("visitor_id", rendered)
         self.assertIn("180", rendered)
+
+    def test_privacy_document_discloses_google_oauth_scopes_sub_and_updated_date(self):
+        from accounts.legal import load_privacy_markdown, render_privacy_html
+
+        markdown_text = load_privacy_markdown()
+        self.assertRegex(
+            markdown_text,
+            re.compile(r"^\*\*Last Updated:\*\*\s*2026-12-19\s*$", re.MULTILINE),
+        )
+
+        rendered = render_privacy_html(
+            brand_title="English with Mary",
+            contact_email="mary@example.com",
+        )
+        lowered = rendered.lower()
+        self.assertIn("google sign-in", lowered)
+        self.assertIn("<code>openid</code>", lowered)
+        self.assertIn("<code>email</code>", lowered)
+        self.assertIn("<code>profile</code>", lowered)
+        self.assertIn("<code>sub</code>", lowered)
+        self.assertIn("Google", rendered)
+        self.assertIn("oauth 2.0", lowered)
