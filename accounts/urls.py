@@ -10,12 +10,15 @@ class DynamicSitePasswordResetView(auth_views.PasswordResetView):
     """Inject settings.SITE_NAME at request time instead of freezing it at URL import."""
 
     def form_valid(self, form):
-        site_name = (getattr(settings, "SITE_NAME", "") or "").strip() or "Tutor Booking"
+        site_name = (
+            getattr(settings, "SITE_NAME", "") or ""
+        ).strip() or "Tutor Booking"
         self.extra_email_context = {
             **(self.extra_email_context or {}),
             "site_name": site_name,
         }
         return super().form_valid(form)
+
 
 app_name = "accounts"
 urlpatterns = [

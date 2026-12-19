@@ -57,9 +57,7 @@ class GlobalTeacherContextTests(RoleTestCase):
     def test_brand_title_uses_teacher_display_name_with_single_query(self):
         with self.assertNumQueries(1):
             ctx = global_teacher_context(self.factory.get("/"))
-        self.assertEqual(
-            ctx["brand_title"], f"English by {self.teacher.display_name}"
-        )
+        self.assertEqual(ctx["brand_title"], f"English by {self.teacher.display_name}")
 
     def test_brand_title_falls_back_when_display_name_blank(self):
         self.teacher_user.first_name = "Mary"

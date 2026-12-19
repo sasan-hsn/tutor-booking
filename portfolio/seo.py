@@ -32,6 +32,8 @@ def get_default_seo_description(site_name: str | None = None) -> str:
         f"{brand} — 1-on-1 online English tutor for conversation, "
         "IELTS preparation, and business English. Book a free 25-minute trial lesson."
     )
+
+
 DEFAULT_OG_IMAGE_STATIC_PATH = "images/hero-piture.png"
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "testserver"})

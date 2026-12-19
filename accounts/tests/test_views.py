@@ -758,7 +758,9 @@ class PasswordResetTestCase(TestCase):
             {"email": "resetuser@example.com"},
         )
         self.assertEqual(len(mail.outbox), 1)
-        self.assertIn("Password reset for Custom Tutor Platform", mail.outbox[0].subject)
+        self.assertIn(
+            "Password reset for Custom Tutor Platform", mail.outbox[0].subject
+        )
 
     def test_password_reset_request_nonexistent_email_sends_no_email_and_redirects(
         self,
