@@ -11,6 +11,11 @@ urlpatterns = [
     path("logout/", views.user_logout, name="logout"),
     path("google/start/", views.google_oauth_start, name="google_oauth_start"),
     path("google/callback/", views.google_oauth_callback, name="google_oauth_callback"),
+    path(
+        "google/disconnect/",
+        views.google_oauth_disconnect,
+        name="google_oauth_disconnect",
+    ),
     path("terms/accept/", views.accept_terms, name="accept_terms"),
     path("settings/", views.profile_settings, name="profile_settings"),
     path("settings/password/", views.change_password, name="change_password"),
