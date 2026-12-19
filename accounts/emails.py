@@ -168,3 +168,56 @@ def send_email_change_advisory_email(user) -> bool:
         "Sent email change advisory email to %s for user #%s.", user.email, user.pk
     )
     return True
+
+
+def send_google_only_password_reset_notice_email(user) -> bool:
+    """Send informational notice reminding a Google-Only Account how to sign in."""
+    if not user.email:
+        logger.info(
+            "User #%s has no email address; skipping Google-only reset notice.", user.pk
+        )
+        return False
+
+    site_url = getattr(settings, "SITE_URL", "http://127.0.0.1:8000").rstrip("/")
+    site_domain = urlparse(site_url).netloc or site_url
+    site_name = getattr(settings, "SITE_NAME", "English with Mary")
+
+    login_url = f"{site_url}{reverse('accounts:login')}"
+    settings_url = f"{site_url}{reverse('accounts:profile_settings')}"
+    user_name = user.get_full_name() or user.username
+
+    context = {
+        "user": user,
+        "user_name": user_name,
+        "login_url": login_url,
+        "settings_url": settings_url,
+        "header_title": site_name,
+        "header_subtitle": "Account Sign-In",
+        "footer_brand": site_name,
+        "site_name": site_name,
+        "site_url": site_url,
+        "site_domain": site_domain,
+    }
+
+    subject = f"Sign in with Google – {site_name}"
+    text_content = render_to_string(
+        "accounts/emails/google_only_password_reset_notice.txt", context
+    )
+    html_content = render_to_string(
+        "accounts/emails/google_only_password_reset_notice.html", context
+    )
+
+    email = EmailMultiAlternatives(
+        subject=subject,
+        body=text_content,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=[user.email],
+    )
+    email.attach_alternative(html_content, "text/html")
+    email.send(fail_silently=False)
+    logger.info(
+        "Sent Google-only password reset notice to %s for user #%s.",
+        user.email,
+        user.pk,
+    )
+    return True

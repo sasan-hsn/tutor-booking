@@ -1,3 +1,5 @@
+import unicodedata
+
 from django import forms
 from django.contrib import auth
 from django.contrib.auth import password_validation
@@ -8,10 +10,13 @@ from django.contrib.auth.forms import (
     SetPasswordForm,
     UserCreationForm,
 )
-from django.db.models import Q
+from django.contrib.auth.tokens import default_token_generator
+from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.views.decorators.debug import sensitive_variables
 
-from .models import User
+from .models import SocialAccount, User
+from .tasks import safe_send_google_only_password_reset_notice_email
 from .utils import (
     generate_unique_student_username,
     get_canonical_timezone_choices,
@@ -219,6 +224,59 @@ class StyledPasswordResetForm(PasswordResetForm):
         for field in self.fields.values():
             field.widget.attrs.update({"class": "form-control"})
 
+    def save(
+        self,
+        domain_override=None,
+        subject_template_name="registration/password_reset_subject.txt",
+        email_template_name="registration/password_reset_email.html",
+        use_https=False,
+        token_generator=default_token_generator,
+        from_email=None,
+        request=None,
+        html_email_template_name=None,
+        extra_email_context=None,
+    ):
+        super().save(
+            domain_override=domain_override,
+            subject_template_name=subject_template_name,
+            email_template_name=email_template_name,
+            use_https=use_https,
+            token_generator=token_generator,
+            from_email=from_email,
+            request=request,
+            html_email_template_name=html_email_template_name,
+            extra_email_context=extra_email_context,
+        )
+
+        email = self.cleaned_data["email"]
+        normalized_email = unicodedata.normalize("NFKC", email).casefold()
+        email_field_name = User.get_email_field_name()
+        google_linked_subquery = SocialAccount.objects.filter(
+            user=OuterRef("pk"),
+            provider=SocialAccount.Provider.GOOGLE,
+        )
+        candidates = User.objects.filter(
+            **{
+                f"{email_field_name}__iexact": email,
+                "is_active": True,
+                "role": User.Role.STUDENT,
+            }
+        ).filter(Exists(google_linked_subquery))
+
+        for user in candidates:
+            user_email = getattr(user, email_field_name) or ""
+            if (
+                not user.has_usable_password()
+                and unicodedata.normalize("NFKC", user_email).casefold()
+                == normalized_email
+            ):
+                user_id = user.pk
+                transaction.on_commit(
+                    lambda uid=user_id: safe_send_google_only_password_reset_notice_email(
+                        uid
+                    )
+                )
+
 
 class StyledSetPasswordForm(SetPasswordForm):
     def __init__(self, *args, **kwargs):
@@ -311,6 +369,23 @@ class StudentProfileSettingsForm(EmailNormalizationAndUniquenessMixin, forms.For
 class StyledPasswordChangeForm(PasswordChangeForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs.pop("autofocus", None)
+            field.widget.attrs.update({"class": "form-control"})
+
+
+class StyledAccountSetPasswordForm(SetPasswordForm):
+    """Set-password form for Account Settings (no auto email verification or autofocus)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["new_password1"].widget.attrs.update(
+            {"placeholder": "Create a password"}
+        )
+        self.fields["new_password2"].label = "Confirm New Password"
+        self.fields["new_password2"].widget.attrs.update(
+            {"placeholder": "Re-enter your password"}
+        )
         for field in self.fields.values():
             field.widget.attrs.pop("autofocus", None)
             field.widget.attrs.update({"class": "form-control"})

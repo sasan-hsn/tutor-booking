@@ -126,12 +126,21 @@
     <div class="card border-0 shadow-sm mb-4">
         <div class="card-body p-4">
             <h5 class="fw-bold mb-1">Security</h5>
-            <p class="small text-muted mb-3">Update your password to keep your account secure.</p>
+            <p class="small text-muted mb-3">
+                {% if has_usable_password %}
+                Update your password to keep your account secure.
+                {% elif google_social_account %}
+                Set a password so you can also sign in with your email and password or disconnect Google.
+                {% else %}
+                Set a password so you can sign in with your email and password.
+                {% endif %}
+            </p>
             <form id="changePasswordForm" method="post" action="{% url 'accounts:change_password' %}">
                 {% csrf_token %}
                 {% if password_form.non_field_errors %}
                 <div class="alert alert-danger small py-2 mb-3">{{ password_form.non_field_errors }}</div>
                 {% endif %}
+                {% if has_usable_password %}
                 <div class="mb-3">
                     <label for="{{ password_form.old_password.id_for_label }}" class="form-label">Current Password</label>
                     {{ password_form.old_password }}
@@ -139,6 +148,7 @@
                     <div class="text-danger small mt-1">{{ password_form.old_password.errors }}</div>
                     {% endif %}
                 </div>
+                {% endif %}
                 <div class="row g-3 mb-4">
                     <div class="col-md-6">
                         <label for="{{ password_form.new_password1.id_for_label }}" class="form-label">New Password</label>
@@ -155,7 +165,7 @@
                         {% endif %}
                     </div>
                 </div>
-                <button type="submit" class="btn btn-outline-primary">Update Password</button>
+                <button type="submit" class="btn btn-outline-primary">{% if has_usable_password %}Update Password{% else %}Set Password{% endif %}</button>
             </form>
         </div>
     </div>
@@ -293,26 +303,11 @@
                 <h5 class="modal-title fw-semibold text-danger" id="deactivateAccountModalLabel">Confirm Account Deactivation</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
+            {% if has_usable_password %}
             <form method="post" action="{% url 'accounts:deactivate_account' %}">
                 {% csrf_token %}
                 <div class="modal-body">
-                    {% if deactivate_error_is_blocker and deactivation_blockers %}
-                    <div class="alert alert-danger small py-2 mb-3" role="alert">
-                        <div class="fw-semibold mb-1">Resolve the following before deactivating your account:</div>
-                        <ul class="mb-0 ps-3">
-                            {% for blocker in deactivation_blockers %}
-                            <li>
-                                {{ blocker.message }}
-                                {% if blocker.action_url_name %}
-                                <a href="{% url blocker.action_url_name %}" class="alert-link ms-1">{{ blocker.action_label }}</a>
-                                {% endif %}
-                            </li>
-                            {% endfor %}
-                        </ul>
-                    </div>
-                    {% elif deactivate_error %}
-                    <div class="alert alert-danger small py-2 mb-3" role="alert">{{ deactivate_error }}</div>
-                    {% endif %}
+                    {% include "accounts/partials/_deactivate_modal_alerts.html" %}
                     <p class="small text-muted mb-3">
                         This action permanently deactivates your login and anonymizes your personal profile. Enter your current password to confirm.
                     </p>
@@ -326,6 +321,53 @@
                     <button type="submit" class="btn btn-danger btn-sm" {% if not can_deactivate %}disabled{% endif %}>Deactivate Account</button>
                 </div>
             </form>
+            {% elif deactivate_reauth_verified %}
+            <form method="post" action="{% url 'accounts:deactivate_account' %}">
+                {% csrf_token %}
+                <div class="modal-body">
+                    {% include "accounts/partials/_deactivate_modal_alerts.html" %}
+                    <div class="alert alert-success small py-2 mb-3" role="alert">
+                        Google identity verified. Confirm below to permanently deactivate your account.
+                    </div>
+                    <p class="small text-muted mb-0">
+                        This action permanently deactivates your login, disconnects Google, and anonymizes your personal profile.
+                    </p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Keep Account</button>
+                    <button type="submit" class="btn btn-danger btn-sm" {% if not can_deactivate %}disabled{% endif %}>Deactivate Account</button>
+                </div>
+            </form>
+            {% else %}
+            <div class="modal-body">
+                {% include "accounts/partials/_deactivate_modal_alerts.html" %}
+                {% if google_social_account and google_oauth_enabled %}
+                <p class="small text-muted mb-3">
+                    This action permanently deactivates your login and anonymizes your personal profile. Verify your identity with Google to continue.
+                </p>
+                <form method="post" action="{% url 'accounts:google_oauth_start' %}" class="mb-0">
+                    {% csrf_token %}
+                    <input type="hidden" name="intent" value="reauth_deactivate">
+                    <input type="hidden" name="source" value="settings">
+                    <button type="submit" class="btn-google-oauth w-100 justify-content-center" {% if not can_deactivate %}disabled aria-disabled="true"{% endif %}>
+                        <img src="{% static 'images/google-g.svg' %}" alt="" width="18" height="18" aria-hidden="true">
+                        <span>Verify with Google</span>
+                    </button>
+                </form>
+                {% elif google_social_account %}
+                <p class="small text-muted mb-0">
+                    Google verification is currently unavailable. Set a password in Security settings to deactivate your account.
+                </p>
+                {% else %}
+                <p class="small text-muted mb-0">
+                    Set a password in Security settings before deactivating your account.
+                </p>
+                {% endif %}
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Keep Account</button>
+            </div>
+            {% endif %}
         </div>
     </div>
 </div>

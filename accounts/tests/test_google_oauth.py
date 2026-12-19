@@ -1984,3 +1984,863 @@ class GoogleOAuthLinkAndDisconnectTests(TestCase):
             request=t_req,
         )
         self.assertNotIn("Connected Sign-In Methods", rendered)
+
+
+@override_settings(**GOOGLE_ENABLED_SETTINGS)
+class GoogleOnlyAccountLifecycleTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.teacher_user = User.objects.create_user(
+            username="lifecycle_teacher",
+            email="lifecycle_teacher@example.com",
+            password="TeacherPassword123!",
+            role=User.Role.TEACHER,
+            is_email_verified=True,
+        )
+        self.teacher_profile = TeacherProfile.objects.get(user=self.teacher_user)
+        from accounts.models import Tenant
+
+        self.tenant = Tenant.objects.get(teacher_profile=self.teacher_profile)
+
+    def tearDown(self):
+        cache.clear()
+        super().tearDown()
+
+    def _create_google_only_student(
+        self,
+        *,
+        username="gonly_lifecycle",
+        email="gonly.lifecycle@gmail.com",
+        sub="sub-gonly-lifecycle",
+        email_at_link=None,
+        is_active=True,
+        is_email_verified=True,
+    ):
+        student = User.objects.create_user(
+            username=username,
+            email=email,
+            first_name="Google",
+            last_name="Learner",
+            role=User.Role.STUDENT,
+            is_active=is_active,
+            is_email_verified=is_email_verified,
+        )
+        student.set_unusable_password()
+        student.save(update_fields=["password"])
+        social = SocialAccount.objects.create(
+            user=student,
+            provider=SocialAccount.Provider.GOOGLE,
+            provider_subject=sub,
+            email_at_link=email if email_at_link is None else email_at_link,
+        )
+        return student, social
+
+    def test_set_password_flow_preserves_session_and_reverts_to_change_password(self):
+        student, _ = self._create_google_only_student()
+        settings_url = reverse("accounts:profile_settings")
+        password_url = reverse("accounts:change_password")
+
+        self.client.force_login(student)
+        # Before setting a password: no old_password field, no autofocus, Set Password CTA.
+        initial_resp = self.client.get(settings_url)
+        self.assertEqual(initial_resp.status_code, 200)
+        initial_html = initial_resp.content.decode()
+        self.assertNotIn('name="old_password"', initial_html)
+        self.assertIn("Set Password", initial_html)
+        self.assertNotIn("autofocus", initial_html)
+
+        # Invalid submission re-renders errors without requiring old_password.
+        invalid_resp = self.client.post(
+            password_url,
+            {
+                "new_password1": "StrongPass123!",
+                "new_password2": "DifferentPass123!",
+            },
+        )
+        self.assertEqual(invalid_resp.status_code, 200)
+        invalid_html = invalid_resp.content.decode()
+        self.assertNotIn('name="old_password"', invalid_html)
+        self.assertIn(
+            "didn’t match", invalid_html.replace("&#x27;", "’").replace("'", "’")
+        )
+        student.refresh_from_db()
+        self.assertFalse(student.has_usable_password())
+
+        # Valid submission sets password without logging student out.
+        valid_resp = self.client.post(
+            password_url,
+            {
+                "new_password1": "StrongPass123!",
+                "new_password2": "StrongPass123!",
+            },
+        )
+        self.assertRedirects(valid_resp, settings_url)
+        student.refresh_from_db()
+        self.assertTrue(student.has_usable_password())
+        self.assertTrue(student.check_password("StrongPass123!"))
+        self.assertEqual(int(self.client.session["_auth_user_id"]), student.pk)
+
+        # After setting password, Settings reverts to standard Change Password form.
+        after_resp = self.client.get(settings_url)
+        self.assertEqual(after_resp.status_code, 200)
+        after_html = after_resp.content.decode()
+        self.assertIn('name="old_password"', after_html)
+        self.assertIn("Update Password", after_html)
+        self.assertNotIn("Set a password before disconnecting Google", after_html)
+
+        # Subsequent password update requires current password.
+        blocked_change = self.client.post(
+            password_url,
+            {
+                "new_password1": "AnotherStrongPass456!",
+                "new_password2": "AnotherStrongPass456!",
+            },
+        )
+        self.assertEqual(blocked_change.status_code, 200)
+        student.refresh_from_db()
+        self.assertTrue(student.check_password("StrongPass123!"))
+
+        # Verify database integrity accepts the newly set usable password hash.
+        out = StringIO()
+        call_command("verify_database_integrity", "--no-check-media", stdout=out)
+        self.assertIn("PASSED", out.getvalue())
+
+    def test_set_password_does_not_auto_verify_unverified_account(self):
+        student, _ = self._create_google_only_student(
+            username="gonly_unverified_pw",
+            email="gonly.unverified@gmail.com",
+            sub="sub-gonly-unverified",
+            is_email_verified=False,
+        )
+        self.client.force_login(student)
+        resp = self.client.post(
+            reverse("accounts:change_password"),
+            {
+                "new_password1": "StrongPass123!",
+                "new_password2": "StrongPass123!",
+            },
+        )
+        self.assertRedirects(resp, reverse("accounts:profile_settings"))
+        student.refresh_from_db()
+        self.assertTrue(student.has_usable_password())
+        self.assertFalse(student.is_email_verified)
+
+    @patch("accounts.views.verify_google_id_token")
+    @patch("accounts.views.exchange_code_for_tokens")
+    def test_google_only_email_change_no_password_and_post_change_sub_login(
+        self, mock_exchange, mock_verify
+    ):
+        student, social = self._create_google_only_student(
+            username="gonly_email_chg",
+            email="orig.google@gmail.com",
+            sub="sub-immutable-email-change",
+        )
+        settings_url = reverse("accounts:profile_settings")
+        self.client.force_login(student)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            post_resp = self.client.post(
+                settings_url,
+                {
+                    "first_name": "Google",
+                    "last_name": "Learner",
+                    "email": "new.address@outlook.com",
+                    "timezone": "UTC",
+                },
+            )
+        self.assertRedirects(post_resp, settings_url)
+        student.refresh_from_db()
+        self.assertEqual(student.email, "orig.google@gmail.com")
+        self.assertEqual(student.pending_email, "new.address@outlook.com")
+        self.assertFalse(student.has_usable_password())
+        self.assertEqual(len(mail.outbox), 2)
+
+        from accounts.tokens import email_change_token_generator
+
+        confirm_token = email_change_token_generator.make_token(
+            student, student.pending_email
+        )
+        confirm_resp = self.client.get(
+            reverse("accounts:confirm_email_change", kwargs={"token": confirm_token})
+        )
+        self.assertRedirects(confirm_resp, settings_url)
+        student.refresh_from_db()
+        self.assertEqual(student.email, "new.address@outlook.com")
+        self.assertIsNone(student.pending_email)
+        self.assertTrue(student.is_email_verified)
+
+        # Log out and sign back in via Google with the original sub and old Gmail email.
+        self.client.logout()
+        start_resp = self.client.post(
+            reverse("accounts:google_oauth_start"),
+            {"intent": "auth", "source": "login"},
+        )
+        self.assertEqual(start_resp.status_code, 302)
+        query = parse_qs(urlparse(start_resp["Location"]).query)
+        state = query["state"][0]
+        nonce = query["nonce"][0]
+
+        mock_exchange.return_value = {"id_token": "jwt-sub-after-email-change"}
+        mock_verify.return_value = _make_claims(
+            sub="sub-immutable-email-change",
+            email="orig.google@gmail.com",
+            nonce=nonce,
+        )
+        cb_resp = self.client.get(
+            reverse("accounts:google_oauth_callback"),
+            {"state": state, "code": "code-sub-after-email-change"},
+        )
+        self.assertRedirects(cb_resp, reverse("booking:student_dashboard"))
+        self.assertEqual(int(self.client.session["_auth_user_id"]), student.pk)
+        student.refresh_from_db()
+        social.refresh_from_db()
+        self.assertEqual(student.email, "new.address@outlook.com")
+        self.assertEqual(social.provider_subject, "sub-immutable-email-change")
+        self.assertEqual(social.email_at_link, "orig.google@gmail.com")
+
+    def test_password_reset_notice_for_active_google_only_and_zero_email_guards(self):
+        reset_url = reverse("accounts:password_reset")
+        done_url = reverse("accounts:password_reset_done")
+
+        google_only, _ = self._create_google_only_student(
+            username="reset_gonly",
+            email="reset.gonly@gmail.com",
+            sub="sub-reset-gonly",
+        )
+        # Active passwordless user WITHOUT a Google SocialAccount must not receive Google notice.
+        unlinked_nopw = User.objects.create_user(
+            username="reset_unlinked_nopw",
+            email="reset.unlinked@example.com",
+            role=User.Role.STUDENT,
+            is_email_verified=True,
+        )
+        unlinked_nopw.set_unusable_password()
+        unlinked_nopw.save(update_fields=["password"])
+
+        # Active usable-password user WITH linked Google must receive standard reset email.
+        pw_and_google = User.objects.create_user(
+            username="reset_pw_google",
+            email="reset.pwgoogle@example.com",
+            password="StrongPassword123!",
+            role=User.Role.STUDENT,
+            is_email_verified=True,
+        )
+        SocialAccount.objects.create(
+            user=pw_and_google,
+            provider=SocialAccount.Provider.GOOGLE,
+            provider_subject="sub-reset-pwgoogle",
+            email_at_link="reset.pwgoogle@gmail.com",
+        )
+
+        # Admin-suspended (inactive) Google-only user must receive zero emails.
+        self._create_google_only_student(
+            username="reset_suspended_gonly",
+            email="reset.suspended@gmail.com",
+            sub="sub-reset-suspended",
+            is_active=False,
+        )
+
+        # Deactivated/anonymized user must receive zero emails.
+        deactivated, _ = self._create_google_only_student(
+            username="reset_deact_gonly",
+            email="reset.deact@gmail.com",
+            sub="sub-reset-deact",
+        )
+        from accounts.services import deactivate_and_anonymize_user
+
+        deactivate_and_anonymize_user(deactivated)
+
+        # 1. Active Google-Only Account receives informational text+HTML notice (no reset link).
+        mail.outbox.clear()
+        with self.captureOnCommitCallbacks(execute=True):
+            gonly_resp = self.client.post(reset_url, {"email": "RESET.GONLY@GMAIL.COM"})
+        self.assertRedirects(gonly_resp, done_url)
+        self.assertEqual(len(mail.outbox), 1)
+        notice = mail.outbox[0]
+        self.assertEqual(notice.to, [google_only.email])
+        self.assertIn("Google", notice.subject)
+        self.assertIn("Google", notice.body)
+        self.assertIn("Account Settings", notice.body)
+        self.assertNotIn("/accounts/reset/", notice.body)
+        self.assertIn(reverse("accounts:login"), notice.body)
+        self.assertIn(reverse("accounts:profile_settings"), notice.body)
+        self.assertEqual(len(notice.alternatives), 1)
+        html_body, mime = notice.alternatives[0]
+        self.assertEqual(mime, "text/html")
+        self.assertIn("Google", html_body)
+        self.assertIn("Account Settings", html_body)
+        self.assertNotIn("/accounts/reset/", html_body)
+        gonly_done_resp = self.client.get(done_url)
+        self.assertTemplateUsed(gonly_done_resp, "accounts/password_reset_done.html")
+
+        def _extract_card(resp):
+            html = resp.content.decode()
+            return html.split('<div class="glass-card', 1)[1].split("</footer>", 1)[0]
+
+        gonly_done_card = _extract_card(gonly_done_resp)
+
+        # 2. Active usable-password + Google user receives standard reset email only.
+        mail.outbox.clear()
+        with self.captureOnCommitCallbacks(execute=True):
+            pw_resp = self.client.post(reset_url, {"email": pw_and_google.email})
+        self.assertRedirects(pw_resp, done_url)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("/accounts/reset/", mail.outbox[0].body)
+
+        # 3. Suspended, deactivated, unlinked-passwordless, and nonexistent receive zero emails
+        # behind the identical non-enumerating confirmation page.
+        for addr in (
+            "reset.suspended@gmail.com",
+            "reset.deact@gmail.com",
+            f"deleted_{deactivated.pk}@anonymized.local",
+            unlinked_nopw.email,
+            "nobody@example.com",
+        ):
+            with self.subTest(email=addr):
+                mail.outbox.clear()
+                with self.captureOnCommitCallbacks(execute=True):
+                    resp = self.client.post(reset_url, {"email": addr})
+                self.assertRedirects(resp, done_url)
+                self.assertEqual(len(mail.outbox), 0)
+                done_resp = self.client.get(done_url)
+                self.assertTemplateUsed(done_resp, "accounts/password_reset_done.html")
+                self.assertEqual(_extract_card(done_resp), gonly_done_card)
+
+    def test_google_only_password_reset_notice_task_retries_and_safe_dispatch(self):
+        import smtplib
+
+        from accounts.tasks import (
+            safe_send_google_only_password_reset_notice_email,
+            send_google_only_password_reset_notice_email_task,
+        )
+
+        student, _ = self._create_google_only_student(
+            username="task_gonly",
+            email="task.gonly@gmail.com",
+            sub="sub-task-gonly",
+        )
+
+        with patch(
+            "accounts.emails.send_google_only_password_reset_notice_email",
+            side_effect=smtplib.SMTPException("Transient"),
+        ):
+            with patch.object(
+                send_google_only_password_reset_notice_email_task,
+                "retry",
+                side_effect=RuntimeError("TaskRetried"),
+            ) as mock_retry:
+                with self.assertRaises(RuntimeError) as ctx:
+                    send_google_only_password_reset_notice_email_task(student.pk)
+                self.assertIn("TaskRetried", str(ctx.exception))
+                mock_retry.assert_called_once()
+
+        # Non-transient error does not retry and propagates.
+        with patch(
+            "accounts.emails.send_google_only_password_reset_notice_email",
+            side_effect=ValueError("Template error"),
+        ):
+            with patch.object(
+                send_google_only_password_reset_notice_email_task, "retry"
+            ) as mock_retry:
+                with self.assertRaises(ValueError):
+                    send_google_only_password_reset_notice_email_task(student.pk)
+                mock_retry.assert_not_called()
+
+        # Broker error in safe wrapper is logged and swallowed.
+        with patch(
+            "accounts.tasks.send_google_only_password_reset_notice_email_task.delay",
+            side_effect=ConnectionError("Broker down"),
+        ):
+            with self.assertLogs("accounts.tasks", level="ERROR"):
+                safe_send_google_only_password_reset_notice_email(student.pk)
+
+        # Inactive, missing, or password-enabled users are skipped safely.
+        mail.outbox.clear()
+        send_google_only_password_reset_notice_email_task(999999)
+        student.is_active = False
+        student.save(update_fields=["is_active"])
+        send_google_only_password_reset_notice_email_task(student.pk)
+        student.is_active = True
+        student.set_password("NowHasPassword123!")
+        student.save(update_fields=["is_active", "password"])
+        send_google_only_password_reset_notice_email_task(student.pk)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def _start_reauth_deactivate(self, client):
+        resp = client.post(
+            reverse("accounts:google_oauth_start"),
+            {"intent": "reauth_deactivate", "source": "settings"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        parsed = urlparse(resp["Location"])
+        self.assertEqual(parsed.netloc, "accounts.google.com")
+        query = parse_qs(parsed.query)
+        return query["state"][0], query["nonce"][0], query
+
+    def test_reauth_deactivate_start_guards_and_login_hint(self):
+        start_url = reverse("accounts:google_oauth_start")
+        settings_url = reverse("accounts:profile_settings")
+
+        # Anonymous redirects to login; teacher gets 403.
+        anon_resp = self.client.post(
+            start_url, {"intent": "reauth_deactivate", "source": "settings"}
+        )
+        self.assertEqual(anon_resp.status_code, 302)
+        self.assertTrue(
+            anon_resp["Location"].startswith(
+                f"{reverse('accounts:login')}?next={start_url}"
+            )
+        )
+        teacher_client = Client()
+        teacher_client.force_login(self.teacher_user)
+        self.assertEqual(
+            teacher_client.post(
+                start_url, {"intent": "reauth_deactivate", "source": "settings"}
+            ).status_code,
+            403,
+        )
+
+        # Student without a Google Linked Identity is rejected.
+        unlinked = User.objects.create_user(
+            username="reauth_unlinked",
+            email="reauth.unlinked@example.com",
+            password="Password123!",
+            role=User.Role.STUDENT,
+            is_email_verified=True,
+        )
+        unlinked_client = Client()
+        unlinked_client.force_login(unlinked)
+        no_link_resp = unlinked_client.post(
+            start_url,
+            {"intent": "reauth_deactivate", "source": "settings"},
+            follow=True,
+        )
+        self.assertRedirects(no_link_resp, settings_url)
+        self.assertNotIn(OAUTH_SESSION_KEY, unlinked_client.session)
+
+        # Kill-switch blocks cleanly.
+        linked, social = self._create_google_only_student(
+            username="reauth_hint",
+            email="account.email@outlook.com",
+            sub="sub-reauth-hint",
+            email_at_link="workspace.user@company.org",
+        )
+        linked_client = Client()
+        linked_client.force_login(linked)
+        with override_settings(GOOGLE_OAUTH_ENABLED=False):
+            ks_resp = linked_client.post(
+                start_url,
+                {"intent": "reauth_deactivate", "source": "settings"},
+                follow=True,
+            )
+        self.assertRedirects(ks_resp, settings_url)
+        self.assertContains(ks_resp, "currently unavailable")
+        self.assertNotIn(OAUTH_SESSION_KEY, linked_client.session)
+
+        # login_hint uses email_at_link (even non-gmail Google Workspace).
+        state, _, query = self._start_reauth_deactivate(linked_client)
+        self.assertEqual(query["login_hint"], ["workspace.user@company.org"])
+        pending_entry = linked_client.session[OAUTH_SESSION_KEY][state]
+        self.assertEqual(pending_entry["intent"], "reauth_deactivate")
+        self.assertEqual(pending_entry["expected_user_id"], linked.pk)
+
+        # Falls back to user.email when email_at_link is blank.
+        social.email_at_link = ""
+        social.save(update_fields=["email_at_link"])
+        _, _, fallback_query = self._start_reauth_deactivate(linked_client)
+        self.assertEqual(fallback_query["login_hint"], ["account.email@outlook.com"])
+
+    @patch("accounts.views.verify_google_id_token")
+    @patch("accounts.views.exchange_code_for_tokens")
+    def test_reauth_deactivate_callback_guards_and_no_get_mutation(
+        self, mock_exchange, mock_verify
+    ):
+        from accounts.oauth import (
+            DEACTIVATE_REAUTH_SESSION_KEY,
+            DEACTIVATE_REAUTH_TTL_SECONDS,
+            store_deactivate_reauth_proof,
+        )
+
+        settings_url = reverse("accounts:profile_settings")
+        cb_url = reverse("accounts:google_oauth_callback")
+        deactivate_url = reverse("accounts:deactivate_account")
+
+        student, social = self._create_google_only_student(
+            username="reauth_flow",
+            email="reauth.flow@gmail.com",
+            sub="sub-reauth-flow",
+        )
+        other, _ = self._create_google_only_student(
+            username="reauth_other",
+            email="reauth.other@gmail.com",
+            sub="sub-reauth-other",
+        )
+
+        client = Client()
+        client.force_login(student)
+
+        # Before verification: modal shows Verify with Google, NOT final Deactivate Account submit.
+        before_html = client.get(settings_url).content.decode()
+        modal_before = before_html.split('id="deactivateAccountModal"', 1)[1]
+        self.assertIn("Verify with Google", modal_before)
+        self.assertIn('name="intent" value="reauth_deactivate"', modal_before)
+        self.assertNotIn(f'action="{deactivate_url}"', modal_before)
+        self.assertNotIn('name="current_password"', modal_before)
+
+        # Consent cancellation stores no proof and performs no mutation.
+        cancel_state, _, _ = self._start_reauth_deactivate(client)
+        cancel_resp = client.get(
+            cb_url, {"state": cancel_state, "error": "access_denied"}, follow=True
+        )
+        self.assertRedirects(cancel_resp, settings_url)
+        self.assertContains(cancel_resp, "cancelled")
+        self.assertNotIn(DEACTIVATE_REAUTH_SESSION_KEY, client.session)
+
+        # Cross-session switch aborts with zero mutation and no proof.
+        switch_state, switch_nonce, _ = self._start_reauth_deactivate(client)
+        client.force_login(other)
+        mock_exchange.return_value = {"id_token": "jwt-switch"}
+        mock_verify.return_value = _make_claims(
+            sub="sub-reauth-flow", email="reauth.flow@gmail.com", nonce=switch_nonce
+        )
+        # Re-inject state into other's session to simulate switching in same browser session.
+        session = client.session
+        store_pending_oauth_state(
+            session,
+            state=switch_state,
+            nonce=switch_nonce,
+            code_verifier="verifier-switch",
+            intent="reauth_deactivate",
+            source="settings",
+            next_url="",
+            timezone_name="UTC",
+            expected_user_id=student.pk,
+        )
+        session.save()
+        switch_resp = client.get(
+            cb_url, {"state": switch_state, "code": "code-switch"}, follow=True
+        )
+        self.assertRedirects(switch_resp, settings_url)
+        self.assertContains(switch_resp, "session changed")
+        self.assertNotIn(DEACTIVATE_REAUTH_SESSION_KEY, client.session)
+        student.refresh_from_db()
+        other.refresh_from_db()
+        self.assertTrue(student.is_active)
+        self.assertTrue(other.is_active)
+
+        # Logged-out callback aborts cleanly.
+        anon_client = Client()
+        lo_session = anon_client.session
+        store_pending_oauth_state(
+            lo_session,
+            state="state-logged-out",
+            nonce="nonce-logged-out",
+            code_verifier="verifier-lo",
+            intent="reauth_deactivate",
+            source="settings",
+            next_url="",
+            timezone_name="UTC",
+            expected_user_id=student.pk,
+        )
+        lo_session.save()
+        lo_resp = anon_client.get(
+            cb_url, {"state": "state-logged-out", "code": "code-lo"}, follow=True
+        )
+        self.assertRedirects(lo_resp, reverse("accounts:login"))
+        self.assertNotIn(DEACTIVATE_REAUTH_SESSION_KEY, anon_client.session)
+
+        # Mismatched sub rejects, clears any pre-existing proof, and performs zero mutation.
+        client.force_login(student)
+        sess = client.session
+        store_deactivate_reauth_proof(sess, student.pk)
+        sess.save()
+        bad_state, bad_nonce, _ = self._start_reauth_deactivate(client)
+        mock_exchange.return_value = {"id_token": "jwt-bad-sub"}
+        mock_verify.return_value = _make_claims(
+            sub="sub-wrong-google-account",
+            email="wrong@gmail.com",
+            nonce=bad_nonce,
+        )
+        bad_resp = client.get(
+            cb_url, {"state": bad_state, "code": "code-bad"}, follow=True
+        )
+        self.assertRedirects(bad_resp, settings_url)
+        self.assertContains(bad_resp, "does not match")
+        self.assertNotIn(DEACTIVATE_REAUTH_SESSION_KEY, client.session)
+        student.refresh_from_db()
+        self.assertTrue(student.is_active)
+
+        # Matching sub stores 5-min proof, performs NO GET mutation, and auto-opens modal.
+        ok_state, ok_nonce, _ = self._start_reauth_deactivate(client)
+        mock_exchange.return_value = {"id_token": "jwt-ok"}
+        mock_verify.return_value = _make_claims(
+            sub="sub-reauth-flow", email="reauth.flow@gmail.com", nonce=ok_nonce
+        )
+        ok_resp = client.get(
+            cb_url, {"state": ok_state, "code": "code-ok"}, follow=True
+        )
+        self.assertRedirects(ok_resp, f"{settings_url}?open_deactivate=1")
+        student.refresh_from_db()
+        self.assertTrue(student.is_active)
+        self.assertEqual(student.email, "reauth.flow@gmail.com")
+        self.assertTrue(SocialAccount.objects.filter(pk=social.pk).exists())
+        ok_html = ok_resp.content.decode()
+        modal_after = ok_html.split('id="deactivateAccountModal"', 1)[1]
+        self.assertIn('data-auto-open-modal="true"', ok_html)
+        self.assertIn(f'action="{deactivate_url}"', modal_after)
+        self.assertIn("Deactivate Account", modal_after)
+        self.assertNotIn('name="current_password"', modal_after)
+
+        # Expired proof cannot deactivate.
+        exp_session = client.session
+        store_deactivate_reauth_proof(
+            exp_session,
+            student.pk,
+            now=time.time() - DEACTIVATE_REAUTH_TTL_SECONDS - 1,
+        )
+        exp_session.save()
+        exp_resp = client.post(deactivate_url)
+        self.assertEqual(exp_resp.status_code, 200)
+        self.assertContains(exp_resp, "verify your Google account")
+        student.refresh_from_db()
+        self.assertTrue(student.is_active)
+        self.assertNotIn(DEACTIVATE_REAUTH_SESSION_KEY, client.session)
+
+        # Proof bound to a different user cannot deactivate student.
+        wrong_user_session = client.session
+        store_deactivate_reauth_proof(wrong_user_session, other.pk)
+        wrong_user_session.save()
+        wrong_user_resp = client.post(deactivate_url)
+        self.assertEqual(wrong_user_resp.status_code, 200)
+        student.refresh_from_db()
+        self.assertTrue(student.is_active)
+
+        # CSRF enforced on final deactivation POST.
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(student)
+        csrf_sess = csrf_client.session
+        store_deactivate_reauth_proof(csrf_sess, student.pk)
+        csrf_sess.save()
+        self.assertEqual(csrf_client.post(deactivate_url).status_code, 403)
+        student.refresh_from_db()
+        self.assertTrue(student.is_active)
+
+        # Proof is consumed even if deactivate_and_anonymize_user fails with ValidationError.
+        from django.core.exceptions import ValidationError
+
+        race_sess = client.session
+        store_deactivate_reauth_proof(race_sess, student.pk)
+        race_sess.save()
+        with patch(
+            "accounts.views.deactivate_and_anonymize_user",
+            side_effect=ValidationError("Race blocker"),
+        ):
+            race_resp = client.post(deactivate_url)
+        self.assertEqual(race_resp.status_code, 200)
+        self.assertNotIn(DEACTIVATE_REAUTH_SESSION_KEY, client.session)
+        student.refresh_from_db()
+        self.assertTrue(student.is_active)
+
+        # Replaying the same deactivation POST immediately after consumption fails.
+        replay_resp = client.post(deactivate_url)
+        self.assertEqual(replay_resp.status_code, 200)
+        self.assertContains(replay_resp, "verify your Google account")
+        student.refresh_from_db()
+        self.assertTrue(student.is_active)
+
+        # Kill-switch mismatch: when OAuth is disabled without proof, prompt to set password.
+        with override_settings(GOOGLE_OAUTH_ENABLED=False):
+            ks_deact_resp = client.post(deactivate_url)
+        self.assertEqual(ks_deact_resp.status_code, 200)
+        self.assertContains(ks_deact_resp, "currently unavailable")
+        self.assertContains(ks_deact_resp, "Set a password")
+        student.refresh_from_db()
+        self.assertTrue(student.is_active)
+
+        # Valid proof + CSRF-protected POST succeeds, logs out, and anonymizes.
+        final_sess = client.session
+        store_deactivate_reauth_proof(final_sess, student.pk)
+        final_sess.save()
+        final_resp = client.post(deactivate_url)
+        self.assertEqual(final_resp.status_code, 302)
+        self.assertEqual(final_resp["Location"], "/")
+        self.assertNotIn("_auth_user_id", client.session)
+        student.refresh_from_db()
+        self.assertFalse(student.is_active)
+        self.assertEqual(student.email, f"deleted_{student.pk}@anonymized.local")
+
+    def test_password_enabled_linked_student_still_requires_password_to_deactivate(
+        self,
+    ):
+        student = User.objects.create_user(
+            username="pw_linked_deact",
+            email="pwlinked@outlook.com",
+            password="Password123!",
+            role=User.Role.STUDENT,
+            is_email_verified=True,
+        )
+        SocialAccount.objects.create(
+            user=student,
+            provider=SocialAccount.Provider.GOOGLE,
+            provider_subject="sub-pw-linked-deact",
+            email_at_link="pwlinked@gmail.com",
+        )
+        self.client.force_login(student)
+        html = self.client.get(reverse("accounts:profile_settings")).content.decode()
+        modal_html = html.split('id="deactivateAccountModal"', 1)[1]
+        self.assertIn('name="current_password"', modal_html)
+        self.assertNotIn("Verify with Google", modal_html)
+
+        bad_resp = self.client.post(reverse("accounts:deactivate_account"))
+        self.assertEqual(bad_resp.status_code, 200)
+        self.assertContains(bad_resp, "Incorrect current password.")
+        student.refresh_from_db()
+        self.assertTrue(student.is_active)
+
+    @patch("accounts.views.verify_google_id_token")
+    @patch("accounts.views.exchange_code_for_tokens")
+    def test_deactivation_deletes_social_accounts_allows_reregistration_and_keeps_trial_claim(
+        self, mock_exchange, mock_verify
+    ):
+        from decimal import Decimal
+
+        from django.core.exceptions import ValidationError
+
+        from accounts.services import deactivate_and_anonymize_user
+        from accounts.utils import compute_canonical_email_hash
+        from booking.models import TrialClaim
+        from wallet.services import credit_wallet, get_or_create_wallet
+
+        blocked_student, blocked_social = self._create_google_only_student(
+            username="deact_blocked_social",
+            email="blocked.social@gmail.com",
+            sub="sub-blocked-social",
+        )
+        wallet = get_or_create_wallet(self.tenant, blocked_student)
+        credit_wallet(
+            tenant=self.tenant,
+            wallet=wallet,
+            amount=Decimal("10.00"),
+            idempotency_key="deact-social-block-1",
+            reference_id="ref-social-block-1",
+            description="Block deactivation",
+        )
+        with self.assertRaises(ValidationError):
+            deactivate_and_anonymize_user(blocked_student)
+        self.assertTrue(SocialAccount.objects.filter(pk=blocked_social.pk).exists())
+
+        student, social = self._create_google_only_student(
+            username="deact_clean_social",
+            email="reusable.google@gmail.com",
+            sub="sub-reusable-google",
+            email_at_link="reusable.google@gmail.com",
+        )
+        old_pk = student.pk
+        email_hash = compute_canonical_email_hash("reusable.google@gmail.com")
+        claim = TrialClaim.objects.create(
+            tenant=self.tenant,
+            canonical_email_hash=email_hash,
+            status=TrialClaim.Status.CONSUMED,
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            deactivate_and_anonymize_user(student)
+
+        student.refresh_from_db()
+        self.assertFalse(student.is_active)
+        self.assertEqual(student.email, f"deleted_{old_pk}@anonymized.local")
+        self.assertFalse(SocialAccount.objects.filter(pk=social.pk).exists())
+        self.assertFalse(
+            SocialAccount.objects.filter(
+                provider=SocialAccount.Provider.GOOGLE,
+                provider_subject="sub-reusable-google",
+            ).exists()
+        )
+        self.assertFalse(
+            SocialAccount.objects.filter(
+                email_at_link="reusable.google@gmail.com"
+            ).exists()
+        )
+
+        # Re-registering via the exact same Google account creates a clean Student account.
+        rereg_client = Client()
+        start_resp = rereg_client.post(
+            reverse("accounts:google_oauth_start"),
+            {"intent": "auth", "source": "student_signup"},
+        )
+        query = parse_qs(urlparse(start_resp["Location"]).query)
+        state = query["state"][0]
+        nonce = query["nonce"][0]
+
+        mock_exchange.return_value = {"id_token": "jwt-reregister"}
+        mock_verify.return_value = _make_claims(
+            sub="sub-reusable-google",
+            email="reusable.google@gmail.com",
+            nonce=nonce,
+        )
+        cb_resp = rereg_client.get(
+            reverse("accounts:google_oauth_callback"),
+            {"state": state, "code": "code-reregister"},
+        )
+        self.assertRedirects(cb_resp, reverse("booking:student_dashboard"))
+
+        new_user = User.objects.get(email="reusable.google@gmail.com")
+        self.assertNotEqual(new_user.pk, old_pk)
+        self.assertTrue(new_user.is_active)
+        self.assertTrue(new_user.is_email_verified)
+        self.assertFalse(new_user.has_usable_password())
+        self.assertTrue(
+            SocialAccount.objects.filter(
+                user=new_user,
+                provider=SocialAccount.Provider.GOOGLE,
+                provider_subject="sub-reusable-google",
+            ).exists()
+        )
+        claim.refresh_from_db()
+        self.assertEqual(claim.status, TrialClaim.Status.CONSUMED)
+        self.assertEqual(claim.canonical_email_hash, email_hash)
+
+        out = StringIO()
+        call_command("verify_database_integrity", "--no-check-media", stdout=out)
+        self.assertIn("PASSED", out.getvalue())
+
+    @patch("accounts.views.verify_google_id_token")
+    @patch("accounts.views.exchange_code_for_tokens")
+    def test_admin_suspended_google_account_retains_social_account_and_stays_blocked(
+        self, mock_exchange, mock_verify
+    ):
+        student, social = self._create_google_only_student(
+            username="admin_susp_google",
+            email="suspended.google@gmail.com",
+            sub="sub-suspended-google",
+            is_active=False,
+        )
+        client = Client()
+        start_resp = client.post(
+            reverse("accounts:google_oauth_start"),
+            {"intent": "auth", "source": "login"},
+        )
+        query = parse_qs(urlparse(start_resp["Location"]).query)
+        state = query["state"][0]
+        nonce = query["nonce"][0]
+
+        mock_exchange.return_value = {"id_token": "jwt-suspended"}
+        mock_verify.return_value = _make_claims(
+            sub="sub-suspended-google",
+            email="suspended.google@gmail.com",
+            nonce=nonce,
+        )
+        cb_resp = client.get(
+            reverse("accounts:google_oauth_callback"),
+            {"state": state, "code": "code-suspended"},
+            follow=True,
+        )
+        self.assertRedirects(cb_resp, reverse("accounts:login"))
+        self.assertContains(cb_resp, "inactive")
+        self.assertNotIn("_auth_user_id", client.session)
+        self.assertTrue(SocialAccount.objects.filter(pk=social.pk).exists())
+        self.assertEqual(
+            User.objects.filter(email="suspended.google@gmail.com").count(), 1
+        )
+        student.refresh_from_db()
+        self.assertFalse(student.is_active)

@@ -1,3 +1,4 @@
+import hmac
 from urllib.parse import quote
 
 from django.conf import settings
@@ -30,6 +31,7 @@ from .decorators import student_required
 from .forms import (
     StudentProfileSettingsForm,
     StudentSignUpForm,
+    StyledAccountSetPasswordForm,
     StyledAuthenticationForm,
     StyledPasswordChangeForm,
     TeacherSignUpForm,
@@ -40,12 +42,16 @@ from .oauth import (
     GoogleOAuthError,
     build_google_authorization_url,
     build_google_redirect_uri,
+    clear_deactivate_reauth_proof,
+    consume_deactivate_reauth_proof,
     exchange_code_for_tokens,
     generate_nonce,
     generate_oauth_state,
     generate_pkce_pair,
+    has_valid_deactivate_reauth_proof,
     is_google_oauth_enabled,
     pop_pending_oauth_state,
+    store_deactivate_reauth_proof,
     store_pending_oauth_state,
     verify_google_id_token,
 )
@@ -334,6 +340,62 @@ def _resolve_google_login_hint(email: str | None) -> str | None:
     return None
 
 
+def _render_student_settings(request, **context_kwargs):
+    return render(
+        request,
+        "accounts/profile_settings.html",
+        _build_student_settings_context(request, **context_kwargs),
+    )
+
+
+def _start_student_google_oauth_flow(request, *, intent: str, login_hint: str | None):
+    settings_url = reverse("accounts:profile_settings")
+    rate_limit_response = _check_and_record_google_oauth_rate_limit(
+        request, settings_url
+    )
+    if rate_limit_response is not None:
+        return rate_limit_response
+
+    state = generate_oauth_state()
+    nonce = generate_nonce()
+    code_verifier, code_challenge = generate_pkce_pair()
+
+    store_pending_oauth_state(
+        request.session,
+        state=state,
+        nonce=nonce,
+        code_verifier=code_verifier,
+        intent=intent,
+        source="settings",
+        next_url="",
+        timezone_name="UTC",
+        expected_user_id=request.user.pk,
+    )
+
+    redirect_uri = build_google_redirect_uri()
+    auth_url = build_google_authorization_url(
+        state=state,
+        nonce=nonce,
+        code_challenge=code_challenge,
+        redirect_uri=redirect_uri,
+        login_hint=login_hint,
+    )
+    return redirect(auth_url)
+
+
+def _exchange_and_verify_google_claims(request, pending: dict) -> dict:
+    code = (request.GET.get("code") or "").strip()
+    token_data = exchange_code_for_tokens(
+        code=code,
+        code_verifier=pending.get("code_verifier") or "",
+        redirect_uri=build_google_redirect_uri(),
+    )
+    return verify_google_id_token(
+        token_data["id_token"],
+        expected_nonce=pending.get("nonce") or "",
+    )
+
+
 @student_required
 def _google_oauth_start_link(request):
     settings_url = reverse("accounts:profile_settings")
@@ -352,37 +414,43 @@ def _google_oauth_start_link(request):
         )
         return redirect(settings_url)
 
-    rate_limit_response = _check_and_record_google_oauth_rate_limit(
-        request, settings_url
-    )
-    if rate_limit_response is not None:
-        return rate_limit_response
-
-    state = generate_oauth_state()
-    nonce = generate_nonce()
-    code_verifier, code_challenge = generate_pkce_pair()
-
-    store_pending_oauth_state(
-        request.session,
-        state=state,
-        nonce=nonce,
-        code_verifier=code_verifier,
+    return _start_student_google_oauth_flow(
+        request,
         intent="link",
-        source="settings",
-        next_url="",
-        timezone_name="UTC",
-        expected_user_id=request.user.pk,
-    )
-
-    redirect_uri = build_google_redirect_uri()
-    auth_url = build_google_authorization_url(
-        state=state,
-        nonce=nonce,
-        code_challenge=code_challenge,
-        redirect_uri=redirect_uri,
         login_hint=_resolve_google_login_hint(request.user.email),
     )
-    return redirect(auth_url)
+
+
+@student_required
+def _google_oauth_start_reauth_deactivate(request):
+    settings_url = reverse("accounts:profile_settings")
+    if not is_google_oauth_enabled():
+        messages.info(request, "Google sign-in is currently unavailable.")
+        return redirect(settings_url)
+
+    error_msg = _google_account_eligibility_error(request.user, for_link=True)
+    if error_msg:
+        messages.error(request, error_msg)
+        return redirect(settings_url)
+
+    social = _get_google_social_account(request.user)
+    if social is None:
+        messages.error(
+            request,
+            "Your account does not have a connected Google account to verify with.",
+        )
+        return redirect(settings_url)
+
+    login_hint = (
+        (social.email_at_link or "").strip()
+        or (request.user.email or "").strip()
+        or None
+    )
+    return _start_student_google_oauth_flow(
+        request,
+        intent="reauth_deactivate",
+        login_hint=login_hint,
+    )
 
 
 @require_POST
@@ -390,6 +458,8 @@ def google_oauth_start(request):
     intent = (request.POST.get("intent") or "auth").strip()
     if intent == "link":
         return _google_oauth_start_link(request)
+    if intent == "reauth_deactivate":
+        return _google_oauth_start_reauth_deactivate(request)
 
     raw_source = (request.POST.get("source") or "").strip()
     source = raw_source if raw_source in {"login", "student_signup"} else "login"
@@ -446,18 +516,8 @@ def _google_oauth_callback_link(request, pending: dict):
         messages.error(request, error_msg)
         return redirect(settings_url)
 
-    code = (request.GET.get("code") or "").strip()
-    redirect_uri = build_google_redirect_uri()
     try:
-        token_data = exchange_code_for_tokens(
-            code=code,
-            code_verifier=pending.get("code_verifier") or "",
-            redirect_uri=redirect_uri,
-        )
-        claims = verify_google_id_token(
-            token_data["id_token"],
-            expected_nonce=pending.get("nonce") or "",
-        )
+        claims = _exchange_and_verify_google_claims(request, pending)
     except GoogleOAuthError as exc:
         messages.error(request, exc.user_message)
         return redirect(settings_url)
@@ -522,6 +582,41 @@ def _google_oauth_callback_link(request, pending: dict):
     return redirect(settings_url)
 
 
+@student_required
+def _google_oauth_callback_reauth_deactivate(request, pending: dict):
+    settings_url = reverse("accounts:profile_settings")
+    error_msg = _google_account_eligibility_error(request.user, for_link=True)
+    if error_msg:
+        messages.error(request, error_msg)
+        return redirect(settings_url)
+
+    try:
+        claims = _exchange_and_verify_google_claims(request, pending)
+    except GoogleOAuthError as exc:
+        messages.error(request, exc.user_message)
+        return redirect(settings_url)
+
+    social = _get_google_social_account(request.user)
+    if social is None:
+        clear_deactivate_reauth_proof(request.session)
+        messages.error(
+            request,
+            "Your account does not have a connected Google account to verify with.",
+        )
+        return redirect(settings_url)
+
+    if not hmac.compare_digest(claims["sub"], social.provider_subject):
+        clear_deactivate_reauth_proof(request.session)
+        messages.error(
+            request,
+            "The Google account you selected does not match the Google account connected to your profile.",
+        )
+        return redirect(settings_url)
+
+    store_deactivate_reauth_proof(request.session, request.user.pk)
+    return redirect(f"{settings_url}?open_deactivate=1")
+
+
 @require_GET
 def google_oauth_callback(request):
     if not is_google_oauth_enabled():
@@ -548,7 +643,7 @@ def google_oauth_callback(request):
     )
     safe_next = get_safe_redirect_url(request, pending.get("next"))
     intent = pending.get("intent") or "auth"
-    if intent == "link" or source == "settings":
+    if intent in {"link", "reauth_deactivate"} or source == "settings":
         origin_url = (
             reverse("accounts:profile_settings")
             if (
@@ -569,6 +664,14 @@ def google_oauth_callback(request):
                     request,
                     "Google account linking could not be completed. Please try again.",
                 )
+        elif intent == "reauth_deactivate":
+            if oauth_error == "access_denied":
+                messages.info(request, "Google verification was cancelled.")
+            else:
+                messages.error(
+                    request,
+                    "Google verification could not be completed. Please try again.",
+                )
         elif oauth_error == "access_denied":
             messages.info(request, "Google sign-in was cancelled.")
         else:
@@ -578,19 +681,22 @@ def google_oauth_callback(request):
             )
         return redirect(origin_url)
 
-    if intent == "link":
+    if intent in {"link", "reauth_deactivate"}:
         expected_user_id = pending.get("expected_user_id")
         if (
             not request.user.is_authenticated
             or expected_user_id is None
             or request.user.pk != expected_user_id
         ):
+            action_label = "linking" if intent == "link" else "verification"
             messages.error(
                 request,
-                "Your session changed before Google linking completed. Please try again.",
+                f"Your session changed before Google {action_label} completed. Please try again.",
             )
             return redirect(origin_url)
-        return _google_oauth_callback_link(request, pending)
+        if intent == "link":
+            return _google_oauth_callback_link(request, pending)
+        return _google_oauth_callback_reauth_deactivate(request, pending)
 
     if intent != "auth":
         messages.error(request, "Unsupported Google sign-in request.")
@@ -819,7 +925,11 @@ def _build_student_settings_context(
     if form is None:
         form = StudentProfileSettingsForm(profile=profile, user=request.user)
     if password_form is None:
-        password_form = StyledPasswordChangeForm(request.user)
+        password_form = (
+            StyledPasswordChangeForm(request.user)
+            if request.user.has_usable_password()
+            else StyledAccountSetPasswordForm(request.user)
+        )
     deactivation_blockers = get_student_deactivation_blockers(request.user)
     is_student = request.user.role == User.Role.STUDENT
     google_social_account = (
@@ -830,6 +940,12 @@ def _build_student_settings_context(
         if is_student
         else None
     )
+    has_usable_password = request.user.has_usable_password()
+    deactivate_reauth_verified = (
+        has_valid_deactivate_reauth_proof(request.session, request.user.pk)
+        if is_student and not has_usable_password
+        else False
+    )
     return {
         "form": form,
         "password_form": password_form,
@@ -838,7 +954,8 @@ def _build_student_settings_context(
         "google_oauth_enabled": is_google_oauth_enabled(),
         "google_social_account": google_social_account,
         "google_link_eligibility_error": google_link_eligibility_error,
-        "has_usable_password": request.user.has_usable_password(),
+        "has_usable_password": has_usable_password,
+        "deactivate_reauth_verified": deactivate_reauth_verified,
         "deactivate_error": deactivate_error,
         "deactivate_error_is_blocker": deactivate_error_is_blocker,
         "open_deactivate_modal": open_deactivate_modal,
@@ -853,6 +970,9 @@ def profile_settings(request):
 
     profile = getattr(request.user, "student_profile", None)
     open_change_email_modal = False
+    open_deactivate_modal = (
+        request.method == "GET" and request.GET.get("open_deactivate") == "1"
+    )
 
     if request.method == "POST":
         form = StudentProfileSettingsForm(
@@ -882,6 +1002,7 @@ def profile_settings(request):
         _build_student_settings_context(
             request,
             form=form,
+            open_deactivate_modal=open_deactivate_modal,
             open_change_email_modal=open_change_email_modal,
         ),
     )
@@ -893,13 +1014,24 @@ def change_password(request):
     if request.user.role == User.Role.TEACHER:
         return redirect("portfolio:teacher_settings_account")
 
-    password_form = StyledPasswordChangeForm(request.user, request.POST)
-    if password_form.is_valid():
-        user = password_form.save()
-        update_session_auth_hash(request, user)
-        messages.success(request, "Password updated.")
-        return redirect("accounts:profile_settings")
+    with transaction.atomic():
+        locked_user = User.objects.select_for_update().get(pk=request.user.pk)
+        has_password = locked_user.has_usable_password()
+        form_cls = (
+            StyledPasswordChangeForm if has_password else StyledAccountSetPasswordForm
+        )
+        password_form = form_cls(locked_user, request.POST)
+        if password_form.is_valid():
+            user = password_form.save()
+            request.user = user
+            update_session_auth_hash(request, user)
+            messages.success(
+                request,
+                "Password updated." if has_password else "Password set.",
+            )
+            return redirect("accounts:profile_settings")
 
+    request.user = locked_user
     return render(
         request,
         "accounts/profile_settings.html",
@@ -913,50 +1045,59 @@ def deactivate_account(request):
     if request.user.role == User.Role.TEACHER:
         return redirect("portfolio:teacher_settings_account")
 
-    blockers = get_student_deactivation_blockers(request.user)
-    if blockers:
-        return render(
-            request,
-            "accounts/profile_settings.html",
-            _build_student_settings_context(
+    with transaction.atomic():
+        locked_user = User.objects.select_for_update().get(pk=request.user.pk)
+        request.user = locked_user
+
+        blockers = get_student_deactivation_blockers(locked_user)
+        if blockers:
+            return _render_student_settings(
                 request,
                 deactivate_error=blockers[0]["message"],
                 deactivate_error_is_blocker=True,
                 open_deactivate_modal=True,
-            ),
-        )
+            )
 
-    current_password = request.POST.get("current_password") or ""
-    if not current_password or not request.user.check_password(current_password):
-        return render(
-            request,
-            "accounts/profile_settings.html",
-            _build_student_settings_context(
+        if locked_user.has_usable_password():
+            current_password = request.POST.get("current_password") or ""
+            if not current_password or not locked_user.check_password(current_password):
+                return _render_student_settings(
+                    request,
+                    deactivate_error="Incorrect current password.",
+                    open_deactivate_modal=True,
+                )
+        elif not consume_deactivate_reauth_proof(request.session, locked_user.pk):
+            has_google = _get_google_social_account(locked_user) is not None
+            if has_google and is_google_oauth_enabled():
+                deactivate_msg = "Please verify your Google account before deactivating your account."
+            elif has_google:
+                deactivate_msg = (
+                    "Google verification is currently unavailable. Set a password in "
+                    "Security settings to deactivate your account."
+                )
+            else:
+                deactivate_msg = "Set a password in Security settings before deactivating your account."
+            return _render_student_settings(
                 request,
-                deactivate_error="Incorrect current password.",
+                deactivate_error=deactivate_msg,
                 open_deactivate_modal=True,
-            ),
-        )
+            )
 
-    try:
-        deactivate_and_anonymize_user(request.user)
-    except ValidationError:
-        student_blockers = get_student_deactivation_blockers(request.user)
-        fallback_msg = (
-            student_blockers[0]["message"]
-            if student_blockers
-            else "Account cannot be deactivated until remaining balances or active lessons are resolved."
-        )
-        return render(
-            request,
-            "accounts/profile_settings.html",
-            _build_student_settings_context(
+        try:
+            deactivate_and_anonymize_user(locked_user)
+        except ValidationError:
+            student_blockers = get_student_deactivation_blockers(locked_user)
+            fallback_msg = (
+                student_blockers[0]["message"]
+                if student_blockers
+                else "Account cannot be deactivated until remaining balances or active lessons are resolved."
+            )
+            return _render_student_settings(
                 request,
                 deactivate_error=fallback_msg,
                 deactivate_error_is_blocker=bool(student_blockers),
                 open_deactivate_modal=True,
-            ),
-        )
+            )
 
     logout(request)
     messages.info(request, "Your account has been deactivated.")

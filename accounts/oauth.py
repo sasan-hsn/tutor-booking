@@ -26,6 +26,9 @@ OAUTH_SESSION_KEY = "google_oauth_pending_states"
 MAX_PENDING_OAUTH_STATES = 5
 OAUTH_STATE_TTL_SECONDS = 600
 
+DEACTIVATE_REAUTH_SESSION_KEY = "google_reauth_deactivate_proof"
+DEACTIVATE_REAUTH_TTL_SECONDS = 300
+
 
 class GoogleOAuthError(Exception):
     """Typed error raised when Google OAuth token exchange or verification fails."""
@@ -175,6 +178,62 @@ def pop_pending_oauth_state(
         _persist_pending_states(session, pending)
 
     return entry
+
+
+def _is_valid_deactivate_reauth_entry(entry, user_id: int, current_ts: float) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    stored_user_id = entry.get("user_id")
+    if isinstance(stored_user_id, bool) or stored_user_id != user_id:
+        return False
+    try:
+        verified_at = float(entry.get("verified_at", 0))
+    except (TypeError, ValueError):
+        return False
+    age = current_ts - verified_at
+    return 0 <= age < DEACTIVATE_REAUTH_TTL_SECONDS
+
+
+def store_deactivate_reauth_proof(
+    session,
+    user_id: int,
+    *,
+    now: float | None = None,
+) -> None:
+    """Store a 5-minute Google re-authentication proof bound to user_id."""
+    current_ts = time.time() if now is None else float(now)
+    session[DEACTIVATE_REAUTH_SESSION_KEY] = {
+        "user_id": user_id,
+        "verified_at": current_ts,
+    }
+    session.modified = True
+
+
+def clear_deactivate_reauth_proof(session) -> None:
+    """Remove any stored Google deactivation re-authentication proof."""
+    if DEACTIVATE_REAUTH_SESSION_KEY in session:
+        session.pop(DEACTIVATE_REAUTH_SESSION_KEY, None)
+        session.modified = True
+
+
+def has_valid_deactivate_reauth_proof(session, user_id: int) -> bool:
+    """Return True if a fresh re-auth proof bound to user_id exists; prune invalid ones."""
+    entry = session.get(DEACTIVATE_REAUTH_SESSION_KEY)
+    if entry is None:
+        return False
+    if not _is_valid_deactivate_reauth_entry(entry, user_id, time.time()):
+        clear_deactivate_reauth_proof(session)
+        return False
+    return True
+
+
+def consume_deactivate_reauth_proof(session, user_id: int) -> bool:
+    """Consume any stored re-auth proof and return True iff valid for user_id."""
+    if DEACTIVATE_REAUTH_SESSION_KEY not in session:
+        return False
+    entry = session.pop(DEACTIVATE_REAUTH_SESSION_KEY, None)
+    session.modified = True
+    return _is_valid_deactivate_reauth_entry(entry, user_id, time.time())
 
 
 def build_google_authorization_url(
