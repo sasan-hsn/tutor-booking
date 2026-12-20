@@ -427,8 +427,7 @@
                         <span class="badge bg-warning text-dark px-2 py-0" style="font-size: 0.7rem;">New Students</span>
                     </div>
                     <p class="text-white-50 small mb-0">
-                        Introductory session &middot; 25 min &middot;
-                        {% if trial_is_free %}First trial session free{% else %}Trial session{% endif %}
+                        Introductory session &middot; 25 min
                     </p>
                 </div>
                 <div class="d-flex flex-column flex-sm-row align-items-stretch align-items-sm-center gap-3 trial-cta-actions">
@@ -516,10 +515,10 @@
             Payment fallback preview: Guests use Quick Contact; students message you directly.
             <a href="{% url 'portfolio:teacher_settings_portfolio' %}#contactChannelsEditor" class="text-primary-brand fw-semibold text-decoration-underline link-offset-2">Edit Contact Channels</a>
             {% elif is_student and payment_fallback_chat_url %}
-            Prefer another payment method?
+            Instant self-serve checkout with USDT (BEP-20). Prefer another payment method?
             <a href="{{ payment_fallback_chat_url }}" class="text-primary-brand fw-semibold text-decoration-underline link-offset-2">Message {{ teacher.display_name }} directly</a>.
             {% else %}
-            Prefer another payment method?
+            Instant self-serve checkout with USDT (BEP-20). Prefer another payment method?
             <a href="#contact"
                class="text-primary-brand fw-semibold text-decoration-underline link-offset-2"
                data-bs-toggle="modal"
