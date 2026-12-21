@@ -1,5 +1,8 @@
+import json
+import re
 import tempfile
 import xml.etree.ElementTree as ET
+from decimal import Decimal
 from urllib.robotparser import RobotFileParser
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -10,7 +13,7 @@ from django.urls import reverse
 from accounts.models import Tenant
 from accounts.tests.base import RoleTestCase
 from packages.models import PackageOffer
-from portfolio.models import TeacherProfile
+from portfolio.models import Certificate, TeacherProfile
 
 
 class SitemapTests(TestCase):
@@ -179,6 +182,73 @@ class PublicSeoMetaTagsTests(RoleTestCase):
             '<meta property="og:image" content="https://englishbymary.com/static/images/hero-piture.png">',
             html,
         )
+        self.assertIn(
+            '<meta name="twitter:card" content="summary_large_image">',
+            html,
+        )
+        self.assertIn(
+            f'<meta name="twitter:title" content="{expected_title}">',
+            html,
+        )
+        self.assertIn(
+            '<meta name="twitter:image" content="https://englishbymary.com/static/images/hero-piture.png">',
+            html,
+        )
+
+    @override_settings(SITE_URL="https://englishbymary.com")
+    def test_landing_page_json_ld_and_heading_hierarchy(self):
+        self.teacher.headline = (
+            "Adult English coaching </script><script>alert(1)</script>"
+        )
+        self.teacher.offers_trial = True
+        self.teacher.trial_price = None
+        self.teacher.lesson_price_25 = Decimal("4.00")
+        self.teacher.lesson_price = Decimal("8.00")
+        self.teacher.save()
+        Certificate.objects.create(
+            teacher=self.teacher,
+            title="TEFL",
+            issued_by="Teacher Record",
+            credential_url="https://example.com/cert",
+        )
+
+        response = self.client.get(reverse("portfolio:landing_page"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        self.assertNotIn("<script>alert(1)</script>", html)
+        match = re.search(
+            r'<script type="application/ld\+json">(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        payload = json.loads(match.group(1))
+        self.assertEqual(payload["@context"], "https://schema.org")
+        self.assertNotIn("AggregateRating", match.group(1))
+
+        graph_by_type = {node["@type"]: node for node in payload["@graph"]}
+        person = graph_by_type["Person"]
+        service = graph_by_type["Service"]
+
+        self.assertEqual(person["name"], self.teacher.display_name)
+        self.assertEqual(person["@id"], "https://englishbymary.com/#person")
+        self.assertEqual(person["hasCredential"][0]["name"], "TEFL")
+        self.assertEqual(
+            person["hasCredential"][0]["recognizedBy"]["name"], "Teacher Record"
+        )
+        self.assertEqual(service["provider"], {"@id": person["@id"]})
+        offer_prices = {offer["name"]: offer["price"] for offer in service["offers"]}
+        self.assertEqual(offer_prices["Free Trial Lesson (25 min)"], "0.00")
+        self.assertEqual(offer_prices["25-Minute 1-on-1 English Lesson"], "4.00")
+        self.assertEqual(offer_prices["50-Minute 1-on-1 English Lesson"], "8.00")
+
+        self.assertIn('<h3 class="h6 mb-0">TEFL</h3>', html)
+        self.assertIn('<h3 class="h5 fw-bold mb-2">1. Book Your Lesson</h3>', html)
+        self.assertIn(
+            '<h3 class="h5 fw-bold mb-2">2. Add Funds or Pick a Package</h3>', html
+        )
+        self.assertIn('<h3 class="h5 fw-bold mb-2">3. Learn 1-on-1 Live</h3>', html)
 
     @override_settings(SITE_URL="https://englishbymary.com")
     def test_landing_page_uses_site_name_defaults_when_no_teacher(self):
@@ -202,6 +272,7 @@ class PublicSeoMetaTagsTests(RoleTestCase):
             '<link rel="canonical" href="https://englishbymary.com/">',
             html,
         )
+        self.assertNotIn('type="application/ld+json"', html)
 
         with override_settings(SITE_NAME="Custom Tutor Platform"):
             custom_response = self.client.get(reverse("portfolio:landing_page"))
@@ -278,6 +349,8 @@ class PublicSeoMetaTagsTests(RoleTestCase):
         self.assertIn(
             '<meta property="og:image" content="https://englishbymary.com/', html
         )
+        self.assertIn('<meta name="twitter:card" content="summary_large_image">', html)
+        self.assertIn(f'<meta name="twitter:title" content="{expected_title}">', html)
 
     def test_base_template_seo_blocks_are_overridable(self):
         tpl = Template(
@@ -290,6 +363,10 @@ class PublicSeoMetaTagsTests(RoleTestCase):
             "{% block og_type %}article{% endblock %}"
             "{% block og_url %}https://englishbymary.com/custom/{% endblock %}"
             "{% block og_image %}https://englishbymary.com/static/images/custom.png{% endblock %}"
+            "{% block twitter_card %}summary{% endblock %}"
+            "{% block twitter_title %}Custom Twitter Title{% endblock %}"
+            "{% block twitter_description %}Custom Twitter Description{% endblock %}"
+            "{% block twitter_image %}https://englishbymary.com/static/images/tw.png{% endblock %}"
         )
         rendered = tpl.render(
             Context(
@@ -319,6 +396,18 @@ class PublicSeoMetaTagsTests(RoleTestCase):
         )
         self.assertIn(
             '<meta property="og:image" content="https://englishbymary.com/static/images/custom.png">',
+            rendered,
+        )
+        self.assertIn('<meta name="twitter:card" content="summary">', rendered)
+        self.assertIn(
+            '<meta name="twitter:title" content="Custom Twitter Title">', rendered
+        )
+        self.assertIn(
+            '<meta name="twitter:description" content="Custom Twitter Description">',
+            rendered,
+        )
+        self.assertIn(
+            '<meta name="twitter:image" content="https://englishbymary.com/static/images/tw.png">',
             rendered,
         )
 

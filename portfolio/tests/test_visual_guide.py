@@ -114,3 +114,14 @@ class VisualGuideViewTests(RoleTestCase):
         self.assertEqual(teacher_res.status_code, 200)
         teacher_html = teacher_res.content.decode()
         self.assertIn("Edit Contact Channels", teacher_html)
+
+    def test_guide_guest_book_ctas_route_to_student_signup(self):
+        response = self.client.get(reverse("portfolio:visual_guide"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        expected_href = f"{reverse('accounts:student_signup')}?next={reverse('booking:student_booking')}"
+        login_href = (
+            f"{reverse('accounts:login')}?next={reverse('booking:student_booking')}"
+        )
+        self.assertEqual(html.count(f'href="{expected_href}"'), 2)
+        self.assertNotIn(f'href="{login_href}"', html)

@@ -5,6 +5,8 @@
 {% block meta_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
 {% block og_title %}{{ seo_title|default:default_seo_title }}{% endblock %}
 {% block og_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
+{% block twitter_title %}{{ seo_title|default:default_seo_title }}{% endblock %}
+{% block twitter_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
 
 {% block page_content %}
 <section class="guide-hero border-bottom">
@@ -37,7 +39,7 @@
                             Book a Lesson <span class="btn-arrow">&rarr;</span>
                         </a>
                         {% else %}
-                        <a href="{% url 'accounts:login' %}?next={% url 'booking:student_booking' %}" class="btn-accent shadow-sm py-2 px-4 fs-6">
+                        <a href="{% url 'accounts:student_signup' %}?next={% url 'booking:student_booking' %}" class="btn-accent shadow-sm py-2 px-4 fs-6">
                             Book a Lesson <span class="btn-arrow">&rarr;</span>
                         </a>
                         {% endif %}
@@ -465,7 +467,7 @@
                     My Packages
                 </a>
                 {% else %}
-                <a href="{% url 'accounts:login' %}?next={% url 'booking:student_booking' %}" class="btn-accent shadow-sm py-2 px-4 fs-6">
+                <a href="{% url 'accounts:student_signup' %}?next={% url 'booking:student_booking' %}" class="btn-accent shadow-sm py-2 px-4 fs-6">
                     Book a Lesson <span class="btn-arrow">&rarr;</span>
                 </a>
                 <a href="{% url 'portfolio:landing_page' %}#rates" class="btn-hero-secondary py-2 px-4 fs-6">

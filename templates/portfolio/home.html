@@ -6,6 +6,9 @@
 {% block meta_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
 {% block og_title %}{{ seo_title|default:default_seo_title }}{% endblock %}
 {% block og_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
+{% block twitter_title %}{{ seo_title|default:default_seo_title }}{% endblock %}
+{% block twitter_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
+{% block structured_data %}{% if landing_json_ld %}<script type="application/ld+json">{{ landing_json_ld }}</script>{% endif %}{% endblock %}
 {% block funnel_page_event %}{% if teacher %}landing_view{% endif %}{% endblock %}
 
 {% block page_content %}
@@ -203,7 +206,7 @@
                             class="cert-badge text-decoration-none">
                             <div class="cert-icon"><i class="bi bi-award"></i></div>
                             <div>
-                                <h6 class="mb-0">{{ cert.title }}</h6>
+                                <h3 class="h6 mb-0">{{ cert.title }}</h3>
                                 <p class="text-muted mb-0 small">{{ cert.issued_by }}</p>
                                 {% if cert.issue_date %}
                                 <p class="text-muted mb-0 small">{{ cert.issue_date|date:'Y' }}</p>
@@ -214,7 +217,7 @@
                         <div class="cert-badge">
                             <div class="cert-icon"><i class="bi bi-award"></i></div>
                             <div>
-                                <h6 class="mb-0">{{ cert.title }}</h6>
+                                <h3 class="h6 mb-0">{{ cert.title }}</h3>
                                 <p class="text-muted mb-0 small">{{ cert.issued_by }}</p>
                                 {% if cert.issue_date %}
                                 <p class="text-muted mb-0 small">{{ cert.issue_date|date:'Y' }}</p>
@@ -250,21 +253,21 @@
             <div class="col-md-4">
                 <div class="how-it-works-step h-100 p-4 rounded-4 border">
                     <span class="how-it-works-number mb-3">1</span>
-                    <h5 class="fw-bold mb-2">1. Book Your Lesson</h5>
+                    <h3 class="h5 fw-bold mb-2">1. Book Your Lesson</h3>
                     <p class="text-muted small mb-0">Pick a 25-minute or 50-minute slot that fits your timezone and schedule.</p>
                 </div>
             </div>
             <div class="col-md-4">
                 <div class="how-it-works-step h-100 p-4 rounded-4 border">
                     <span class="how-it-works-number mb-3">2</span>
-                    <h5 class="fw-bold mb-2">2. Add Funds or Pick a Package</h5>
+                    <h3 class="h5 fw-bold mb-2">2. Add Funds or Pick a Package</h3>
                     <p class="text-muted small mb-0">Top up your balance or choose a multi-lesson package—your credits stay ready whenever you book.</p>
                 </div>
             </div>
             <div class="col-md-4">
                 <div class="how-it-works-step h-100 p-4 rounded-4 border">
                     <span class="how-it-works-number mb-3">3</span>
-                    <h5 class="fw-bold mb-2">3. Learn 1-on-1 Live</h5>
+                    <h3 class="h5 fw-bold mb-2">3. Learn 1-on-1 Live</h3>
                     <p class="text-muted small mb-0">Join your {{ meeting_platform_label|default:"live video" }} session directly from your dashboard when it’s time.</p>
                 </div>
             </div>
@@ -424,8 +427,7 @@
                         <span class="badge bg-warning text-dark px-2 py-0" style="font-size: 0.7rem;">New Students</span>
                     </div>
                     <p class="text-white-50 small mb-0">
-                        Introductory session &middot; 25 min &middot;
-                        {% if trial_is_free %}First trial session free{% else %}Trial session{% endif %}
+                        Introductory session &middot; 25 min
                     </p>
                 </div>
                 <div class="d-flex flex-column flex-sm-row align-items-stretch align-items-sm-center gap-3 trial-cta-actions">
@@ -513,10 +515,10 @@
             Payment fallback preview: Guests use Quick Contact; students message you directly.
             <a href="{% url 'portfolio:teacher_settings_portfolio' %}#contactChannelsEditor" class="text-primary-brand fw-semibold text-decoration-underline link-offset-2">Edit Contact Channels</a>
             {% elif is_student and payment_fallback_chat_url %}
-            Prefer another payment method?
+            Instant self-serve checkout with USDT (BEP-20). Prefer another payment method?
             <a href="{{ payment_fallback_chat_url }}" class="text-primary-brand fw-semibold text-decoration-underline link-offset-2">Message {{ teacher.display_name }} directly</a>.
             {% else %}
-            Prefer another payment method?
+            Instant self-serve checkout with USDT (BEP-20). Prefer another payment method?
             <a href="#contact"
                class="text-primary-brand fw-semibold text-decoration-underline link-offset-2"
                data-bs-toggle="modal"

@@ -38,7 +38,10 @@ class LandingPagePricingTests(RoleTestCase):
 
         response = self.client.get(reverse("portfolio:landing_page"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "First trial session free")
+        self.assertEqual(
+            response.content.decode("utf-8").count("First trial session free"),
+            1,
+        )
 
     def test_landing_page_hides_trial_when_not_offered(self):
         self.teacher.offers_trial = False
@@ -648,6 +651,7 @@ class LandingPageRatesClarityAndFallbackTests(RoleTestCase):
         self.assertNotIn("paypal", html.lower())
         self.assertIn("rate-reassurance-note", rates_html)
         self.assertIn('data-bs-target="#cancellationPolicyModal"', rates_html)
+        self.assertIn("Instant self-serve checkout with USDT (BEP-20).", rates_html)
         self.assertIn("Prefer another payment method?", rates_html)
         self.assertIn('data-bs-target="#quickContactModal"', rates_html)
         self.assertIn('data-quick-contact-topic="alternative_payment"', rates_html)
@@ -663,6 +667,7 @@ class LandingPageRatesClarityAndFallbackTests(RoleTestCase):
         response = self.student_client.get(reverse("portfolio:landing_page"))
         self.assertEqual(response.status_code, 200)
         html = response.content.decode()
+        self.assertIn("Instant self-serve checkout with USDT (BEP-20).", html)
         self.assertIn("Prefer another payment method?", html)
         self.assertIn(f'href="{start_url}?draft=', html)
         self.assertIn(expected_cta, html)

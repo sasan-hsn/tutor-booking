@@ -4,6 +4,8 @@
 {% block meta_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
 {% block og_title %}{{ seo_title|default:default_seo_title }}{% endblock %}
 {% block og_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
+{% block twitter_title %}{{ seo_title|default:default_seo_title }}{% endblock %}
+{% block twitter_description %}{{ seo_description|default:default_seo_description }}{% endblock %}
 
 {% block page_content %}
 <section class="legal-hero border-bottom">

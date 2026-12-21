@@ -1,10 +1,19 @@
+import json
+from decimal import Decimal
 from urllib.parse import urljoin, urlparse
 
 from django.conf import settings
 from django.http import HttpResponse
 from django.templatetags.static import static
 from django.urls import reverse
+from django.utils.safestring import mark_safe
 from django.views.decorators.http import require_safe
+
+_JSON_LD_ESCAPES = {
+    ord(">"): "\\u003E",
+    ord("<"): "\\u003C",
+    ord("&"): "\\u0026",
+}
 
 DEFAULT_SITE_NAME = "Tutor Booking"
 DEFAULT_SEO_TITLE = f"{DEFAULT_SITE_NAME} — 1-on-1 Online English Tutor"
@@ -124,6 +133,137 @@ def build_og_image_url(request, teacher=None) -> str:
     if not origin:
         return image_path
     return urljoin(f"{origin}/", image_path.lstrip("/"))
+
+
+def _serialize_json_ld(payload: dict) -> str:
+    """Serialize structured data safely for inline <script type="application/ld+json">."""
+    raw = json.dumps(payload, ensure_ascii=False).translate(_JSON_LD_ESCAPES)
+    return mark_safe(raw)
+
+
+def build_landing_json_ld(
+    request,
+    *,
+    teacher=None,
+    certificates=None,
+    description: str = "",
+    brand_title: str = "",
+) -> str:
+    """Build XSS-safe schema.org JSON-LD (@graph: Person + Service) for the landing page."""
+    if teacher is None:
+        return ""
+
+    origin = get_canonical_base_url(request)
+    canonical = build_canonical_url(request)
+    image_url = build_og_image_url(request, teacher=teacher)
+    display_name = (getattr(teacher, "display_name", "") or "").strip() or (
+        brand_title or get_default_site_name()
+    )
+    resolved_brand = (brand_title or "").strip() or get_default_site_name()
+    resolved_description = (description or "").strip() or (
+        (getattr(teacher, "headline", "") or "").strip()
+        or get_default_seo_description(resolved_brand)
+    )
+
+    person = {
+        "@type": "Person",
+        "name": display_name,
+        "jobTitle": "Online English Tutor",
+        "knowsLanguage": "English",
+        "description": resolved_description,
+    }
+    if canonical:
+        person["@id"] = f"{canonical}#person"
+        person["url"] = canonical
+    if image_url.startswith(("http://", "https://")):
+        person["image"] = image_url
+
+    credentials = []
+    for cert in certificates or []:
+        title = (getattr(cert, "title", "") or "").strip()
+        if not title:
+            continue
+        cred = {
+            "@type": "EducationalOccupationalCredential",
+            "name": title,
+        }
+        issued_by = (getattr(cert, "issued_by", "") or "").strip()
+        if issued_by:
+            cred["recognizedBy"] = {"@type": "Organization", "name": issued_by}
+        cred_url = (getattr(cert, "credential_url", "") or "").strip()
+        if cred_url.startswith(("http://", "https://")):
+            cred["url"] = cred_url
+        credentials.append(cred)
+    if credentials:
+        person["hasCredential"] = credentials
+
+    booking_url = (
+        urljoin(f"{origin}/", reverse("portfolio:availability_preview").lstrip("/"))
+        if origin
+        else ""
+    )
+
+    offers = []
+    if getattr(teacher, "offers_trial", False):
+        raw_trial = getattr(teacher, "trial_price", None)
+        trial_price = raw_trial if raw_trial is not None else Decimal("0.00")
+        trial_offer = {
+            "@type": "Offer",
+            "name": (
+                "Free Trial Lesson (25 min)"
+                if trial_price == Decimal("0.00")
+                else "Trial Lesson (25 min)"
+            ),
+            "price": f"{trial_price:.2f}",
+            "priceCurrency": "USD",
+            "availability": "https://schema.org/InStock",
+        }
+        if booking_url:
+            trial_offer["url"] = booking_url
+        offers.append(trial_offer)
+
+    for field_name, label in (
+        ("lesson_price_25", "25-Minute 1-on-1 English Lesson"),
+        ("lesson_price", "50-Minute 1-on-1 English Lesson"),
+    ):
+        price = getattr(teacher, field_name, None)
+        if price is None:
+            continue
+        offer = {
+            "@type": "Offer",
+            "name": label,
+            "price": f"{price:.2f}",
+            "priceCurrency": "USD",
+            "availability": "https://schema.org/InStock",
+        }
+        if booking_url:
+            offer["url"] = booking_url
+        offers.append(offer)
+
+    service = {
+        "@type": "Service",
+        "name": f"{resolved_brand} — 1-on-1 Online English Lessons",
+        "serviceType": "Online English Tutoring",
+        "provider": (
+            {"@id": person["@id"]}
+            if "@id" in person
+            else {"@type": "Person", "name": display_name}
+        ),
+        "areaServed": "Worldwide",
+        "description": resolved_description,
+    }
+    if canonical:
+        service["@id"] = f"{canonical}#service"
+        service["url"] = canonical
+    if offers:
+        service["offers"] = offers
+
+    return _serialize_json_ld(
+        {
+            "@context": "https://schema.org",
+            "@graph": [person, service],
+        }
+    )
 
 
 @require_safe

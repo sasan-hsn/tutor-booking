@@ -6699,6 +6699,7 @@ details.finance-history-disclosure > summary {
 .package-card-title {
     min-width: 0;
     line-height: 1.3;
+    text-wrap: balance;
 }
 
 .package-rate-card .package-card-title {
@@ -7944,7 +7945,7 @@ details.finance-history-disclosure > summary {
 }
 
 .preview-option-tabs {
-    display: flex;
+    display: inline-flex;
     flex-wrap: wrap;
     gap: 0.5rem;
 }
@@ -8066,6 +8067,10 @@ a.next-time-pill:focus-visible .next-time-pill-time {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.5rem;
+}
+
+.quick-contact-direct-grid > :only-child {
+    grid-column: 1 / -1;
 }
 
 @media (max-width: 359.98px) {

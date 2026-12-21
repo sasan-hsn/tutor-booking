@@ -76,6 +76,7 @@ from .forms import (
 )
 from .models import Certificate, FunnelEvent, TeacherProfile
 from .seo import (
+    build_landing_json_ld,
     get_default_seo_description,
     get_default_seo_title,
     get_default_site_name,
@@ -227,8 +228,9 @@ def landing_page(request):
     meeting_platform_label = resolve_meeting_platform_label(
         teacher.meeting_link if teacher else ""
     )
+    brand_title = resolve_brand_title(teacher)
     seo_title = (
-        f"{resolve_brand_title(teacher)} — 1-on-1 Online English Tutor"
+        f"{brand_title} — 1-on-1 Online English Tutor"
         if teacher
         else get_default_seo_title()
     )
@@ -236,6 +238,13 @@ def landing_page(request):
         teacher.headline.strip()
         if teacher and teacher.headline and teacher.headline.strip()
         else get_default_seo_description()
+    )
+    landing_json_ld = build_landing_json_ld(
+        request,
+        teacher=teacher,
+        certificates=certificates,
+        description=seo_description,
+        brand_title=brand_title,
     )
 
     strip_offers_trial = bool(
@@ -299,6 +308,7 @@ def landing_page(request):
         "timezone_aliases": TIMEZONE_ALIASES,
         "seo_title": seo_title,
         "seo_description": seo_description,
+        "landing_json_ld": landing_json_ld,
         **storefront_ctx,
     }
     response = render(request, "portfolio/home.html", context)
