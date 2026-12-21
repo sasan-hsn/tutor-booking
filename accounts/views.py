@@ -60,11 +60,13 @@ from .rate_limiting import (
     check_login_rate_limit,
     check_resend_rate_limit,
     check_signup_rate_limit,
+    check_teacher_signup_rate_limit,
     get_client_ip,
     record_google_oauth_attempt,
     record_login_failure,
     record_resend_attempt,
     record_signup_attempt,
+    record_teacher_signup_attempt,
     reset_login_rate_limit,
 )
 from .services import (
@@ -1324,11 +1326,84 @@ def resend_email_change_email(request):
     return redirect("accounts:profile_settings")
 
 
+def _is_teacher_signup_allowed(request, invite_code: str) -> bool:
+    """Return True when teacher signup is enabled, caller is staff, or invite matches."""
+    if getattr(settings, "TEACHER_SIGNUP_ENABLED", False):
+        return True
+    if request.user.is_authenticated and request.user.is_staff:
+        return True
+    configured_code = (
+        getattr(settings, "TEACHER_SIGNUP_INVITE_CODE", "") or ""
+    ).strip()
+    if configured_code and invite_code:
+        return hmac.compare_digest(
+            invite_code.encode("utf-8"),
+            configured_code.encode("utf-8"),
+        )
+    return False
+
+
+def _render_teacher_signup_closed(request, *, status: int = 403, retry_after: int = 0):
+    minutes = max(1, round(retry_after / 60)) if retry_after > 0 else 0
+    response = render(
+        request,
+        "accounts/teacher_signup_closed.html",
+        {
+            "rate_limited": status == 429,
+            "retry_after_minutes": minutes,
+        },
+        status=status,
+    )
+    if retry_after > 0:
+        response["Retry-After"] = str(retry_after)
+    return response
+
+
 def teacher_signup(request):
     next_url = request.POST.get("next") or request.GET.get("next")
     safe_next = get_safe_redirect_url(request, next_url)
 
     if request.method == "POST":
+        invite_code = (
+            request.POST.get("invite_code") or request.GET.get("invite") or ""
+        ).strip()
+        allowed = _is_teacher_signup_allowed(request, invite_code)
+        client_ip = get_client_ip(request)
+        is_rate_allowed, retry_after = check_teacher_signup_rate_limit(client_ip)
+        if not is_rate_allowed:
+            if not allowed:
+                return _render_teacher_signup_closed(
+                    request, status=429, retry_after=retry_after
+                )
+            form = TeacherSignUpForm(
+                initial={"timezone": request.POST.get("timezone", "")}
+            )
+            form.cleaned_data = {}
+            minutes = max(1, round(retry_after / 60))
+            form.add_error(
+                None,
+                (
+                    f"Too many sign-up attempts from this IP address. Please try again "
+                    f"in {minutes} minute{'s' if minutes != 1 else ''}."
+                ),
+            )
+            response = render(
+                request,
+                "accounts/teacher_signup.html",
+                {
+                    "form": form,
+                    "next": safe_next or "",
+                    "invite_code": invite_code,
+                },
+                status=429,
+            )
+            response["Retry-After"] = str(retry_after)
+            return response
+
+        record_teacher_signup_attempt(client_ip)
+        if not allowed:
+            return _render_teacher_signup_closed(request, status=403)
+
         form = TeacherSignUpForm(request.POST)
         if form.is_valid():
             user = form.save()
@@ -1343,9 +1418,28 @@ def teacher_signup(request):
                     pass
             return redirect("booking:teacher_dashboard")
     else:
+        invite_code = (request.GET.get("invite") or "").strip()
+        if not _is_teacher_signup_allowed(request, invite_code):
+            if invite_code:
+                client_ip = get_client_ip(request)
+                is_rate_allowed, retry_after = check_teacher_signup_rate_limit(
+                    client_ip
+                )
+                if not is_rate_allowed:
+                    return _render_teacher_signup_closed(
+                        request, status=429, retry_after=retry_after
+                    )
+                record_teacher_signup_attempt(client_ip)
+            return _render_teacher_signup_closed(request, status=403)
         form = TeacherSignUpForm()
     return render(
-        request, "accounts/teacher_signup.html", {"form": form, "next": safe_next or ""}
+        request,
+        "accounts/teacher_signup.html",
+        {
+            "form": form,
+            "next": safe_next or "",
+            "invite_code": invite_code,
+        },
     )
 
 

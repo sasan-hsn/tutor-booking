@@ -1,6 +1,6 @@
 from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -23,6 +23,7 @@ class AuthPagesPolishTests(TestCase):
         self.assertContains(response, 'placeholder="Enter your email or username"')
         self.assertContains(response, "Welcome back")
 
+    @override_settings(TEACHER_SIGNUP_ENABLED=True)
     def test_signup_pages_have_placeholders_labels_and_helper_text(self):
         student_resp = self.client.get(reverse("accounts:student_signup"))
         self.assertEqual(student_resp.status_code, 200)

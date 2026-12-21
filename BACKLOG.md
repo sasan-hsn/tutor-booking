@@ -32,7 +32,7 @@ Status: fresh recovery/deployment bugs are already fixed (media/static 403 issue
   - [x] Global IP ceiling on login & structured security audit logging (#195)
 - [x] Error monitoring in production (e.g. Sentry — free tier is enough at this scale) (#199)
 - [x] Actually test restoring from a `.sql.gz` backup file (an untested backup is a risk) (#201, #202, #203, #204, #205)
-- [ ] Rate limiting and access control (e.g. invite gating) on the Teacher Sign Up endpoint (`/accounts/signup/teacher/`, `accounts.views.teacher_signup`) — currently unthrottled and open without invite/staff restriction (follow-up from #423 / #428)
+- [x] Rate limiting and access control (e.g. invite gating) on the Teacher Sign Up endpoint (`/accounts/signup/teacher/`, `accounts.views.teacher_signup`) — default-closed with `TEACHER_SIGNUP_ENABLED`, optional `TEACHER_SIGNUP_INVITE_CODE` (`hmac.compare_digest`), staff bypass, and dedicated per-IP rate limiting (#439)
 
 ## 🚀 Major planned features (rough priority order)
 - [x] Celery + Redis background task infrastructure & automated email notifications (Booking confirmations, reminders, cancellations, auto-expire sweep, teacher daily digest, Brevo HTTP API integration, resilient broker dispatch) (#160, #178, #180)

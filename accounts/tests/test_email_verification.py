@@ -4,7 +4,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
 from accounts.forms import StyledSetPasswordForm
@@ -55,6 +55,7 @@ class EmailVerificationViewsTests(TestCase):
         self.assertIn("Verify your email address", email.subject)
         self.assertIn("/accounts/verify-email/", email.body)
 
+    @override_settings(TEACHER_SIGNUP_ENABLED=True)
     def test_teacher_signup_dispatches_verification_email(self):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(
