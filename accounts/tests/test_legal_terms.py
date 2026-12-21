@@ -118,7 +118,7 @@ class LegalTermsDocumentTests(SimpleTestCase):
             "completed",
             "goodwill",
             "48 hours",
-            "booking.end_at",
+            "scheduled lesson end time",
             "7 calendar days",
             "24 hours",
             "48 hours",
@@ -210,6 +210,43 @@ class RenderTermsHtmlTests(SimpleTestCase):
         from accounts.legal import load_terms_markdown, render_terms_html
 
         rendered = render_terms_html(load_terms_markdown())
+        self.assertIn('id="cancellation-policy"', rendered)
+        self.assertIn('id="refund-policy"', rendered)
+        self.assertIn('id="packages"', rendered)
+
+    def test_terms_document_excludes_internal_jargon_and_renders_contact_info(self):
+        from accounts.legal import load_terms_markdown, render_terms_html
+
+        markdown_text = load_terms_markdown()
+        forbidden_tokens = (
+            "tenant",
+            "DUST_THRESHOLD",
+            "PACKAGE_EXPIRE_FORFEIT",
+            "settled_balance",
+            "reserved_balance",
+            "available_balance",
+            "package_balance",
+            "PAYOUT_HOLD",
+            "booking.end_at",
+            "grace_expires_at",
+            "amount_gross",
+            "regular_unit_price",
+        )
+        for token in forbidden_tokens:
+            self.assertNotIn(
+                token.lower(),
+                markdown_text.lower(),
+                msg=f"Internal jargon leaked in terms-of-service.md: {token}",
+            )
+
+        rendered = render_terms_html(
+            brand_title="English by Mary",
+            contact_email="mary@example.com",
+        )
+        self.assertIn("English by Mary", rendered)
+        self.assertIn("mary@example.com", rendered)
+        self.assertNotIn("[[BRAND_TITLE]]", rendered)
+        self.assertNotIn("[[CONTACT_INFO]]", rendered)
         self.assertIn('id="cancellation-policy"', rendered)
         self.assertIn('id="refund-policy"', rendered)
         self.assertIn('id="packages"', rendered)
