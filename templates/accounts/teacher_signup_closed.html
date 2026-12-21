@@ -1,0 +1,24 @@
+{% extends "landing_base.html" %}
+
+{% block title %}Teacher Sign Up Closed{% endblock %}
+
+{% block page_content %}
+<div class="container max-w-5xl px-4 py-5">
+    <div class="glass-card p-4 mx-auto text-center" style="max-width: 440px;">
+        <h1 class="h3 mb-2">
+            {% if rate_limited %}Too Many Attempts{% else %}Teacher Sign Up Closed{% endif %}
+        </h1>
+        <p class="text-muted small mb-4">
+            {% if rate_limited %}
+            Too many sign-up attempts from this IP address. Please try again in {{ retry_after_minutes }} minute{% if retry_after_minutes != 1 %}s{% endif %}.
+            {% else %}
+            Teacher registration is currently invite-only. If you are a student, please use the student sign-up page.
+            {% endif %}
+        </p>
+        <div class="d-flex flex-column gap-2">
+            <a href="{% url 'portfolio:landing_page' %}" class="btn-accent w-100 text-decoration-none">Back to Home</a>
+            <a href="{% url 'accounts:login' %}" class="btn-login w-100 text-decoration-none">Log in</a>
+        </div>
+    </div>
+</div>
+{% endblock %}

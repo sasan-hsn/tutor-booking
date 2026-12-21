@@ -467,3 +467,16 @@ TXID_RPC_OUTAGE_ESCALATION_MINUTES = int(
 UNASSERTED_DEPOSIT_ALERT_GRACE_MINUTES = int(
     os.getenv("UNASSERTED_DEPOSIT_ALERT_GRACE_MINUTES") or "10"
 )
+
+# Teacher Sign Up access gating and per-IP rate limiting (single-teacher safe default)
+TEACHER_SIGNUP_ENABLED = os.getenv(
+    "TEACHER_SIGNUP_ENABLED", "False"
+).strip().lower() in (
+    "true",
+    "1",
+)
+TEACHER_SIGNUP_INVITE_CODE = os.getenv("TEACHER_SIGNUP_INVITE_CODE", "").strip()
+TEACHER_SIGNUP_IP_LIMIT = int(os.getenv("TEACHER_SIGNUP_IP_LIMIT") or "5")
+TEACHER_SIGNUP_IP_WINDOW_SECONDS = int(
+    os.getenv("TEACHER_SIGNUP_IP_WINDOW_SECONDS") or "3600"
+)

@@ -663,6 +663,137 @@ class LogoutViewTestCase(TestCase):
 
 
 class TeacherSignUpViewTestCase(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+        super().tearDown()
+
+    def test_teacher_signup_is_closed_by_default(self):
+        get_resp = self.client.get(reverse("accounts:teacher_signup"))
+        self.assertEqual(get_resp.status_code, 403)
+        self.assertContains(get_resp, "Teacher Sign Up Closed", status_code=403)
+        self.assertNotContains(get_resp, 'id="signupForm"', status_code=403)
+
+        post_resp = self.client.post(
+            reverse("accounts:teacher_signup"),
+            {
+                "username": "blocked_teacher",
+                "email": "blocked@example.com",
+                "password1": "StrongPass123",
+                "password2": "StrongPass123",
+                "timezone": "UTC",
+            },
+        )
+        self.assertEqual(post_resp.status_code, 403)
+        self.assertFalse(User.objects.filter(username="blocked_teacher").exists())
+
+    def test_staff_user_can_access_teacher_signup_when_closed(self):
+        staff = User.objects.create_user(
+            username="ops_admin",
+            email="ops@example.com",
+            password="StrongPass123",
+            role=User.Role.STUDENT,
+            is_staff=True,
+        )
+        self.client.force_login(staff)
+        response = self.client.get(reverse("accounts:teacher_signup"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="signupForm"')
+
+    @override_settings(
+        TEACHER_SIGNUP_ENABLED=False,
+        TEACHER_SIGNUP_INVITE_CODE="secret-invite-2026",
+    )
+    def test_invite_code_allows_signup_and_rejects_invalid_or_tampered_codes(self):
+        wrong_get = self.client.get(
+            reverse("accounts:teacher_signup"), {"invite": "wrong-code"}
+        )
+        self.assertEqual(wrong_get.status_code, 403)
+
+        valid_get = self.client.get(
+            reverse("accounts:teacher_signup"), {"invite": "secret-invite-2026"}
+        )
+        self.assertEqual(valid_get.status_code, 200)
+        self.assertContains(
+            valid_get,
+            '<input type="hidden" name="invite_code" value="secret-invite-2026">',
+        )
+
+        tampered_post = self.client.post(
+            reverse("accounts:teacher_signup"),
+            {
+                "username": "tampered_teacher",
+                "email": "tampered@example.com",
+                "password1": "StrongPass123",
+                "password2": "StrongPass123",
+                "timezone": "UTC",
+                "invite_code": "bad-code",
+            },
+        )
+        self.assertEqual(tampered_post.status_code, 403)
+        self.assertFalse(User.objects.filter(username="tampered_teacher").exists())
+
+        valid_post = self.client.post(
+            reverse("accounts:teacher_signup"),
+            {
+                "username": "invited_teacher",
+                "email": "invited@example.com",
+                "password1": "StrongPass123",
+                "password2": "StrongPass123",
+                "timezone": "UTC",
+                "invite_code": "secret-invite-2026",
+            },
+        )
+        self.assertEqual(valid_post.status_code, 302)
+        self.assertTrue(User.objects.filter(username="invited_teacher").exists())
+
+    @override_settings(
+        TEACHER_SIGNUP_ENABLED=True,
+        TEACHER_SIGNUP_IP_LIMIT=2,
+        TEACHER_SIGNUP_IP_WINDOW_SECONDS=3600,
+    )
+    def test_teacher_signup_post_is_rate_limited_with_retry_after(self):
+        url = reverse("accounts:teacher_signup")
+        bad_payload = {
+            "username": "rate_teacher",
+            "email": "not-an-email",
+            "password1": "StrongPass123",
+            "password2": "StrongPass123",
+            "timezone": "UTC",
+        }
+        self.assertEqual(self.client.post(url, bad_payload).status_code, 200)
+        self.assertEqual(self.client.post(url, bad_payload).status_code, 200)
+        blocked = self.client.post(url, bad_payload)
+        self.assertEqual(blocked.status_code, 429)
+        self.assertIn("Retry-After", blocked)
+        self.assertContains(
+            blocked,
+            "Too many sign-up attempts from this IP address",
+            status_code=429,
+        )
+
+        # Student signup bucket must remain independent of teacher signup attempts
+        student_get = self.client.get(reverse("accounts:student_signup"))
+        self.assertEqual(student_get.status_code, 200)
+
+    @override_settings(
+        TEACHER_SIGNUP_ENABLED=False,
+        TEACHER_SIGNUP_INVITE_CODE="real-code",
+        TEACHER_SIGNUP_IP_LIMIT=2,
+        TEACHER_SIGNUP_IP_WINDOW_SECONDS=3600,
+    )
+    def test_invalid_invite_guesses_are_rate_limited_without_leaking_form(self):
+        url = reverse("accounts:teacher_signup")
+        self.assertEqual(self.client.get(url, {"invite": "guess-1"}).status_code, 403)
+        self.assertEqual(self.client.get(url, {"invite": "guess-2"}).status_code, 403)
+        blocked = self.client.get(url, {"invite": "guess-3"})
+        self.assertEqual(blocked.status_code, 429)
+        self.assertIn("Retry-After", blocked)
+        self.assertNotContains(blocked, 'id="signupForm"', status_code=429)
+
+    @override_settings(TEACHER_SIGNUP_ENABLED=True)
     def test_signup_creates_authenticated_teacher_with_exactly_one_profile(self):
         response = self.client.post(
             reverse("accounts:teacher_signup"),
@@ -689,6 +820,7 @@ class TeacherSignUpViewTestCase(TestCase):
         response = self.client.get(reverse("booking:teacher_dashboard"))
         self.assertEqual(response.status_code, 200)
 
+    @override_settings(TEACHER_SIGNUP_ENABLED=True)
     def test_signup_ignores_injected_role_field(self):
         # mirrors the equivalent student test — even if someone tries
         # to POST role=student through this teacher-signup form, the

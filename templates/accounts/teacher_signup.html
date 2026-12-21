@@ -10,6 +10,15 @@
         <form method="post" id="signupForm">
             {% csrf_token %}
             <input type="hidden" name="next" value="{{ next|default:'' }}">
+            {% if invite_code %}
+            <input type="hidden" name="invite_code" value="{{ invite_code }}">
+            {% endif %}
+
+            {% if form.non_field_errors %}
+            <div class="alert alert-danger py-2 small mb-3" role="alert">
+                {{ form.non_field_errors }}
+            </div>
+            {% endif %}
 
             {% for field in form %}
             <div class="mb-3">

@@ -408,6 +408,9 @@ def reset_login_ip_rate_limit(ip: str | None) -> None:
 SIGNUP_IP_LIMIT = 5
 SIGNUP_IP_WINDOW_SECONDS = 3600
 
+TEACHER_SIGNUP_IP_LIMIT = 5
+TEACHER_SIGNUP_IP_WINDOW_SECONDS = 3600
+
 TRIAL_BOOKING_IP_LIMIT = 5
 TRIAL_BOOKING_IP_WINDOW_SECONDS = 3600
 
@@ -503,6 +506,43 @@ def record_signup_attempt(
         )
     )
     _record_ip_window_attempt("signup", ip, window_seconds=resolved_window)
+
+
+def check_teacher_signup_rate_limit(
+    ip: str | None,
+    *,
+    limit: int | None = None,
+    window_seconds: int | None = None,
+) -> tuple[bool, int]:
+    """Check whether a teacher signup attempt is permitted for the given client IP."""
+    resolved_limit = _resolve_int_setting(
+        limit, "TEACHER_SIGNUP_IP_LIMIT", TEACHER_SIGNUP_IP_LIMIT
+    )
+    resolved_window = _resolve_int_setting(
+        window_seconds,
+        "TEACHER_SIGNUP_IP_WINDOW_SECONDS",
+        TEACHER_SIGNUP_IP_WINDOW_SECONDS,
+    )
+    return _check_ip_window_rate_limit(
+        "teacher_signup",
+        ip,
+        limit=resolved_limit,
+        window_seconds=resolved_window,
+    )
+
+
+def record_teacher_signup_attempt(
+    ip: str | None,
+    *,
+    window_seconds: int | None = None,
+) -> None:
+    """Record a teacher signup attempt for per-IP sliding-window throttling."""
+    resolved_window = _resolve_int_setting(
+        window_seconds,
+        "TEACHER_SIGNUP_IP_WINDOW_SECONDS",
+        TEACHER_SIGNUP_IP_WINDOW_SECONDS,
+    )
+    _record_ip_window_attempt("teacher_signup", ip, window_seconds=resolved_window)
 
 
 def _resolve_int_setting(

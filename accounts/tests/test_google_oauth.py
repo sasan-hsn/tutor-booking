@@ -349,6 +349,7 @@ class GoogleOAuthFlowTests(TestCase):
             self.assertRedirects(cb_resp, reverse("accounts:login"))
             self.assertContains(cb_resp, "currently unavailable")
 
+    @override_settings(TEACHER_SIGNUP_ENABLED=True)
     def test_button_rendered_on_login_and_signup_only_preserving_next(self):
         login_resp = self.client.get(
             reverse("accounts:login"),
