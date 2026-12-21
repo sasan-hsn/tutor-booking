@@ -544,7 +544,7 @@ def _get_legal_brand_and_contact():
 def terms_of_service(request):
     """Render the public Terms of Service & Financial Policy editorial page."""
     prepare_public_csrf_token(request)
-    brand_title, _ = _get_legal_brand_and_contact()
+    brand_title, contact_email = _get_legal_brand_and_contact()
     terms_markdown = load_terms_markdown()
     context = {
         "document_eyebrow": "Legal & Policies",
@@ -554,7 +554,11 @@ def terms_of_service(request):
             "48-hour dispute protection, lesson packages, and BEP-20 deposits."
         ),
         "document_meta": f"Version {extract_terms_version(terms_markdown)}",
-        "document_html": render_terms_html(terms_markdown),
+        "document_html": render_terms_html(
+            terms_markdown,
+            brand_title=brand_title,
+            contact_email=contact_email,
+        ),
         "other_legal_label": "Read Privacy Policy",
         "other_legal_url": reverse("portfolio:privacy_policy"),
         "seo_title": f"Terms of Service — {brand_title}",

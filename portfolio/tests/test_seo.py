@@ -431,6 +431,12 @@ class LegalPagesSEOTests(RoleTestCase):
         self.assertIn('id="refund-policy"', html)
         self.assertIn('id="packages"', html)
         self.assertIn("Terms of Service", html)
+        self.assertIn(f"English by {self.teacher.display_name}", html)
+        self.assertIn("mary@example.com", html)
+        self.assertNotIn("DUST_THRESHOLD", html)
+        self.assertNotIn("PACKAGE_EXPIRE_FORFEIT", html)
+        self.assertNotIn("settled_balance", html)
+        self.assertNotIn("booking.end_at", html)
         self.assertIn('<link rel="canonical"', html)
 
     def test_privacy_page_renders_200_with_dynamic_brand_and_contact_email(self):

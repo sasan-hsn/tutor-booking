@@ -149,17 +149,13 @@ def render_legal_markdown_html(
     return mark_safe("\n".join(blocks))
 
 
-def render_terms_html(markdown_text: str) -> SafeString:
-    """Safely render Terms of Service Markdown into HTML with policy anchors."""
-    return render_legal_markdown_html(markdown_text, use_terms_anchors=True)
-
-
-def render_privacy_html(
+def _apply_legal_placeholders(
+    markdown_text: str,
     *,
     brand_title: str = "Our Tutoring Platform",
     contact_email: str = "",
-) -> SafeString:
-    """Render the Privacy Policy Markdown with dynamic tenant branding and contact info."""
+) -> str:
+    """Substitute dynamic brand title and contact info placeholders into legal Markdown."""
     clean_brand = (
         (brand_title or "Our Tutoring Platform")
         .strip()
@@ -172,10 +168,44 @@ def render_privacy_html(
         if clean_email
         else "the contact options listed in the footer"
     )
-    markdown_text = (
-        load_privacy_markdown()
-        .replace("[[BRAND_TITLE]]", clean_brand)
-        .replace("[[CONTACT_INFO]]", contact_info)
+    return markdown_text.replace("[[BRAND_TITLE]]", clean_brand).replace(
+        "[[CONTACT_INFO]]", contact_info
+    )
+
+
+def render_terms_html(
+    markdown_text: str | None = None,
+    *,
+    brand_title: str | None = None,
+    contact_email: str = "",
+) -> SafeString:
+    """Safely render Terms of Service Markdown into HTML with policy anchors."""
+    if markdown_text is None:
+        source_text = load_terms_markdown()
+        should_apply = True
+    else:
+        source_text = markdown_text
+        should_apply = brand_title is not None or bool(contact_email)
+
+    if should_apply:
+        source_text = _apply_legal_placeholders(
+            source_text,
+            brand_title=brand_title or "Our Tutoring Platform",
+            contact_email=contact_email,
+        )
+    return render_legal_markdown_html(source_text, use_terms_anchors=True)
+
+
+def render_privacy_html(
+    *,
+    brand_title: str = "Our Tutoring Platform",
+    contact_email: str = "",
+) -> SafeString:
+    """Render the Privacy Policy Markdown with dynamic branding and contact info."""
+    markdown_text = _apply_legal_placeholders(
+        load_privacy_markdown(),
+        brand_title=brand_title,
+        contact_email=contact_email,
     )
     return render_legal_markdown_html(markdown_text, use_terms_anchors=False)
 
