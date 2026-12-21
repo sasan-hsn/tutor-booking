@@ -31,8 +31,12 @@ class AuthPagesPolishTests(TestCase):
         self.assertContains(student_resp, 'placeholder="name@example.com"')
         self.assertContains(student_resp, 'placeholder="Create a password"')
         self.assertContains(student_resp, "local clock")
-        self.assertContains(student_resp, f'href="{reverse("portfolio:terms_of_service")}"')
-        self.assertContains(student_resp, f'href="{reverse("portfolio:privacy_policy")}"')
+        self.assertContains(
+            student_resp, f'href="{reverse("portfolio:terms_of_service")}"'
+        )
+        self.assertContains(
+            student_resp, f'href="{reverse("portfolio:privacy_policy")}"'
+        )
         self.assertNotContains(student_resp, 'name="username"')
         self.assertNotContains(student_resp, "Confirm password")
 

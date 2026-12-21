@@ -197,7 +197,9 @@ class PublicSeoMetaTagsTests(RoleTestCase):
 
     @override_settings(SITE_URL="https://englishbymary.com")
     def test_landing_page_json_ld_and_heading_hierarchy(self):
-        self.teacher.headline = "Adult English coaching </script><script>alert(1)</script>"
+        self.teacher.headline = (
+            "Adult English coaching </script><script>alert(1)</script>"
+        )
         self.teacher.offers_trial = True
         self.teacher.trial_price = None
         self.teacher.lesson_price_25 = Decimal("4.00")
@@ -243,7 +245,9 @@ class PublicSeoMetaTagsTests(RoleTestCase):
 
         self.assertIn('<h3 class="h6 mb-0">TEFL</h3>', html)
         self.assertIn('<h3 class="h5 fw-bold mb-2">1. Book Your Lesson</h3>', html)
-        self.assertIn('<h3 class="h5 fw-bold mb-2">2. Add Funds or Pick a Package</h3>', html)
+        self.assertIn(
+            '<h3 class="h5 fw-bold mb-2">2. Add Funds or Pick a Package</h3>', html
+        )
         self.assertIn('<h3 class="h5 fw-bold mb-2">3. Learn 1-on-1 Live</h3>', html)
 
     @override_settings(SITE_URL="https://englishbymary.com")
@@ -345,12 +349,8 @@ class PublicSeoMetaTagsTests(RoleTestCase):
         self.assertIn(
             '<meta property="og:image" content="https://englishbymary.com/', html
         )
-        self.assertIn(
-            '<meta name="twitter:card" content="summary_large_image">', html
-        )
-        self.assertIn(
-            f'<meta name="twitter:title" content="{expected_title}">', html
-        )
+        self.assertIn('<meta name="twitter:card" content="summary_large_image">', html)
+        self.assertIn(f'<meta name="twitter:title" content="{expected_title}">', html)
 
     def test_base_template_seo_blocks_are_overridable(self):
         tpl = Template(

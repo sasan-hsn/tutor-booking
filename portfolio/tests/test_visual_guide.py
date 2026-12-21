@@ -119,9 +119,7 @@ class VisualGuideViewTests(RoleTestCase):
         response = self.client.get(reverse("portfolio:visual_guide"))
         self.assertEqual(response.status_code, 200)
         html = response.content.decode()
-        expected_href = (
-            f"{reverse('accounts:student_signup')}?next={reverse('booking:student_booking')}"
-        )
+        expected_href = f"{reverse('accounts:student_signup')}?next={reverse('booking:student_booking')}"
         login_href = (
             f"{reverse('accounts:login')}?next={reverse('booking:student_booking')}"
         )
